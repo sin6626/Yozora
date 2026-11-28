@@ -99,6 +99,14 @@ try {
     const tones = Object.fromEntries([...document.querySelectorAll(".editor-callout")].map((el) => [el.dataset.variant, style(el).backgroundColor]));
     const img = document.querySelector(".editor-image img");
     const link = root.querySelector(".editor-paragraph a");
+    const toRgba = (cssColor) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = cssColor;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    };
     return {
       headings: [...root.querySelectorAll("h1[id], h2[id], h3[id]")].map((h) => h.id),
       toc: [...document.querySelectorAll(".article-toc a")].map((a) => decodeURIComponent(a.getAttribute("href") ?? "")),
@@ -110,13 +118,16 @@ try {
       labels: [...root.querySelectorAll(".editor-callout")].map((el) => [el.dataset.variant, el.querySelector("strong[data-editor-prevent-deserialization]")?.innerText]),
       inline: [...root.querySelectorAll(".editor-paragraph")].filter((el) => el.querySelector("a, .katex")).map((el) => el.innerText),
       hasLink: Boolean(link),
-      linkColor: style(link)?.color,
+      linkRgba: link ? toRgba(style(link).color) : null,
       hasInlineMath: Boolean(root.querySelector(".editor-paragraph .katex")),
       imageWidth: img?.closest("figure")?.style.width,
       live: Boolean(document.querySelector("[data-suzuri-live-photo] video")),
       tableHeight: document.querySelector(".article-plate .editor-table table")?.getBoundingClientRect().height ?? 0,
       tableScroll: (() => { const box = document.querySelector(".article-plate .editor-table"); return [box.scrollWidth - box.clientWidth, box.scrollHeight - box.clientHeight]; })(),
       rootColor: style(root).color, rootBg: style(root).backgroundColor,
+      primaryRgba: toRgba(style(root).getPropertyValue("--suzuri-primary").trim()),
+      quoteBorderRgba: toRgba(style(root).getPropertyValue("--suzuri-quote-border").trim()),
+      codeBgRgba: toRgba(style(root).getPropertyValue("--suzuri-code-bg").trim()),
       rootLeft: Math.round(root.getBoundingClientRect().left),
       titleLeft: Math.round(title.getBoundingClientRect().left),
       column: root.clientWidth, h1: style(root.querySelector("h1")).fontSize,
@@ -142,7 +153,12 @@ try {
     ["36px", "normal", "14px 16px"], "1920px 桌面视口匹配 Suzuri Phase A 排版与紧凑代码框");
   assert.ok(page.column >= 760, `正文铺满 --article-max-width（当前 ${page.column}px）`);
   assert.ok(page.bodyFont.startsWith("ui-sans-serif"), "文章正文使用 Suzuri 无衬线字体");
+  const isNeutral = ([r, g, b], maxSpread = 12) => Math.max(r, g, b) - Math.min(r, g, b) <= maxSpread;
+  const isRestrainedBlue = ([r, g, b]) => b > r + 40 && b > g + 10;
   assert.equal(page.rootBg, "rgba(0, 0, 0, 0)", "正文背景透明融入星空");
+  assert.ok(isNeutral(page.primaryRgba, 6) && page.primaryRgba[0] >= 210, `深色模式保留 Suzuri 原生中性浅灰 --suzuri-primary（rgba=${page.primaryRgba}）`);
+  assert.ok(isRestrainedBlue(page.linkRgba), `深色模式链接保持 Suzuri 原生克制蓝色，非紫色（rgba=${page.linkRgba}）`);
+  assert.ok(isNeutral(page.quoteBorderRgba) && isNeutral(page.codeBgRgba), `深色模式引用/代码块保持中性灰（quote=${page.quoteBorderRgba}, code=${page.codeBgRgba}）`);
   await shot(browser, "post-1920-dark");
 
   // 目录跳转
@@ -175,12 +191,35 @@ try {
   await mouse(browser, "mouseReleased", badge);
   assert.ok(await waitFor(browser, `document.querySelector(".plate-live-clip").hasAttribute("data-playing")`, 4000), "点 LIVE 播放");
 
-  // 浅色主题：变量跟着站点走
+  // 浅色主题：使用 Suzuri 原生浅色中性色板
   await browser.evaluate(`document.documentElement.dataset.theme = "light"`);
   await sleep(500);
-  const light = await browser.evaluate(`({ root: getComputedStyle(document.querySelector(".article-plate .suzuri-root")).color, body: getComputedStyle(document.body).color, border: getComputedStyle(document.querySelector(".article-plate .suzuri-root")).getPropertyValue("--suzuri-border").trim() })`);
+  const light = await browser.evaluate(`(() => {
+    const root = document.querySelector(".article-plate .suzuri-root");
+    const link = root.querySelector(".editor-paragraph a");
+    const s = getComputedStyle(root);
+    const toRgba = (cssColor) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = cssColor;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    };
+    return {
+      root: s.color,
+      body: getComputedStyle(document.body).color,
+      border: s.getPropertyValue("--suzuri-border").trim(),
+      primaryRgba: toRgba(s.getPropertyValue("--suzuri-primary").trim()),
+      linkRgba: link ? toRgba(getComputedStyle(link).color) : null,
+      codeBgRgba: toRgba(s.getPropertyValue("--suzuri-code-bg").trim()),
+    };
+  })()`);
   assert.notEqual(light.root, page.rootColor, "Suzuri 正文跟随浅色主题");
   assert.ok(light.border.length > 0, "Suzuri 边框变量存在");
+  assert.ok(isNeutral(light.primaryRgba, 6) && light.primaryRgba[0] <= 50, `浅色模式保留 Suzuri 原生中性深灰 --suzuri-primary（rgba=${light.primaryRgba}）`);
+  assert.ok(isRestrainedBlue(light.linkRgba), `浅色模式链接保持 Suzuri 原生克制蓝色，非紫色（rgba=${light.linkRgba}）`);
+  assert.ok(isNeutral(light.codeBgRgba), `浅色模式代码块保持中性灰（rgba=${light.codeBgRgba}）`);
   await browser.evaluate(`window.scrollTo(0, 0)`);
   await sleep(400);
   await shot(browser, "post-1920-light");

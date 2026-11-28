@@ -97,6 +97,11 @@ assert.ok(!html.includes('\uFEFF'))
 assert.ok(html.includes('class="katex'), '公式用 KaTeX 渲染')
 assert.equal(html.includes('data-fallback'), false)
 
+// Keep @suzuri/editor's native restrained neutral palette untouched (no Yozora brand skinning).
+const sharedThemeCss = readFileSync(new URL('../shared/suzuri-theme.css', import.meta.url), 'utf8')
+assert.equal(/--suzuri-[a-z-]+\s*:/.test(sharedThemeCss), false, 'shared/suzuri-theme.css must not override --suzuri-* color/theme tokens')
+assert.equal(/#9b4f96|#e0a6e8|var\(--(?:primary|link|ring)\b/.test(sharedThemeCss), false, 'shared/suzuri-theme.css must not inject Yozora purple brand colors')
+
 const note = await render(JSON.stringify(envelope), 'note')
 assert.ok(note.includes('font-serif') && note.includes('data-variant="note"'), '手记使用衬线字体')
 
