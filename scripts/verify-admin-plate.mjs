@@ -21,6 +21,17 @@ const load = (path, mocks = {}) => {
   return module.exports
 }
 
+// The host uses a 14px root. Only package declaration values use Playground units.
+const adminRequire = createRequire(new URL('package.json', admin))
+const postcss = adminRequire('postcss')
+const cssPlugins = adminRequire('./postcss.config.js').plugins
+const pickerClass = String.raw`.h-\[23rem\]`
+const pickerCss = `${pickerClass} { height: 23rem; width: 19.5rem }`
+const compile = (from) => postcss(cssPlugins).process(pickerCss, { from }).css
+const packageCss = compile(adminRequire.resolve('@suzuri/editor/style.css'))
+assert.ok(packageCss.includes(pickerClass) && packageCss.includes('height: 368px') && packageCss.includes('width: 312px'))
+assert.ok(compile(new URL('src/index.css', admin).pathname).includes('height: 23rem'))
+
 const { hasRichContent, richContentForComparison } = load('utils/rich-content.ts')
 const { isRichFormat, lexicalOverwriteError, publishFormatError } = load('shared/types/base.ts')
 const { diffTextOf, plateMarkdown, canLexicalDiff, formatChangeNotice } = load('utils/plate-text.ts', { '@suzuri/editor/schema': schema })
@@ -87,7 +98,6 @@ assert.equal(reopened.value.document.children[0].type, 'heading')
 assert.equal(reopened.value.document.children[2].url, 'https://img.example/a.png', '其余内容原样')
 assert.equal(draft.document.children[1].children[1].url, 'https://', '原稿对象没被改动')
 // 用真实的 Suzuri 编辑器渲染一遍：原稿会让它初始化抛错，打开的副本不会
-const adminRequire = createRequire(new URL('package.json', admin))
 const { createElement } = adminRequire('react')
 const { renderToString } = adminRequire('react-dom/server')
 const { SuzuriEditor } = await import(new URL('node_modules/@suzuri/editor/dist/react/index.js', admin))

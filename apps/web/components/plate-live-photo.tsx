@@ -3,7 +3,7 @@
 import { bindLivePhoto, type LivePhotoPlayer } from "@suzuri/editor/live-photo";
 import { createMotionPhoto } from "@yozora/live-photo";
 import { readImage } from "@yozora/live-photo/browser";
-import "@yozora/live-photo/style.css";
+import { createPortal } from "react-dom";
 import { Download } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { downloadLivePhoto } from "../lib/live-photo-download";
@@ -12,10 +12,10 @@ import { useT } from "./locale-provider";
 // Plate 正文里的实况图：封面 + 静音短片。按住画面 250ms（或聚焦 LIVE 后按住空格）播放，点一下 LIVE 播完整段；
 // 右下角下载成一张 Motion Photo（封面 JPEG + 视频），需要两个地址都允许跨域读取。播放逻辑用 Suzuri 的无框架播放器。
 // 下载限大小边读边数、30 秒超时，离开页面时取消（lib/live-photo-download.ts）。
-export default function PlateLivePhoto({ url, videoUrl, alt, width, height }: { url: string; videoUrl: string; alt?: string; width?: number; height?: number }) {
+export default function PlateLivePhoto({ frame, badge, url, videoUrl }: { frame: HTMLElement; badge: HTMLElement; url: string; videoUrl: string }) {
   const t = useT().livePhoto;
   const video = useRef<HTMLVideoElement>(null);
-  const badge = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const player = useRef<LivePhotoPlayer | null>(null);
   const [playing, setPlaying] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -30,9 +30,9 @@ export default function PlateLivePhoto({ url, videoUrl, alt, width, height }: { 
 
   useEffect(() => {
     const clip = video.current;
-    if (!clip?.parentElement || !badge.current) return;
+    if (!clip || !trigger.current) return;
     setFailed(false);
-    player.current = bindLivePhoto(clip.parentElement, clip, badge.current, {
+    player.current = bindLivePhoto(frame, clip, trigger.current, {
       playing: setPlaying,
       error: () => setFailed(true),
     });
@@ -40,7 +40,7 @@ export default function PlateLivePhoto({ url, videoUrl, alt, width, height }: { 
       player.current?.dispose();
       player.current = null;
     };
-  }, [videoUrl]);
+  }, [frame, videoUrl]);
 
   async function download() {
     if (saving === "busy") return;
@@ -71,20 +71,15 @@ export default function PlateLivePhoto({ url, videoUrl, alt, width, height }: { 
   }
 
   return (
-    <span className="yz-live-frame plate-live" data-playing={playing ? "" : undefined}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={url} alt={alt ?? ""} width={width} height={height} draggable={false} />
-      <video ref={video} className="yz-live-clip" src={videoUrl} muted playsInline preload="none" style={{ opacity: Number(playing) }} aria-hidden="true" />
-      <button
-        ref={badge}
-        type="button"
-        className="yz-live-badge"
-        aria-label={t.hold}
-        title={t.hold}
-        onClick={() => (player.current?.isPlaying() ? player.current.stop() : player.current?.play())}
-      >
-        {failed ? t.unavailable : playing ? t.playing : `◉ ${t.live}`}
-      </button>
+    <>
+      <video ref={video} className="plate-live-clip" src={videoUrl} muted playsInline preload="none" data-playing={playing || undefined} aria-hidden="true" />
+      {createPortal(
+        <button type="button" ref={trigger} className="plate-live-trigger"
+          aria-label={failed ? t.unavailable : playing ? t.playing : t.hold}
+          title={failed ? t.unavailable : t.hold} aria-pressed={playing}
+          onClick={() => player.current?.isPlaying() ? player.current.stop() : player.current?.play()} />,
+        badge,
+      )}
       <button
         type="button"
         className="plate-live-download"
@@ -95,6 +90,6 @@ export default function PlateLivePhoto({ url, videoUrl, alt, width, height }: { 
       >
         <Download size={14} aria-hidden="true" />
       </button>
-    </span>
+    </>
   );
 }

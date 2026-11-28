@@ -17,8 +17,6 @@ import type { PlateInitialValue } from './initial-value'
 import { prepareInitialValue } from './initial-value'
 
 import '@fontsource-variable/noto-serif-sc'
-import '@suzuri/editor/style.css'
-import 'katex/dist/katex.min.css'
 import './plate-editor.css'
 
 // Vue 挂 React 的 Suzuri（Plate 54）编辑器，仿 rich/RichEditor.tsx：props 变了重新 render，
@@ -63,7 +61,7 @@ export const PlateEditor = defineComponent({
           documentKey: props.documentKey,
           placeholder: props.placeholder,
           font: props.variant === 'note' ? 'serif' : 'sans',
-          variant: 'fullWidth',
+          variant: 'default',
           readOnly: props.readOnly,
           onUploadImage: props.onUploadImage,
           onUploadLivePhoto: props.onUploadLivePhoto,

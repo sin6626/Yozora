@@ -1,3 +1,13 @@
+@import '@suzuri/editor/style.css';
+@import 'katex/dist/katex.min.css';
+
+.suzuri-root {
+  font-size: 16px;
+  /* Keep the logical alignment when the dashboard's legacy CSS transform runs. */
+  --plate-header-align: start;
+}
+.plate-editor th.editor-tableCell { text-align: var(--plate-header-align); }
+
 /* Suzuri 编辑器在后台：外观沿用 Suzuri 自带的中性配色（和后台 #171717 主色一致），只改手记的字体。
    手记用思源宋体（和前台手记、Haklex 手记编辑器同款，浏览器按字下载切片），加粗用黑体：宋体正文的强调按中文排版习惯用黑体。
    后台的 PostCSS 会把 Suzuri 样式表里的 @layer 展开成 :not(#\#) 这样的高优先级选择器，普通选择器压不过它的 font-serif 工具类，

@@ -9,7 +9,7 @@ import "./article-toc.css";
 // 直接读 DOM 可以保证锚点与正文一致，不必在这里重复实现两套 slug 规则。
 type Entry = { id: string; text: string; level: number };
 
-const headingSelector = ".article-rich :is(h1, h2, h3, h4), .article-body :is(h1, h2, h3, h4)";
+const headingSelector = ":is(.article-rich, .article-body, .article-plate) :is(h1, h2, h3, h4)";
 // 滚动到距视口顶部这么近时，视为进入该章节。
 const activeOffset = 120;
 

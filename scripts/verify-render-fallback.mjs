@@ -1,15 +1,14 @@
 // 真实的 RenderFallback（apps/web/components/render-fallback.tsx）在 Plate 正文通过校验、渲染时才出错的情况下兜底：
-// ① 服务端：正文里的 Server Component 抛错（这里让代码框抛），用 Next 同款的流式渲染（renderToReadableStream）整页渲染，
+// ① 服务端：正文里的 Server Component 抛错（这里让 SuzuriContent 抛），用 Next 同款的流式渲染（renderToReadableStream）整页渲染，
 //    页面不报错，正文换成 Markdown，正文外面的内容照常在 HTML 里——不会整段换成外层 Suspense 的“读取中”；
 // ② 浏览器：接手服务端出错的那段时再渲染一次仍出错，ErrorBoundary 换成 Markdown；
-// ③ 浏览器：Client Component（实况图播放器）只在浏览器里抛错，同样换成 Markdown，页面其他部分不受影响。
+// ③ 浏览器：Client Component（正文交互层）只在浏览器里抛错，同样换成 Markdown，页面其他部分不受影响。
 // verify-plate-content.mjs 为了用 renderToStaticMarkup 把它换成了直接返回 children 的替身，这里补上真实边界。
 // 用法：node scripts/verify-render-fallback.mjs（已并入 pnpm verify）
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import vm from 'node:vm'
-import { i18nServer } from './lib/i18n-mock.mjs'
 
 const web = new URL('../apps/web/', import.meta.url)
 const require = createRequire(new URL('package.json', web))
@@ -30,18 +29,15 @@ const load = (file, mocks = {}) => {
   return module.exports
 }
 const RenderFallback = load('render-fallback.tsx').default
-const LivePhoto = ({ videoUrl }) => {
+const Interactions = ({ children }) => {
   if (typeof window !== 'undefined' && window.__clientBoom) throw new Error('client boom')
-  return h('span', { 'data-live': videoUrl })
+  return children
 }
-const plate = (codeFrame) => load('plate-content.tsx', {
+const plate = (SuzuriContent = staticEntry.SuzuriContent) => load('plate-content.tsx', {
   '@suzuri/editor/schema': schema,
-  '@suzuri/editor/static': staticEntry,
-  '../lib/i18n/server': i18nServer(ts),
-  './code-frame': { default: codeFrame, canHighlight: () => false, highlight: async () => '' },
-  './image-lightbox': { default: ({ children }) => h('div', null, children) },
+  '@suzuri/editor/static': { SuzuriContent },
+  './plate-interactions': { default: Interactions },
   './render-fallback': { default: RenderFallback },
-  './plate-live-photo': { default: LivePhoto },
 }).default
 
 const envelope = JSON.stringify(schema.createEnvelope({ children: [
@@ -71,7 +67,7 @@ assert.equal(server.html.includes('Plate 标题'), false)
 assert.equal(server.html.includes('Markdown 兜底'), false, '占位是空的（正常流式时不会先露出 Markdown），出错的正文由浏览器接手后换成 Markdown（见②）')
 
 // 正常时照常是 Plate 正文
-const fine = await ssr(await page(plate(({ code }) => h('pre', null, code))))
+const fine = await ssr(await page(plate()))
 assert.deepEqual(fine.errors, [])
 assert.ok(fine.html.includes('Plate 标题') && !fine.html.includes('Markdown 兜底'), '没出错时不显示兜底')
 
@@ -97,7 +93,7 @@ try {
   assert.ok(hydrated.html.includes('Markdown 兜底') && hydrated.html.includes('文末'), '浏览器里仍是 Markdown，页面其他部分在')
 
   // ③ 服务端正常，只有浏览器里的 Client Component 抛错
-  const clientTree = await page(plate(({ code }) => h('pre', null, code)))
+  const clientTree = await page(plate())
   window.__clientBoom = true
   const client = await browser('', clientTree)
   assert.deepEqual(client.caught, ['client boom'], 'ErrorBoundary 接住 Client Component 的错误')
