@@ -2,15 +2,14 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import CodeCopy from "./code-copy";
 import ImageLightbox from "./image-lightbox";
 import { useT } from "./locale-provider";
 import PlateLivePhoto from "./plate-live-photo";
 
 const imageFrame = ".editor-image figure > div";
 
-// Keep Suzuri's server-rendered captions, alignment, sizing and code tokens intact.
-// Only interactive controls are mounted into the existing frames after hydration.
+// Keep Suzuri's server-rendered captions, alignment, sizing, and Shiki code blocks intact.
+// Mount only interactive image lightbox triggers and Live Photo playback controls after hydration.
 export default function PlateInteractions({ children, variant }: { children: ReactNode; variant: "article" | "note" }) {
   const root = useRef<HTMLDivElement>(null);
   const t = useT().lightbox;
@@ -22,10 +21,6 @@ export default function PlateInteractions({ children, variant }: { children: Rea
     for (const frame of body.querySelectorAll(imageFrame)) {
       const image = frame.querySelector("img");
       if (image) portals.push(createPortal(<button type="button" className="plate-zoom" aria-label={image.alt || t.view} />, frame, String(portals.length)));
-    }
-    for (const code of body.querySelectorAll(".editor-codeBlock pre code")) {
-      const frame = code.parentElement?.parentElement;
-      if (frame) portals.push(createPortal(<CodeCopy code={code.textContent ?? ""} className="plate-code-copy" />, frame, String(portals.length)));
     }
     for (const frame of body.querySelectorAll<HTMLElement>("[data-suzuri-live-photo][data-video-url]")) {
       const cover = frame.querySelector("img");

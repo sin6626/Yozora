@@ -1,5 +1,5 @@
 // Plate 正文（apps/web/components/plate-content.tsx）用真实的 @suzuri/editor 渲染：
-// 合法信封完整保留 Suzuri 原生静态标记（标题 id、代码框、图片、提示框、实况图和公式），
+// 合法信封完整保留 Suzuri 原生静态标记（标题 id、紧凑代码框 + 复制按钮、图片、语义提示框、实况图和公式），
 // 坏信封、坏 JSON、未知节点一律退回传进来的 Markdown 兜底，不让详情页报错。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -28,9 +28,17 @@ const load = (file, mocks) => {
   return module.exports
 }
 
+const codeFrame = load('code-frame.tsx', {
+  'next/cache': { cacheLife() {} },
+  shiki: { bundledLanguages: {}, codeToHtml: async () => '' },
+  '@haklex/rich-renderer-codeblock/icons': { LanguageIcon: () => null },
+  './code-copy': { default: ({ code, className }) => createElement('button', { className, 'data-copy': code }) },
+})
+
 const plate = load('plate-content.tsx', {
   '@suzuri/editor/schema': schema,
   '@suzuri/editor/static': staticEntry,
+  './code-frame': codeFrame,
   './plate-interactions': { default: ({ children, variant }) => createElement('div', { className: 'article-plate', 'data-variant': variant }, children) },
   './render-fallback': { default: ({ children }) => children },
 }).default
@@ -60,10 +68,8 @@ const envelope = schema.createEnvelope({
 const html = await render(JSON.stringify(envelope))
 assert.ok(!html.includes('article-body'), 'Plate 正文独立于 Markdown 样式')
 assert.ok(html.includes('id="安装"') && html.includes('id="安装-2"'), '标题带唯一目录锚点')
-const native = renderToStaticMarkup(createElement(staticEntry.SuzuriContent, { document: JSON.parse(JSON.stringify(envelope)) }))
-// React may hoist image preload links before the root.
-const nativeRoot = native.slice(native.indexOf('<div'))
-assert.ok(html.includes(nativeRoot), '服务端完整保留 Suzuri 的原生排版、标记、代码高亮与媒体结构')
+assert.ok(html.includes('class="plate-code-frame"') && html.includes('TypeScript') && html.includes('class="plate-code-copy"'), '代码块使用紧凑顶栏与复制按钮')
+assert.ok(html.includes('data-external-link="true"') && html.includes('noopener') && html.includes('noreferrer'), '外链带安全属性与外链标记')
 assert.ok(html.includes('data-suzuri-live-photo') && html.includes('width:60%'))
 assert.ok(!html.includes('\uFEFF'))
 assert.ok(html.includes('class="katex'), '公式用 KaTeX 渲染')
@@ -87,4 +93,4 @@ for (const [label, content] of [
   assert.equal(await render(content), '<p data-fallback="">Markdown 兜底</p>', `${label}退回 Markdown`)
 }
 
-console.log('PASS Plate body renders with native Suzuri markup, heading IDs, serif notes and KaTeX; invalid envelopes fall back to Markdown')
+console.log('PASS Plate body renders with Suzuri markup, compact Shiki code frame, heading IDs, external links, serif notes and KaTeX; invalid envelopes fall back to Markdown')

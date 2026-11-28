@@ -124,10 +124,52 @@
 }
 
 /* Rich editor toolbar: hide shadow when not sticky */
-.write-editor-wrapper.rich-editor-mode [role='toolbar'] {
+.write-editor-wrapper.rich-editor-mode:not(.plate-editor-mode) [role='toolbar'] {
   box-shadow: none;
 }
 
-.write-editor-wrapper.rich-editor-mode.toolbar-stuck [role='toolbar'] {
+.write-editor-wrapper.rich-editor-mode:not(.plate-editor-mode).toolbar-stuck [role='toolbar'] {
   box-shadow: var(--rc-shadow-top-bar);
+}
+
+/* ========================================
+   Plate (Suzuri) Full-Width Canvas Styles
+   ======================================== */
+
+.write-editor-wrapper.plate-editor-mode {
+  --suzuri-content-max-width: 768px;
+}
+
+/* Align header left/right edges to Suzuri Editor's exact default gutters so
+   title, slug, and prose column share one crisp vertical axis at all widths. */
+.write-editor-wrapper.plate-editor-mode .write-editor-header {
+  max-width: none;
+  width: 100%;
+  margin: 0;
+  padding-top: 1.5rem;
+  padding-bottom: 0.75rem;
+  padding-inline-start: max(
+    52px,
+    calc(50% - var(--suzuri-content-max-width) / 2)
+  );
+  padding-inline-end: max(
+    36px,
+    calc(50% - var(--suzuri-content-max-width) / 2)
+  );
+}
+
+/* Unlock full writing-pane width so Suzuri's EditorContainer owns all left and
+   right whitespace gutters (enabling effortless Block Selection drag) and the
+   fixed toolbar has full width without clipping. */
+.write-editor-wrapper.plate-editor-mode .write-editor-content {
+  max-width: none;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  flex: 1 0 auto;
+}
+
+.write-editor-wrapper.plate-editor-mode .write-editor-content > div {
+  flex: 1 0 auto;
+  height: auto;
 }

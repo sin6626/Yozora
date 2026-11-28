@@ -36,6 +36,7 @@ const Interactions = ({ children }) => {
 const plate = (SuzuriContent = staticEntry.SuzuriContent) => load('plate-content.tsx', {
   '@suzuri/editor/schema': schema,
   '@suzuri/editor/static': { SuzuriContent },
+  './code-frame': { PlateCodeBlock: ({ code }) => h('pre', null, h('code', null, code)) },
   './plate-interactions': { default: Interactions },
   './render-fallback': { default: RenderFallback },
 }).default

@@ -97,11 +97,13 @@ export const PlateWriteEditor = defineComponent({
       >
         <PlateEditor
           ref={editorRef}
-          class="mt-8 h-full w-full"
+          class="h-full w-full"
           documentKey={String(documentKey.value)}
           initialValue={props.richContent}
           placeholder="输入 / 打开命令菜单…"
           variant={props.variant === 'note' ? 'note' : 'article'}
+          surface="transparent"
+          stickyToolbar
           onUploadImage={uploadImage}
           onUploadLivePhoto={uploadLivePhoto}
           onChange={(envelope: SuzuriEnvelope) => {

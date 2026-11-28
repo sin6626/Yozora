@@ -94,37 +94,42 @@ try {
   assert.ok(await waitFor(browser, `document.querySelector(".article-plate .suzuri-root")?.checkVisibility() === true`, 60000), "Plate 文章渲染出 Suzuri 正文");
   const page = await browser.evaluate(`(() => {
     const root = document.querySelector(".article-plate .suzuri-root");
+    const title = document.querySelector(".post-detail-title");
     const style = (el) => el && getComputedStyle(el);
     const tones = Object.fromEntries([...document.querySelectorAll(".editor-callout")].map((el) => [el.dataset.variant, style(el).backgroundColor]));
     const img = document.querySelector(".editor-image img");
+    const link = root.querySelector(".editor-paragraph a");
     return {
       headings: [...root.querySelectorAll("h1[id], h2[id], h3[id]")].map((h) => h.id),
       toc: [...document.querySelectorAll(".article-toc a")].map((a) => decodeURIComponent(a.getAttribute("href") ?? "")),
-      highlight: Boolean(root.querySelector("pre [data-code-block-syntax]")),
+      highlight: Boolean(root.querySelector(".plate-code-body .shiki span")),
       copy: Boolean(document.querySelector(".article-plate .plate-code-copy")),
       katex: document.querySelectorAll(".article-plate .katex").length,
       katexFont: style(document.querySelector(".article-plate .katex"))?.fontFamily,
       tones,
       labels: [...root.querySelectorAll(".editor-callout")].map((el) => [el.dataset.variant, el.querySelector("strong[data-editor-prevent-deserialization]")?.innerText]),
       inline: [...root.querySelectorAll(".editor-paragraph")].filter((el) => el.querySelector("a, .katex")).map((el) => el.innerText),
-      hasLink: Boolean(root.querySelector(".editor-paragraph a")),
+      hasLink: Boolean(link),
+      linkColor: style(link)?.color,
       hasInlineMath: Boolean(root.querySelector(".editor-paragraph .katex")),
       imageWidth: img?.closest("figure")?.style.width,
       live: Boolean(document.querySelector("[data-suzuri-live-photo] video")),
       tableHeight: document.querySelector(".article-plate .editor-table table")?.getBoundingClientRect().height ?? 0,
       tableScroll: (() => { const box = document.querySelector(".article-plate .editor-table"); return [box.scrollWidth - box.clientWidth, box.scrollHeight - box.clientHeight]; })(),
       rootColor: style(root).color, rootBg: style(root).backgroundColor,
+      rootLeft: Math.round(root.getBoundingClientRect().left),
+      titleLeft: Math.round(title.getBoundingClientRect().left),
       column: root.clientWidth, h1: style(root.querySelector("h1")).fontSize,
       paragraphSpacing: style(root.querySelector(".editor-paragraph")).letterSpacing,
-      codePadding: style(root.querySelector("pre")).padding,
+      codePadding: style(root.querySelector(".plate-code-body pre")).padding,
       bodyFont: style(root.querySelector(".editor-paragraph")).fontFamily,
     };
   })()`);
   assert.ok(page.headings.includes("中文标题") && page.headings.length >= 5, `标题带 id：${page.headings}`);
   assert.ok(page.toc.includes("#中文标题"), `目录收了正文标题：${page.toc}`);
-  assert.ok(page.highlight && page.copy, "代码块保留原生高亮和复制按钮");
+  assert.ok(page.highlight && page.copy, "代码块用 Shiki 高亮且带顶栏复制按钮");
   assert.ok(page.katex >= 2 && page.katexFont.includes("KaTeX"), "行内与块级公式用 KaTeX 字体");
-  assert.ok(page.tones.warning && page.tones.tip && page.tones.warning === page.tones.tip, "提示框共用 Suzuri 的中性底色");
+  assert.ok(page.tones.warning && page.tones.tip && page.tones.warning !== page.tones.tip, `提示框按语义区分底色（warning=${page.tones.warning}, tip=${page.tones.tip}）`);
   assert.ok(page.hasLink && page.hasInlineMath, "检查正文中的行内链接与行内公式");
   assert.ok(page.inline.every((text) => !text.includes("\uFEFF")), "链接/公式所在段落的 innerText 不含 U+FEFF");
   for (const [tone, label] of page.labels) assert.equal(label, (tone || "note").toUpperCase());
@@ -132,10 +137,12 @@ try {
   assert.ok(page.live, "实况图有短片");
   assert.ok(page.tableHeight > 100, `表格要撑开、看得见（现在 ${page.tableHeight}px 高）`);
   assert.deepEqual(page.tableScroll, [0, 0], "宽屏下表格放得下，不出滚动条");
-  assert.deepEqual([page.column, page.h1, page.paragraphSpacing, page.codePadding],
-    [700, "36px", "normal", "32px 16px 32px 32px"], "1920px 桌面视口匹配 Playground 排版");
+  assert.ok(Math.abs(page.rootLeft - page.titleLeft) <= 2, `正文左缘与文章标题对齐（rootLeft=${page.rootLeft}, titleLeft=${page.titleLeft}）`);
+  assert.deepEqual([page.h1, page.paragraphSpacing, page.codePadding],
+    ["36px", "normal", "14px 16px"], "1920px 桌面视口匹配 Suzuri Phase A 排版与紧凑代码框");
+  assert.ok(page.column >= 760, `正文铺满 --article-max-width（当前 ${page.column}px）`);
   assert.ok(page.bodyFont.startsWith("ui-sans-serif"), "文章正文使用 Suzuri 无衬线字体");
-  assert.notEqual(page.rootBg, "rgba(0, 0, 0, 0)", "正文使用原生编辑器底色");
+  assert.equal(page.rootBg, "rgba(0, 0, 0, 0)", "正文背景透明融入星空");
   await shot(browser, "post-1920-dark");
 
   // 目录跳转

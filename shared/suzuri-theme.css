@@ -1,0 +1,97 @@
+/* Shared Yozora starry theme tokens for @suzuri/editor (Admin & Web).
+   Scoped strictly to .suzuri-root (and its portaled overlays) so Admin
+   NaiveUI / UnoCSS chrome and Web layout stay completely unpolluted.
+   Web supplies reactive light-dark() variables (--foreground, --link, etc.)
+   across all palettes (night, ink, galaxy); Admin has no Web CSS variables,
+   so light/dark fallbacks provide matching Yozora starry tones. */
+
+.suzuri-root {
+  --suzuri-background: var(--content-bg, var(--background, #fbf8fd));
+  --suzuri-foreground: var(--foreground, #231d33);
+  --suzuri-card: var(--surface, #ffffff);
+  --suzuri-card-foreground: var(--foreground, #231d33);
+  --suzuri-popover: var(--glass-popup, #ffffff);
+  --suzuri-popover-foreground: var(--foreground, #231d33);
+  --suzuri-primary: var(--primary, #9b4f96);
+  --suzuri-primary-foreground: var(--primary-foreground, #ffffff);
+  --suzuri-secondary: var(--muted, #f3eef8);
+  --suzuri-secondary-foreground: var(--foreground, #231d33);
+  --suzuri-muted: var(--muted, #f3eef8);
+  --suzuri-muted-foreground: var(--muted-foreground, #6b6280);
+  --suzuri-accent: var(--accent, #f0e9f7);
+  --suzuri-accent-foreground: var(--foreground, #231d33);
+  --suzuri-destructive: var(--danger, #b42318);
+  --suzuri-border: var(--border, rgb(35 29 51 / 12%));
+  --suzuri-input: var(--border-strong, rgb(35 29 51 / 22%));
+  --suzuri-ring: var(--ring, #9b4f96);
+  --suzuri-editor-primary: var(--primary, #9b4f96);
+
+  /* Brand links */
+  --suzuri-link: var(--link, #9b4f96);
+  --suzuri-link-hover: color-mix(in srgb, var(--suzuri-link) 80%, var(--suzuri-foreground));
+
+  /* Semantic callouts (5 crisp variants for light sky) */
+  --suzuri-callout-note: oklch(53% 0.165 256);
+  --suzuri-callout-tip: oklch(50% 0.145 156);
+  --suzuri-callout-important: oklch(52% 0.175 312);
+  --suzuri-callout-warning: oklch(60% 0.16 68);
+  --suzuri-callout-caution: oklch(54% 0.195 24);
+  --suzuri-callout-bg-mix: 7%;
+  --suzuri-callout-border-mix: 24%;
+
+  /* Compact code block, blockquote & table surfaces */
+  --suzuri-code-bg: color-mix(in srgb, var(--muted, #f3eef8) 88%, transparent);
+  --suzuri-code-header-bg: color-mix(in srgb, var(--accent, #ebe3f5) 88%, transparent);
+  --suzuri-code-border: var(--border, rgb(35 29 51 / 12%));
+  --suzuri-quote-bg: color-mix(in srgb, var(--primary, #9b4f96) 6%, transparent);
+  --suzuri-quote-border: color-mix(in srgb, var(--primary, #9b4f96) 52%, transparent);
+  --suzuri-table-header-bg: color-mix(in srgb, var(--muted, #f3eef8) 92%, transparent);
+  --suzuri-table-stripe-bg: color-mix(in srgb, var(--muted, #f3eef8) 42%, transparent);
+  --suzuri-table-hover-bg: color-mix(in srgb, var(--accent, #f0e9f7) 68%, transparent);
+}
+
+:is(.dark, [data-theme='dark']) .suzuri-root,
+.suzuri-root:is(.dark, [data-theme='dark']) {
+  --suzuri-background: var(--content-bg, var(--background, #110e1b));
+  --suzuri-foreground: var(--foreground, #ece8f4);
+  --suzuri-card: var(--surface, #1d1a26);
+  --suzuri-card-foreground: var(--foreground, #ece8f4);
+  --suzuri-popover: var(--glass-popup, #1e1c24);
+  --suzuri-popover-foreground: var(--foreground, #ece8f4);
+  --suzuri-primary: var(--primary, #e0a6e8);
+  --suzuri-primary-foreground: var(--primary-foreground, #1d1424);
+  --suzuri-secondary: var(--muted, rgb(236 232 244 / 7%));
+  --suzuri-secondary-foreground: var(--foreground, #ece8f4);
+  --suzuri-muted: var(--muted, rgb(236 232 244 / 7%));
+  --suzuri-muted-foreground: var(--muted-foreground, #a59fb8);
+  --suzuri-accent: var(--accent, rgb(236 232 244 / 11%));
+  --suzuri-accent-foreground: var(--foreground, #ece8f4);
+  --suzuri-destructive: var(--danger, #f4a3a8);
+  --suzuri-border: var(--border, rgb(236 232 244 / 12%));
+  --suzuri-input: var(--border-strong, rgb(236 232 244 / 20%));
+  --suzuri-ring: var(--ring, #e0a6e8);
+  --suzuri-editor-primary: var(--primary, #e0a6e8);
+
+  /* Brand links */
+  --suzuri-link: var(--link, #e0a6e8);
+  --suzuri-link-hover: color-mix(in srgb, var(--suzuri-link) 78%, white);
+
+  /* Semantic callouts (5 crisp variants for starry dark sky) */
+  --suzuri-callout-note: oklch(74% 0.14 252);
+  --suzuri-callout-tip: oklch(75% 0.14 158);
+  --suzuri-callout-important: oklch(76% 0.145 312);
+  --suzuri-callout-warning: oklch(80% 0.14 78);
+  --suzuri-callout-caution: oklch(73% 0.165 22);
+  --suzuri-callout-bg-mix: 11%;
+  --suzuri-callout-border-mix: 28%;
+
+  /* Subtle starry-night harmonious surfaces */
+  --suzuri-code-bg: color-mix(in srgb, var(--surface, #1f1b2b) 76%, transparent);
+  --suzuri-code-header-bg: color-mix(in srgb, var(--accent, #262135) 72%, transparent);
+  --suzuri-code-border: var(--border, rgb(236 232 244 / 12%));
+  --suzuri-quote-bg: color-mix(in srgb, var(--primary, #e0a6e8) 7%, transparent);
+  --suzuri-quote-border: color-mix(in srgb, var(--primary, #e0a6e8) 55%, transparent);
+  --suzuri-table-header-bg: color-mix(in srgb, var(--accent, rgb(236 232 244 / 10%)) 65%, transparent);
+  --suzuri-table-stripe-bg: color-mix(in srgb, var(--muted, rgb(236 232 244 / 4%)) 45%, transparent);
+  --suzuri-table-hover-bg: color-mix(in srgb, var(--accent, rgb(236 232 244 / 10%)) 85%, transparent);
+}

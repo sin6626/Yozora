@@ -167,6 +167,7 @@ export const WriteEditorBase = defineComponent({
           class={[
             'write-editor-wrapper min-h-[100dvh]',
             isRichMode.value && 'rich-editor-mode',
+            props.contentFormat === 'plate' && 'plate-editor-mode',
             isToolbarStuck.value && 'toolbar-stuck',
           ]}
         >
