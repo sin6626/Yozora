@@ -48,6 +48,14 @@
   --suzuri-table-header-bg: color-mix(in srgb, var(--muted, #f3eef8) 92%, transparent);
   --suzuri-table-stripe-bg: color-mix(in srgb, var(--muted, #f3eef8) 42%, transparent);
   --suzuri-table-hover-bg: color-mix(in srgb, var(--accent, #f0e9f7) 68%, transparent);
+
+  /* Phase B surface refinements (kbd, details, tabs, linkCard, footnotes) */
+  --suzuri-kbd-bg: color-mix(in srgb, var(--muted, #f3eef8) 92%, transparent);
+  --suzuri-kbd-border: var(--border-strong, rgb(35 29 51 / 20%));
+  --suzuri-panel-bg: color-mix(in srgb, var(--surface, #ffffff) 74%, transparent);
+  --suzuri-panel-header-bg: color-mix(in srgb, var(--muted, #f3eef8) 78%, transparent);
+  --suzuri-card-surface: color-mix(in srgb, var(--surface, #ffffff) 82%, transparent);
+  --suzuri-card-surface-hover: var(--surface, #ffffff);
 }
 
 :is(.dark, [data-theme='dark']) .suzuri-root,
@@ -94,4 +102,62 @@
   --suzuri-table-header-bg: color-mix(in srgb, var(--accent, rgb(236 232 244 / 10%)) 65%, transparent);
   --suzuri-table-stripe-bg: color-mix(in srgb, var(--muted, rgb(236 232 244 / 4%)) 45%, transparent);
   --suzuri-table-hover-bg: color-mix(in srgb, var(--accent, rgb(236 232 244 / 10%)) 85%, transparent);
+
+  /* Phase B surface refinements for starry dark surfaces */
+  --suzuri-kbd-bg: color-mix(in srgb, var(--accent, #262135) 82%, transparent);
+  --suzuri-kbd-border: var(--border-strong, rgb(236 232 244 / 22%));
+  --suzuri-panel-bg: color-mix(in srgb, var(--surface, #1d1a26) 62%, transparent);
+  --suzuri-panel-header-bg: color-mix(in srgb, var(--accent, #262135) 68%, transparent);
+  --suzuri-card-surface: color-mix(in srgb, var(--surface, #1d1a26) 72%, transparent);
+  --suzuri-card-surface-hover: color-mix(in srgb, var(--surface, #1d1a26) 94%, transparent);
+}
+
+/* Harmonize Phase B components with Yozora starry surfaces (scoped strictly to .suzuri-root) */
+.suzuri-root kbd {
+  background-color: var(--suzuri-kbd-bg);
+  border-color: var(--suzuri-kbd-border);
+  box-shadow: 0 1px 0 var(--suzuri-kbd-border);
+}
+
+.suzuri-root .suzuri-details {
+  background-color: var(--suzuri-panel-bg);
+}
+
+.suzuri-root .suzuri-details[data-open='true'] > .suzuri-details-summary,
+.suzuri-root details.suzuri-details[open] > .suzuri-details-summary {
+  background-color: var(--suzuri-panel-header-bg);
+}
+
+.suzuri-root .suzuri-tabs {
+  background-color: var(--suzuri-panel-bg);
+}
+
+.suzuri-root .suzuri-tabs-bar {
+  background-color: var(--suzuri-panel-header-bg);
+}
+
+.suzuri-root .suzuri-tab-radio[data-tab-index]:checked ~ .suzuri-tabs-bar > .suzuri-tab-trigger {
+  transition: color 140ms ease, border-color 140ms ease;
+}
+
+.suzuri-root .suzuri-link-card {
+  background-color: var(--suzuri-card-surface);
+}
+
+.suzuri-root .suzuri-link-card:hover {
+  background-color: var(--suzuri-card-surface-hover);
+  border-color: color-mix(in srgb, var(--suzuri-link) 38%, var(--suzuri-border));
+}
+
+.suzuri-root .suzuri-fn-badge {
+  background-color: var(--suzuri-kbd-bg);
+  border-color: var(--suzuri-border);
+}
+
+.suzuri-root .suzuri-callout-body > :first-child {
+  margin-top: 0;
+}
+
+.suzuri-root .suzuri-callout-body > :last-child {
+  margin-bottom: 0;
 }

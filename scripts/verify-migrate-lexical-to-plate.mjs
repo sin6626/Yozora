@@ -30,11 +30,30 @@ for (const [bit, name] of marks) {
   assert.deepEqual(nodes[0].children, [{ text: 'word', [name]: true }])
   assert.match(markdown, /word/)
 }
-for (const [bit, name] of [[32, 'subscript'], [64, 'superscript'], [256, 'lowercase']]) {
-  const { envelope, report } = convert(state(para(text('word', bit))))
+assert.deepEqual(converted(state(para(text('2', 32)))).nodes[0].children, [{ text: '2', script: 'sub' }])
+assert.deepEqual(converted(state(para(text('2', 64)))).nodes[0].children, [{ text: '2', script: 'sup' }])
+assert.equal(convert(state(para(text('conflict', 32 | 64)))).report.status, 'blocked')
+{
+  const { envelope, report } = convert(state(para(text('word', 256))))
   assert.equal(envelope, null)
-  assert.match(report.unsupported[0].reason, new RegExp(name))
+  assert.match(report.unsupported[0].reason, /lowercase/)
   assert.equal(report.unsupported[0].path, '$.root.children[0].children[0]')
+}
+// Color & background-color inline styles (unblocks "About Me" / 关于我 colored text)
+{
+  const styled = converted(state({
+    ...para(
+      { ...text('星光'), style: 'color: #e0a6e8; background-color: rgba(155, 79, 150, 0.18);' },
+      { ...text('透明'), style: 'color: rgb(35, 29, 51); background-color: transparent;' },
+    ),
+    textStyle: 'color: #e0a6e8;',
+  }))
+  assert.deepEqual(styled.nodes[0].children, [
+    { text: '星光', color: '#e0a6e8', backgroundColor: 'rgba(155, 79, 150, 0.18)' },
+    { text: '透明', color: 'rgb(35, 29, 51)' },
+  ])
+  assert.equal(convert(state(para({ ...text('big'), style: 'font-size: 24px;' }))).report.status, 'blocked')
+  assert.equal(convert(state(para({ ...text('bad'), style: 'color: url(javascript:1);' }))).report.status, 'blocked')
 }
 assert.deepEqual(converted(state(para(text('both', 3)))).nodes[0].children, [{ text: 'both', bold: true, italic: true }])
 const item = (...children) => ({ type: 'listitem', children })
@@ -80,44 +99,78 @@ assert.doesNotMatch(media.markdown, /<img\b/i)
 for (const value of [cover.src, movie.videoSrc]) assert.ok(JSON.stringify(collectMedia(media.envelope)).includes(value))
 for (const value of ['图注', '实况图注']) assert.ok(media.markdown.includes(value))
 
-for (const variant of ['note', 'tip', 'important', 'warning', 'caution']) {
+for (const [sourceVariant, expectedVariant] of [
+  ['note', 'note'], ['tip', 'tip'], ['important', 'important'], ['warning', 'warning'], ['caution', 'caution'],
+  ['info', 'note'], ['success', 'tip'], ['error', 'caution'],
+]) {
   const { nodes, markdown } = converted(state({
-    type: 'alert-quote', alertType: variant, content: state(para(text('first', 1)), para(text('second'))),
+    type: 'alert-quote',
+    alertType: sourceVariant,
+    content: state(
+      para(text('first', 1)),
+      list('bullet', [item(text('bullet item'))]),
+      { type: 'code-block', language: 'ts', code: 'const ok = 1' },
+    ),
   }))
-  assert.equal(nodes[0].variant, variant)
+  assert.equal(nodes[0].variant, expectedVariant)
   assert.ok(nodes[0].icon.trim())
-  assert.deepEqual(nodes[0].children, [{ text: 'first', bold: true }, { text: '\n\n' }, { text: 'second' }])
-  assert.match(markdown, /first[\s\S]*second/)
+  assert.deepEqual(nodes[0].children.map((c) => c.type), ['paragraph', 'paragraph', 'codeBlock'])
+  assert.equal(nodes[0].children[1].listType, 'bulleted')
+  assert.match(markdown, /first[\s\S]*bullet item[\s\S]*const ok = 1/)
 }
 
 const panels = { type: 'tab', tabs: [
-  { label: 'Linux', content: state(para(text('发行版'))) }, { label: 'macOS', content: state(para(text('苹果'))) },
+  { id: 'linux', label: 'Linux', content: state(para(text('发行版')), { type: 'code-block', language: 'bash', code: 'uname -a' }) },
+  { id: 'macos', label: 'macOS', content: state(para(text('苹果'))) },
 ] }
 const mixed = converted(state(para(text('前'), { type: 'linebreak' }, { type: 'katex-inline', equation: 'x+y' },
-  { type: 'katex-block', equation: 'E=mc^2' }, panels, text('后')),
-  { type: 'link-card', url: 'https://example.test', title: '原文', description: '补充' },
+  { type: 'katex-block', equation: 'E=mc^2' }, panels, text('后'), { type: 'footnote', identifier: 'fn1' }),
+  { type: 'link-card', url: 'https://example.test', title: '原文', description: '补充', image: 'https://example.test/og.png', favicon: 'https://example.test/fav.ico' },
+  { type: 'details', summary: '展开细节', open: false, children: [para(text('隐藏内容')), { type: 'code-block', language: 'js', code: '1+1' }] },
   { type: 'code', language: 'js', children: [text('a'), { type: 'linebreak' }, { type: 'tab', text: '\t' }, text('b')] },
-  para({ type: 'autolink', url: 'https://example.test', children: [text('自动')] })))
-assert.deepEqual(mixed.nodes.map((n) => n.type), ['paragraph', 'equation', 'heading', 'paragraph', 'heading', 'paragraph', 'paragraph', 'paragraph', 'codeBlock', 'paragraph'])
+  para({ type: 'autolink', url: 'https://example.test', children: [text('自动')] }),
+  { type: 'footnote-section', definitions: { fn1: '这是脚注正文' } }))
+assert.deepEqual(mixed.nodes.map((n) => n.type), ['paragraph', 'equation', 'tabs', 'paragraph', 'linkCard', 'details', 'codeBlock', 'paragraph', 'footnoteDefinition'])
 assert.equal(mixed.nodes[0].children[1].text, '\n')
 assert.equal(mixed.nodes[0].children[2].latex, 'x+y')
 assert.equal(mixed.nodes[1].latex, 'E=mc^2')
-assert.equal(mixed.nodes[8].children[0].text, 'a\n\tb')
-assert.match(mixed.markdown, /#### Linux[\s\S]*发行版[\s\S]*#### macOS[\s\S]*苹果/)
-assert.match(mixed.markdown, /\[原文\]\(https:\/\/example.test\) — 补充/)
+assert.deepEqual(mixed.nodes[2].children.map((t) => [t.type, t.id, t.label]), [['tabItem', 'linux', 'Linux'], ['tabItem', 'macos', 'macOS']])
+assert.equal(mixed.nodes[2].children[0].children[1].type, 'codeBlock')
+assert.deepEqual(mixed.nodes[3].children[1], { type: 'footnoteReference', ref: 'fn1', children: [{ text: '' }] })
+assert.deepEqual(mixed.nodes[4], {
+  type: 'linkCard', url: 'https://example.test', title: '原文', description: '补充',
+  image: 'https://example.test/og.png', favicon: 'https://example.test/fav.ico', children: [{ text: '' }],
+})
+assert.deepEqual(mixed.nodes[5].children.map((c) => c.type), ['summary', 'paragraph', 'codeBlock'])
+assert.equal(mixed.nodes[5].children[0].children[0].text, '展开细节')
+assert.equal(mixed.nodes[6].children[0].text, 'a\n\tb')
+assert.equal(mixed.nodes[8].ref, 'fn1')
+assert.equal(mixed.nodes[8].children[0].children[0].text, '这是脚注正文')
+assert.equal(mixed.report.warnings.length, 0, `Phase B nodes convert losslessly without downgrade warnings: ${mixed.report.warnings}`)
+assert.ok(JSON.stringify(collectMedia(mixed.envelope)).includes('https://example.test/og.png'))
+assert.match(mixed.markdown, /Linux[\s\S]*发行版[\s\S]*macOS[\s\S]*苹果/)
+assert.match(mixed.markdown, /\[原文\]\(https:\/\/example.test\)[\s\S]*补充/)
 
-// Use the original Core fixture and Core's real projection for shared blocks.
-const sample = state(...complexDocData.root.children.filter((n) => !['mermaid', 'details'].includes(n.type)))
+// Use the original Core fixture (only mermaid is Phase C; details now converts losslessly!).
+const sample = state(...complexDocData.root.children.filter((n) => n.type !== 'mermaid'))
 const adapted = converted(sample)
 assert.equal(adapted.report.before.banner, 1)
 assert.equal(adapted.report.after.callout, 3)
+assert.equal(adapted.report.after.details, 1)
 const common = { root: { ...complexDocData.root, children: complexDocData.root.children.slice(0, 1) } }
 const editor = createHeadlessEditor({ nodes: allHeadlessNodes, onError(e) { throw e } })
 editor.setEditorState(editor.parseEditorState(JSON.stringify(common)))
 assert.equal(converted(common).markdown.trim(), editor.read(() => $toProjectedMarkdown(() => '')).trim())
 for (const phrase of ['Building a Modern Editor', 'createHeadlessEditor', 'Architecture diagram', 'Three-layer architecture',
-  'Performance Tips', 'Version', 'Changes', 'Node separation', 'Official Documentation']) {
+  'Performance Tips', 'Advanced configuration', 'Hidden advanced config details.', 'Version', 'Changes', 'Node separation', 'Official Documentation']) {
   assert.ok(adapted.markdown.includes(phrase), phrase)
+}
+// Rich callout with table now succeeds instead of failing
+assert.equal(converted(state({ type: 'alert-quote', alertType: 'tip', content: state(table) })).nodes[0].children[0].type, 'table')
+// Explicit Phase C rejection
+const phaseC = ['gallery', 'video', 'mermaid', 'excalidraw', 'embed', 'ruby', 'spoiler', 'mention', 'tag', 'grid-container', 'comment', 'nested-doc']
+for (const type of phaseC) {
+  assert.equal(convert(state({ type })).report.status, 'blocked', `Phase C ${type} must remain blocked`)
 }
 const bad = convert(state({ type: 'gallery', children: [{ type: 'mermaid' }] }, {
   type: 'alert-quote', alertType: 'tip', content: state({ type: 'unknown' }),
@@ -130,23 +183,29 @@ assert.deepEqual(bad.report.unsupported.map(({ type, path }) => [type, path]), [
 assert.deepEqual({ ...bad.report.after }, {})
 assert.equal(bad.report.before.root, 2)
 for (const doc of [state(para({ type: 'link', url: 'javascript:alert(1)', children: [text('bad')] })),
-  state({ type: 'alert-quote', alertType: 'tip', content: state(table) }), state({ type: 'tab', tabs: [] })]) {
+  state({ type: 'link-card', url: 'javascript:alert(1)', title: 'bad' }), state({ type: 'tab', tabs: [] })]) {
   const result = convert(doc)
   assert.equal(result.envelope, null)
   assert.ok(result.report.error)
 }
 assert.equal(lexicalToPlate('{').report.status, 'blocked')
 
-// Real content: left/start alignment is the LTR default and carries no information.
+// Real content: left/start alignment is the LTR default and carries no information;
+// center/right/end/justify map losslessly to Suzuri textAlign on paragraph/heading.
 const aligned = (format) => ({ ...para(text('左')), format })
 const defaults = converted(state(aligned('left'), aligned('start'), { type: 'heading', tag: 'h2', format: 'start', children: [text('标题')] },
   { type: 'quote', format: 'start', children: [text('引用')] }, list('bullet', [{ ...item(text('项')), format: 'start' }], { format: 'start' })))
 assert.deepEqual(defaults.nodes.map((n) => n.type), ['paragraph', 'paragraph', 'heading', 'blockquote', 'paragraph'])
-assert.ok(defaults.nodes.every((n) => !Object.hasOwn(n, 'format') && !Object.hasOwn(n, 'align')))
+assert.ok(defaults.nodes.every((n) => !Object.hasOwn(n, 'format') && !Object.hasOwn(n, 'textAlign')))
 assert.ok(defaults.report.warnings.some((w) => /alignment/.test(w)))
-for (const format of ['center', 'right', 'end', 'justify']) assert.equal(convert(state(aligned(format))).report.status, 'blocked', format)
+for (const [format, expected] of [['center', 'center'], ['right', 'right'], ['end', 'right'], ['justify', 'justify']]) {
+  const res = converted(state(aligned(format), { type: 'heading', tag: 'h2', format, children: [text('中')] }))
+  assert.equal(res.nodes[0].textAlign, expected, format)
+  assert.equal(res.nodes[1].textAlign, expected, format)
+}
+assert.equal(convert(state({ type: 'quote', format: 'center', children: [text('中')] })).report.status, 'blocked')
 assert.equal(convert(state({ ...aligned('start'), direction: 'rtl' })).report.status, 'blocked')
-console.log('PASS default alignment dropped, real alignment still blocks')
+console.log('PASS default alignment dropped, center/right/justify preserved, rtl and unsupported block align blocked')
 
 // Markdown import stores the source bullet character as node state; Suzuri lists have one marker.
 const marked = converted(state(list('bullet', [item(text('星'))], { $: { mdListMarker: '*', blockId: 'x' } })))

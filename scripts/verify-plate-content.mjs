@@ -50,18 +50,34 @@ const envelope = schema.createEnvelope({
   children: [
     { type: 'heading', level: 2, children: [{ text: '安装' }] },
     { type: 'heading', level: 2, children: [{ text: '安装' }] },
-    { type: 'paragraph', children: [{ text: '运行 ' }, { text: 'pnpm dev', code: true }] },
+    { type: 'paragraph', textAlign: 'center', children: [
+      { text: '运行 ' }, { text: 'pnpm dev', code: true }, { text: ' · ' },
+      { text: '星光', color: '#e0a6e8', backgroundColor: 'rgba(155, 79, 150, 0.18)' },
+      { text: ' · H' }, { text: '2', script: 'sub' }, { text: 'O · x' }, { text: '2', script: 'sup' },
+      { text: ' · ' }, { text: '⌘K', kbd: true },
+      { type: 'footnoteReference', ref: '1', children: [{ text: '' }] },
+    ] },
     { type: 'codeBlock', language: 'TS', children: [{ text: 'const a = 1' }] },
     { type: 'image', url: 'https://img.example/a.webp', alt: '星空', width: '60%', children: [{ text: '图注' }] },
     { type: 'livePhoto', url: 'https://img.example/c.jpg', videoUrl: 'https://img.example/c.mp4', children: [{ text: '' }] },
     ...['note', 'tip', 'warning', 'important', 'caution', undefined].map((variant) => ({
-      type: 'callout', variant, icon: '⚠️', children: [{ text: '正文' }],
+      type: 'callout', variant, icon: '⚠️', children: [{ type: 'paragraph', children: [{ text: '正文' }] }],
     })),
+    { type: 'details', children: [
+      { type: 'summary', children: [{ text: '展开细节' }] },
+      { type: 'paragraph', children: [{ text: '折叠内容' }] },
+    ] },
+    { type: 'tabs', children: [
+      { type: 'tabItem', id: 'a', label: 'Tab A', children: [{ type: 'codeBlock', language: 'ts', children: [{ text: 'const t = 1' }] }] },
+      { type: 'tabItem', id: 'b', label: 'Tab B', children: [{ type: 'paragraph', children: [{ text: '第二页' }] }] },
+    ] },
+    { type: 'linkCard', url: 'https://platejs.org', title: 'Plate', description: 'Editor framework', siteName: 'platejs.org', children: [{ text: '' }] },
     { type: 'paragraph', children: [
       { text: '阅读' }, { type: 'link', url: 'https://example.test', children: [{ text: '文档' }] },
       { text: '，公式' }, { type: 'inlineEquation', latex: 'x+y', children: [{ text: '' }] }, { text: '。' },
     ] },
     { type: 'equation', latex: 'e^{i\\pi}+1=0', children: [{ text: '' }] },
+    { type: 'footnoteDefinition', ref: '1', children: [{ type: 'paragraph', children: [{ text: '脚注详情' }] }] },
   ],
 })
 
@@ -71,6 +87,12 @@ assert.ok(html.includes('id="安装"') && html.includes('id="安装-2"'), '标�
 assert.ok(html.includes('class="plate-code-frame"') && html.includes('TypeScript') && html.includes('class="plate-code-copy"'), '代码块使用紧凑顶栏与复制按钮')
 assert.ok(html.includes('data-external-link="true"') && html.includes('noopener') && html.includes('noreferrer'), '外链带安全属性与外链标记')
 assert.ok(html.includes('data-suzuri-live-photo') && html.includes('width:60%'))
+assert.ok(html.includes('<kbd') && html.includes('<sub') && html.includes('<sup'), 'Phase B 行内标记（kbd/sub/sup）渲染')
+assert.ok(html.includes('#e0a6e8') && html.includes('text-align:center'), 'Phase B 颜色与居中对齐渲染')
+assert.ok(html.includes('suzuri-details') && html.includes('展开细节'), 'Phase B Details 渲染')
+assert.ok(html.includes('suzuri-tab-radio') && html.includes('Tab A') && html.includes('Tab B'), 'Phase B 纯 CSS Tabs 渲染')
+assert.ok(html.includes('suzuri-link-card') && html.includes('https://platejs.org'), 'Phase B LinkCard 渲染')
+assert.ok(html.includes('href="#fn-1"') && html.includes('id="fn-1"') && html.includes('href="#fnref-1"'), 'Phase B 双向脚注渲染')
 assert.ok(!html.includes('\uFEFF'))
 assert.ok(html.includes('class="katex'), '公式用 KaTeX 渲染')
 assert.equal(html.includes('data-fallback'), false)

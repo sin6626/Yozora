@@ -11,6 +11,11 @@
   background: transparent;
 }
 
+/* Keep footnote anchor jumps clear of the floating site header */
+.article-plate :is(.suzuri-fn-def, .suzuri-fn-ref-sup) {
+  scroll-margin-top: calc(var(--header-height, 4.25rem) + 1rem);
+}
+
 /* Note (手记) serif typography with sans-serif bold emphasis */
 .article-plate[data-variant="note"] .suzuri-root {
   --suzuri-font-serif: var(--font-serif);

@@ -136,4 +136,83 @@ describe('PlateTranslationStrategy', () => {
     ])
     expect(result.title).toBe('EN·入门')
   })
+
+  it('handles Phase B nodes: skips kbd/linkCard/footnoteReference and translates details, tabs, rich callout, footnotes, and styled text', async () => {
+    const phaseBSource = JSON.stringify(
+      createEnvelope({
+        children: [
+          {
+            type: 'paragraph',
+            textAlign: 'center',
+            children: [
+              { text: '彩色文本', color: '#e0a6e8' },
+              { text: '2', script: 'sup' },
+              { text: '⌘K', kbd: true },
+              { type: 'footnoteReference', ref: '1', children: [{ text: '' }] },
+            ],
+          },
+          {
+            type: 'callout',
+            variant: 'note',
+            icon: 'ℹ️',
+            children: [
+              { type: 'paragraph', children: [{ text: '提示段落' }] },
+              { type: 'codeBlock', language: 'ts', children: [{ text: 'const keep = 1' }] },
+            ],
+          },
+          {
+            type: 'details',
+            children: [
+              { type: 'summary', children: [{ text: '折叠标题' }] },
+              { type: 'paragraph', children: [{ text: '折叠正文' }] },
+            ],
+          },
+          {
+            type: 'tabs',
+            children: [
+              {
+                type: 'tabItem',
+                label: 'Tab A',
+                children: [{ type: 'paragraph', children: [{ text: '标签内容' }] }],
+              },
+            ],
+          },
+          {
+            type: 'linkCard',
+            url: 'https://example.com',
+            title: 'Untouched Card',
+            children: [{ text: '' }],
+          },
+          {
+            type: 'footnoteDefinition',
+            ref: '1',
+            children: [{ type: 'paragraph', children: [{ text: '脚注内容' }] }],
+          },
+        ],
+      } as any),
+    )
+
+    const { strategy, calls } = setup()
+    const result = await translate(strategy, { ...article, content: phaseBSource })
+    const sent = Object.values(calls[0])
+    expect(sent).toContain('彩色文本')
+    expect(sent).toContain('提示段落')
+    expect(sent).toContain('折叠标题')
+    expect(sent).toContain('折叠正文')
+    expect(sent).toContain('标签内容')
+    expect(sent).toContain('脚注内容')
+    expect(sent).not.toContain('⌘K')
+    expect(sent).not.toContain('const keep = 1')
+    expect(sent).not.toContain('Untouched Card')
+
+    const doc = JSON.parse(result.content!).document
+    expect(doc.children[0].children[0]).toEqual({ text: 'EN·彩色文本', color: '#e0a6e8' })
+    expect(doc.children[0].children[2]).toEqual({ text: '⌘K', kbd: true })
+    expect(doc.children[1].children[1].children[0].text).toBe('const keep = 1')
+    expect(doc.children[2].children[0].children[0].text).toBe('EN·折叠标题')
+    expect(doc.children[3].children[0].children[0].children[0].text).toBe('EN·标签内容')
+    expect(doc.children[4].title).toBe('Untouched Card')
+    expect(doc.children[5].children[0].children[0].text).toBe('EN·脚注内容')
+    expect(validateDocument(result.content!, { requireEnvelope: true }).ok).toBe(true)
+  })
 })

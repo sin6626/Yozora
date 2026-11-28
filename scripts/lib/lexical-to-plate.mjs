@@ -1,5 +1,11 @@
 import { TEXT_TYPE_TO_FORMAT } from 'lexical'
-import { createEnvelope, validateDocument } from '../../apps/core/node_modules/@suzuri/editor/dist/schema/index.js'
+import {
+  createEnvelope,
+  getLinkCardHostname,
+  isSafeCssColor,
+  isSafeLinkCardAssetUrl,
+  validateDocument,
+} from '../../apps/core/node_modules/@suzuri/editor/dist/schema/index.js'
 
 // Only these source fields are consumed or deliberately accounted for below.
 const fields = {
@@ -12,14 +18,56 @@ const fields = {
   image: 'src altText caption thumbhash width height align', 'live-photo': 'src videoSrc altText caption thumbhash width height align',
   'alert-quote': 'alertType content', banner: 'bannerType content',
   'katex-inline': 'equation', 'katex-block': 'equation',
-  tab: 'panels tabs text', 'link-card': 'url title description id source favicon image',
+  tab: 'panels tabs text defaultTab', tabs: 'panels tabs defaultTab',
+  'link-card': 'url title description id source favicon image siteName',
+  details: 'children summary open',
+  footnote: 'identifier ref', 'footnote-section': 'definitions',
 }
 const metadata = new Set(['type', 'version', 'direction', 'format', 'indent', 'style', 'textStyle', 'textFormat', 'mode', 'detail', '$'])
-const marks = ['bold', 'italic', 'strikethrough', 'underline', 'code', 'highlight']
-const supportedMask = marks.reduce((mask, mark) => mask | TEXT_TYPE_TO_FORMAT[mark], 0)
+const booleanMarks = ['bold', 'italic', 'strikethrough', 'underline', 'code', 'highlight']
+const supportedMarks = [...booleanMarks, 'subscript', 'superscript']
+const supportedMask = supportedMarks.reduce((mask, mark) => mask | TEXT_TYPE_TO_FORMAT[mark], 0)
+const alignableTypes = new Set(['paragraph', 'heading', 'image', 'live-photo'])
 const listTypes = { bullet: 'bulleted', number: 'numbered', check: 'task' }
+const calloutVariants = {
+  note: 'note', tip: 'tip', important: 'important', warning: 'warning', caution: 'caution',
+  info: 'note', success: 'tip', error: 'caution',
+}
 const icons = { note: 'ℹ️', tip: '💡', important: '❗', warning: '⚠️', caution: '🛑', info: 'ℹ️', success: '✅', error: '🛑' }
 const leaf = (text = '') => ({ text })
+
+function parseTextStyle(raw) {
+  if (!raw) return { ok: true, props: {} }
+  if (typeof raw !== 'string') return { ok: false, reason: 'Invalid style value' }
+  const props = {}
+  for (const part of raw.split(';')) {
+    const trimmed = part.trim()
+    if (!trimmed) continue
+    const colon = trimmed.indexOf(':')
+    if (colon < 1) return { ok: false, reason: `Malformed style declaration: ${trimmed}` }
+    const name = trimmed.slice(0, colon).trim().toLowerCase()
+    const value = trimmed.slice(colon + 1).trim()
+    if (name === 'color') {
+      if (!value || value.toLowerCase() === 'inherit') continue
+      if (!isSafeCssColor(value)) return { ok: false, reason: `Unsupported color value: ${value}` }
+      props.color = value
+    } else if (name === 'background-color') {
+      if (!value || value.toLowerCase() === 'transparent' || value.toLowerCase() === 'inherit') continue
+      if (!isSafeCssColor(value)) return { ok: false, reason: `Unsupported background-color value: ${value}` }
+      props.backgroundColor = value
+    } else {
+      return { ok: false, reason: `Unsupported style property: ${name}` }
+    }
+  }
+  return { ok: true, props }
+}
+
+function mapTextAlign(format) {
+  if (format === 'center' || format === 'right' || format === 'justify') return format
+  if (format === 'end') return 'right'
+  return undefined
+}
+
 // Stray carriage returns (Windows paste) render as collapsed whitespace in Haklex but as line
 // breaks in Suzuri's pre-wrap text: drop them at block edges and next to line breaks, else a space.
 function tidy(children) {
@@ -33,8 +81,9 @@ function tidy(children) {
   })
 }
 const element = (type, children, props) => ({ type, ...props, children: children.length ? tidy(children) : [leaf()] })
-const inline = (n) => Object.hasOwn(n, 'text') || n.type === 'link' || n.type === 'inlineEquation'
+const inline = (n) => Object.hasOwn(n, 'text') || n.type === 'link' || n.type === 'inlineEquation' || n.type === 'footnoteReference'
 const optional = (props) => Object.fromEntries(Object.entries(props).filter(([, value]) => value != null && value !== ''))
+const isInlineTab = (node) => node?.type === 'tab' && node.text === '\t' && !node.panels && !node.tabs
 
 function requireValue(condition, message) {
   if (!condition) throw new Error(message)
@@ -76,10 +125,33 @@ export function lexicalToPlate(lexicalJsonString) {
         if (!metadata.has(key) && !allowed.includes(key) && value != null && value !== '' && value !== false)
           reject(node, path, `Unsupported field: ${key}`)
       }
+      if (node.direction === 'rtl') reject(node, path, 'Unsupported writing direction: rtl')
       const align = typeof node.format === 'string' && node.format
-      if (node.style || node.textStyle || node.direction === 'rtl' || (align && !['left', 'start'].includes(align)))
-        reject(node, path, 'Unsupported style, alignment or writing direction')
-      else if (align) warn(path, `Default ${align} alignment dropped`)
+      if (align) {
+        if (['left', 'start'].includes(align)) warn(path, `Default ${align} alignment dropped`)
+        else if (['center', 'right', 'end', 'justify'].includes(align)) {
+          if (!alignableTypes.has(type)) reject(node, path, `Unsupported alignment ${align} on ${type}`)
+        } else {
+          reject(node, path, `Unsupported alignment: ${align}`)
+        }
+      }
+      if (node.style) {
+        if (type === 'text' || type === 'code-highlight' || isInlineTab(node)) {
+          const parsed = parseTextStyle(node.style)
+          if (!parsed.ok) reject(node, path, parsed.reason)
+        } else {
+          reject(node, path, 'Unsupported style on non-text node')
+        }
+      }
+      if (node.textStyle) {
+        if (type === 'paragraph' || type === 'heading') {
+          const parsed = parseTextStyle(node.textStyle)
+          if (!parsed.ok) reject(node, path, parsed.reason)
+          else warn(path, 'Cursor textStyle on block container dropped')
+        } else {
+          reject(node, path, 'Unsupported textStyle')
+        }
+      }
       if (node.indent && !['listitem', 'paragraph', 'heading'].includes(type)) reject(node, path, 'Unsupported indent')
       if (node.version != null && node.version !== 1) reject(node, path, 'Unknown node version')
       if ((node.mode && node.mode !== 'normal') || (node.detail && type !== 'tab'))
@@ -93,8 +165,10 @@ export function lexicalToPlate(lexicalJsonString) {
       if (['text', 'tab', 'code-highlight'].includes(type) && node.format != null) {
         const mask = node.format
         if (!Number.isSafeInteger(mask) || mask < 0 || mask > 255 || (mask & ~supportedMask)) {
-          const names = Object.keys(TEXT_TYPE_TO_FORMAT).filter((mark) => !marks.includes(mark) && (mask & TEXT_TYPE_TO_FORMAT[mark]))
+          const names = Object.keys(TEXT_TYPE_TO_FORMAT).filter((mark) => !supportedMarks.includes(mark) && (mask & TEXT_TYPE_TO_FORMAT[mark]))
           reject(node, path, `Unsupported text format ${mask} (${names.join(', ')})`)
+        } else if ((mask & TEXT_TYPE_TO_FORMAT.subscript) && (mask & TEXT_TYPE_TO_FORMAT.superscript)) {
+          reject(node, path, 'Conflicting subscript and superscript marks')
         }
       }
     }
@@ -129,7 +203,8 @@ export function lexicalToPlate(lexicalJsonString) {
       case 'root': return wrapRuns(children())
       case 'paragraph':
       case 'heading': {
-        const props = optional({ indent: node.indent || undefined })
+        const textAlign = typeof node.format === 'string' ? mapTextAlign(node.format) : undefined
+        const props = optional({ indent: node.indent || undefined, textAlign })
         if (node.type === 'heading') {
           requireValue(/^h[1-6]$/.test(node.tag), `${path}: invalid heading level`)
           props.level = Number(node.tag[1])
@@ -140,7 +215,18 @@ export function lexicalToPlate(lexicalJsonString) {
       case 'text':
       case 'code-highlight': {
         requireValue(typeof node.text === 'string', `${path}: missing text`)
-        return { text: node.text, ...Object.fromEntries(marks.filter((key) => node.format & TEXT_TYPE_TO_FORMAT[key]).map((key) => [key, true])) }
+        const styleProps = parseTextStyle(node.style).props
+        const script = (node.format & TEXT_TYPE_TO_FORMAT.subscript)
+          ? 'sub'
+          : (node.format & TEXT_TYPE_TO_FORMAT.superscript)
+            ? 'sup'
+            : undefined
+        return {
+          text: node.text,
+          ...Object.fromEntries(booleanMarks.filter((key) => node.format & TEXT_TYPE_TO_FORMAT[key]).map((key) => [key, true])),
+          ...(script ? { script } : {}),
+          ...styleProps,
+        }
       }
       case 'quote': return element('blockquote', wrapRuns(children()))
       case 'list': {
@@ -214,39 +300,88 @@ export function lexicalToPlate(lexicalJsonString) {
       case 'live-photo': {
         const live = node.type === 'live-photo'
         requireValue(typeof node.src === 'string' && node.src && (!live || (typeof node.videoSrc === 'string' && node.videoSrc)), `${path}: missing media URL`)
+        const textAlign = typeof node.format === 'string' ? mapTextAlign(node.format) : undefined
         return element(live ? 'livePhoto' : 'image', caption(node.caption ?? '', `${path}.caption`), optional({
           url: node.src, videoUrl: live ? node.videoSrc : undefined, alt: node.altText, thumbhash: node.thumbhash,
           width: node.width || undefined, naturalWidth: typeof node.width === 'number' && node.width || undefined,
-          naturalHeight: node.height || undefined, align: node.align,
+          naturalHeight: node.height || undefined, align: node.align, textAlign,
         }))
       }
       case 'banner':
       case 'alert-quote': {
-        const variant = node.alertType ?? node.bannerType
-        requireValue(Object.hasOwn(icons, variant) && node.content != null, `${path}: invalid callout`)
-        return element('callout', caption(node.content, `${path}.content`), { variant, icon: icons[variant] })
+        const rawVariant = node.alertType ?? node.bannerType ?? 'note'
+        requireValue(Object.hasOwn(calloutVariants, rawVariant) && node.content != null, `${path}: invalid callout`)
+        const blocks = typeof node.content === 'string'
+          ? [element('paragraph', [leaf(node.content)])]
+          : document(node.content, `${path}.content`)
+        return element('callout', blocks, { variant: calloutVariants[rawVariant], icon: icons[rawVariant] })
       }
       case 'katex-block':
       case 'katex-inline':
         requireValue(typeof node.equation === 'string', `${path}: missing equation`)
         return element(node.type === 'katex-inline' ? 'inlineEquation' : 'equation', [], { latex: node.equation })
-      case 'tab': {
+      case 'tab':
+      case 'tabs': {
         const key = node.panels ? 'panels' : 'tabs'
-        if (node.text === '\t' && !node[key]) return convert({ ...node, type: 'text' }, path)
+        if (isInlineTab(node)) return convert({ ...node, type: 'text' }, path)
         requireValue(Array.isArray(node[key]) && node[key].length && node.text == null && !(node.panels && node.tabs), `${path}: unrecognized tab representation`)
-        warn(path, 'Tab panels converted to heading sections')
-        return node[key].flatMap((panel, i) => {
+        const items = node[key].map((panel, i) => {
           const at = `${path}.${key}[${i}]`
           requireValue(typeof panel.label === 'string' && panel.label.trim(), `${at}: missing panel label`)
           requireValue(Object.keys(panel).every((k) => ['id', 'label', 'content'].includes(k)), `${at}: unrecognized panel fields`)
-          return [element('heading', [leaf(panel.label)], { level: 4 }), ...document(panel.content, `${at}.content`)]
+          return element('tabItem', document(panel.content, `${at}.content`), optional({
+            label: panel.label.trim(),
+            id: panel.id != null && String(panel.id) ? String(panel.id) : undefined,
+          }))
         })
+        return element('tabs', items, optional({
+          defaultTab: typeof node.defaultTab === 'string' && node.defaultTab ? node.defaultTab : undefined,
+        }))
       }
       case 'link-card': {
         requireValue(typeof node.url === 'string' && (node.description == null || typeof node.description === 'string'), `${path}: invalid link-card`)
-        warn(path, 'Link card converted to title, URL and description')
-        const link = element('link', [leaf(node.title || node.url)], { url: node.url })
-        return element('paragraph', node.description ? [link, leaf(' — ' + node.description)] : [link])
+        requireValue(node.image == null || node.image === '' || isSafeLinkCardAssetUrl(node.image), `${path}: invalid link-card image URL`)
+        requireValue(node.favicon == null || node.favicon === '' || isSafeLinkCardAssetUrl(node.favicon), `${path}: invalid link-card favicon URL`)
+        const title = typeof node.title === 'string' && node.title.trim() ? node.title.trim() : getLinkCardHostname(node.url)
+        const siteName = typeof node.siteName === 'string' && node.siteName.trim()
+          ? node.siteName.trim()
+          : (typeof node.source === 'string' && node.source.trim() && !['custom', 'generic', 'self', 'unknown'].includes(node.source.trim().toLowerCase()) ? node.source.trim() : undefined)
+        return element('linkCard', [], optional({
+          url: node.url,
+          title,
+          description: node.description,
+          image: node.image,
+          favicon: node.favicon,
+          siteName,
+        }))
+      }
+      case 'details': {
+        requireValue(node.summary == null || typeof node.summary === 'string', `${path}: invalid details summary`)
+        if (node.open === true) warn(path, 'Details open=true state not preserved in Suzuri (defaults to collapsed)')
+        const summary = element('summary', [leaf(node.summary ?? '')])
+        const body = wrapRuns(children())
+        return element('details', [summary, ...body])
+      }
+      case 'footnote': {
+        const ref = node.identifier ?? node.ref
+        requireValue(typeof ref === 'string' && ref.trim(), `${path}: missing footnote identifier`)
+        return element('footnoteReference', [], { ref: ref.trim() })
+      }
+      case 'footnote-section': {
+        requireValue(node.definitions && typeof node.definitions === 'object' && !Array.isArray(node.definitions), `${path}: invalid footnote-section definitions`)
+        return Object.entries(node.definitions).map(([ref, def]) => {
+          requireValue(ref.trim(), `${path}: empty footnote ref`)
+          let blocks
+          if (typeof def === 'string') {
+            const parts = def.split(/\n{2,}/).filter((p, i, arr) => arr.length === 1 || p.length > 0)
+            blocks = parts.map((part) => element('paragraph', [leaf(part)]))
+          } else if (def && typeof def === 'object') {
+            blocks = document(def, `${path}.definitions.${ref}`)
+          } else {
+            throw new Error(`${path}.definitions.${ref}: invalid footnote definition`)
+          }
+          return element('footnoteDefinition', blocks, { ref: ref.trim() })
+        })
       }
       default: throw new Error(`${path}: misplaced ${node.type}`)
     }

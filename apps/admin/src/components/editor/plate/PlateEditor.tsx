@@ -1,4 +1,5 @@
 import type {
+  SuzuriLinkCardResolver,
   SuzuriLivePhotoUploadHandler,
   SuzuriUploadHandler,
 } from '@suzuri/editor/react'
@@ -43,6 +44,7 @@ export const PlateEditor = defineComponent({
     readOnly: Boolean,
     onUploadImage: Function as PropType<SuzuriUploadHandler>,
     onUploadLivePhoto: Function as PropType<SuzuriLivePhotoUploadHandler>,
+    onResolveLinkCard: Function as PropType<SuzuriLinkCardResolver>,
   },
   emits: {
     change: (_envelope: SuzuriEnvelope) => true,
@@ -75,6 +77,7 @@ export const PlateEditor = defineComponent({
           readOnly: props.readOnly,
           onUploadImage: props.onUploadImage,
           onUploadLivePhoto: props.onUploadLivePhoto,
+          onResolveLinkCard: props.onResolveLinkCard,
           onChange: ({ envelope }) => {
             if (unmounting) return
             emit('change', envelope)
@@ -98,6 +101,7 @@ export const PlateEditor = defineComponent({
           props.readOnly,
           props.onUploadImage,
           props.onUploadLivePhoto,
+          props.onResolveLinkCard,
         ],
         render,
       )

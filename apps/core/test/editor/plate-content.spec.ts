@@ -1,4 +1,8 @@
-import { createEnvelope, SUZURI_SAMPLE_DOCUMENT } from '@suzuri/editor/schema'
+import {
+  createEnvelope,
+  extractHeadings,
+  SUZURI_SAMPLE_DOCUMENT,
+} from '@suzuri/editor/schema'
 import { BadRequestException } from '@nestjs/common'
 import { describe, expect, it } from 'vitest'
 
@@ -309,6 +313,132 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
     it('projectPlateContent returns the stored string untouched when nothing drifted', () => {
       const content = envelopeOf([paragraph({ text: 'x' })])
       expect(projectPlateContent(content).content).toBe(content)
+    })
+  })
+
+  describe('Phase B nodes (styles, rich callouts, details, tabs, linkCard, footnotes)', () => {
+    const cardImage = 'https://img.example/card-thumb.webp'
+    const calloutImage = 'https://img.example/in-callout.webp'
+    const detailsImage = 'https://img.example/in-details.webp'
+    const tabImage = 'https://img.example/in-tab.webp'
+    const phaseBDoc = envelopeOf([
+      {
+        type: 'heading',
+        level: 2,
+        textAlign: 'center',
+        children: [{ text: 'Phase B 总览' }],
+      },
+      {
+        type: 'paragraph',
+        textAlign: 'right',
+        children: [
+          { text: '彩色', color: '#e0a6e8' },
+          { text: '背景', backgroundColor: 'rgba(155, 79, 150, 0.18)' },
+          { text: '2', script: 'sub' },
+          { text: '2', script: 'sup' },
+          { text: '⌘K', kbd: true },
+          { type: 'footnoteReference', ref: '1', children: [{ text: '' }] },
+        ],
+      },
+      {
+        type: 'callout',
+        variant: 'tip',
+        icon: '💡',
+        children: [
+          paragraph({ text: '提示第一段' }),
+          {
+            type: 'paragraph',
+            listType: 'bulleted',
+            listId: 'callout-list',
+            indent: 1,
+            children: [{ text: '提示列表项' }],
+          },
+          { type: 'codeBlock', language: 'ts', children: [{ text: 'const ok = true' }] },
+          { type: 'image', url: calloutImage, alt: 'callout-img', children: [{ text: '' }] },
+        ],
+      },
+      {
+        type: 'details',
+        children: [
+          { type: 'summary', children: [{ text: '展开更多' }] },
+          { type: 'heading', level: 3, children: [{ text: '折叠内标题' }] },
+          { type: 'image', url: detailsImage, alt: 'details-img', children: [{ text: '' }] },
+        ],
+      },
+      {
+        type: 'tabs',
+        defaultTab: 'ts',
+        children: [
+          {
+            type: 'tabItem',
+            id: 'ts',
+            label: 'TypeScript',
+            children: [
+              { type: 'codeBlock', language: 'ts', children: [{ text: 'export const x = 1' }] },
+            ],
+          },
+          {
+            type: 'tabItem',
+            id: 'img',
+            label: 'Preview',
+            children: [
+              { type: 'image', url: tabImage, alt: 'tab-img', children: [{ text: '' }] },
+            ],
+          },
+        ],
+      },
+      {
+        type: 'linkCard',
+        url: 'https://platejs.org',
+        title: 'Plate Editor',
+        description: 'Rich text framework',
+        image: cardImage,
+        favicon: 'https://platejs.org/favicon.ico',
+        siteName: 'platejs.org',
+        children: [{ text: '' }],
+      },
+      {
+        type: 'footnoteDefinition',
+        ref: '1',
+        children: [paragraph({ text: '脚注说明内容' })],
+      },
+    ])
+
+    it('validates, restamps, projects to Markdown, and extracts headings across Phase B nodes', () => {
+      const projected = projectPlateContent(drifted(phaseBDoc))
+      expect(JSON.parse(projected.content).schema).toEqual(
+        JSON.parse(phaseBDoc).schema,
+      )
+      expect(projected.text).toContain('## Phase B 总览')
+      expect(projected.text).toContain('Plate Editor')
+      expect(projected.text).toContain('脚注说明内容')
+      expect(extractHeadings(phaseBDoc).map((h) => h.text)).toEqual([
+        'Phase B 总览',
+        '折叠内标题',
+      ])
+    })
+
+    it('collects LinkCard thumbnails and images nested inside callout, details, and tabs', () => {
+      expect(
+        extractImagesFromContent({
+          contentFormat: ContentFormat.Plate,
+          content: phaseBDoc,
+          text: '',
+        }),
+      ).toEqual([calloutImage, detailsImage, tabImage, cardImage])
+    })
+
+    it('rejects temporary data:/blob: URLs on LinkCard thumbnails and nested Phase B media', () => {
+      for (const [orig, temp] of [
+        [cardImage, 'data:image/png;base64,AA=='],
+        [calloutImage, 'blob:https://blog.example/callout'],
+        [detailsImage, 'data:image/png;base64,AA=='],
+        [tabImage, 'blob:https://blog.example/tab'],
+      ]) {
+        expect(() =>
+          projectPlateContent(phaseBDoc.replace(orig, temp)),
+        ).toThrow(BadRequestException)
+      }
     })
   })
 })

@@ -5547,7 +5547,7 @@ packages:
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
   '@suzuri/editor@file:vendor/suzuri-editor-0.1.0.tgz':
-    resolution: {integrity: sha512-W7IsZEd22z5PFt+zNX3hfLD1mRVmF5QneazDHVfWCd4taEd/I0H/uJKyt7tUT+T5BnRvbMCfUMdB6KHLkrzVIA==, tarball: file:vendor/suzuri-editor-0.1.0.tgz}
+    resolution: {integrity: sha512-t6WOJkfU+gXUyEeu3Mp40Slg/1sJ9Iz5uDwQBm0n4Zs/CZVr2iShYiob8+mHKj+ir10vf1GPb/vaZXhNGpoKiA==, tarball: file:vendor/suzuri-editor-0.1.0.tgz}
     version: 0.1.0
     peerDependencies:
       react: '>=19.2.0'
