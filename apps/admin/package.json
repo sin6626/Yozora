@@ -74,6 +74,7 @@
     "lucide-vue-next": "0.563.0",
     "markdown-escape": "2.0.0",
     "marked": "17.0.1",
+    "mermaid": "11.12.3",
     "monaco-editor": "0.55.1",
     "naive-ui": "2.43.2",
     "octokit": "5.0.5",

@@ -1,9 +1,18 @@
 import { TEXT_TYPE_TO_FORMAT } from 'lexical'
 import {
+  SUZURI_EMBED_PROVIDERS,
+  SUZURI_GALLERY_LAYOUTS,
+  SUZURI_TAG_TONES,
   createEnvelope,
   getLinkCardHostname,
   isSafeCssColor,
   isSafeLinkCardAssetUrl,
+  isSafeMediaAudioUrl,
+  isSafeMediaImageUrl,
+  isSafeMediaVideoUrl,
+  isSafeNavigationUrl,
+  isValidExcalidrawData,
+  parseEmbedUrl,
   validateDocument,
 } from '../../apps/core/node_modules/@suzuri/editor/dist/schema/index.js'
 
@@ -22,6 +31,19 @@ const fields = {
   'link-card': 'url title description id source favicon image siteName',
   details: 'children summary open',
   footnote: 'identifier ref', 'footnote-section': 'definitions',
+  'grid-container': 'cols gap cells',
+  gallery: 'images items layout columns',
+  mermaid: 'diagram code caption',
+  excalidraw: 'snapshot data previewUrl caption height',
+  video: 'src url poster caption width height',
+  audio: 'src url title caption',
+  embed: 'url source provider title aspectRatio',
+  'code-snippet': 'files',
+  spoiler: 'children',
+  ruby: 'children reading ruby',
+  tag: 'text label tone',
+  mention: 'platform handle displayName value url',
+  comment: 'text content',
 }
 const metadata = new Set(['type', 'version', 'direction', 'format', 'indent', 'style', 'textStyle', 'textFormat', 'mode', 'detail', '$'])
 const booleanMarks = ['bold', 'italic', 'strikethrough', 'underline', 'code', 'highlight']
@@ -34,7 +56,19 @@ const calloutVariants = {
   info: 'note', success: 'tip', error: 'caution',
 }
 const icons = { note: 'ℹ️', tip: '💡', important: '❗', warning: '⚠️', caution: '🛑', info: 'ℹ️', success: '✅', error: '🛑' }
+const embedProviderAliases = { twitter: 'tweet', x: 'tweet' }
+const mentionPlatformUrls = {
+  github: (handle) => `https://github.com/${encodeURIComponent(handle)}`,
+  twitter: (handle) => `https://x.com/${encodeURIComponent(handle)}`,
+  x: (handle) => `https://x.com/${encodeURIComponent(handle)}`,
+}
 const leaf = (text = '') => ({ text })
+const isPlainObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+const isPositiveNumber = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0
+const isValidVideoWidth = (v) =>
+  (typeof v === 'number' && Number.isFinite(v) && v >= 120 && v <= 4000) ||
+  (typeof v === 'string' && /^\d+(?:\.\d+)?(?:%|px)$/.test(v.trim()))
+const isValidAspectRatio = (v) => typeof v === 'string' && /^\d+(?:\.\d+)?\s*\/\s*\d+(?:\.\d+)?$/.test(v.trim())
 
 function parseTextStyle(raw) {
   if (!raw) return { ok: true, props: {} }
@@ -81,9 +115,18 @@ function tidy(children) {
   })
 }
 const element = (type, children, props) => ({ type, ...props, children: children.length ? tidy(children) : [leaf()] })
-const inline = (n) => Object.hasOwn(n, 'text') || n.type === 'link' || n.type === 'inlineEquation' || n.type === 'footnoteReference'
+const inlineTypes = new Set(['link', 'inlineEquation', 'footnoteReference', 'ruby', 'tag', 'mention', 'comment', 'date'])
+const inline = (n) => Object.hasOwn(n, 'text') || inlineTypes.has(n.type)
 const optional = (props) => Object.fromEntries(Object.entries(props).filter(([, value]) => value != null && value !== ''))
 const isInlineTab = (node) => node?.type === 'tab' && node.text === '\t' && !node.panels && !node.tabs
+
+function applySpoilerMark(nodes) {
+  return nodes.map((node) => {
+    if (Object.hasOwn(node, 'text')) return { ...node, spoiler: true }
+    if (Array.isArray(node.children)) return { ...node, children: applySpoilerMark(node.children) }
+    return node
+  })
+}
 
 function requireValue(condition, message) {
   if (!condition) throw new Error(message)
@@ -154,7 +197,9 @@ export function lexicalToPlate(lexicalJsonString) {
       }
       if (node.indent && !['listitem', 'paragraph', 'heading'].includes(type)) reject(node, path, 'Unsupported indent')
       if (node.version != null && node.version !== 1) reject(node, path, 'Unknown node version')
-      if ((node.mode && node.mode !== 'normal') || (node.detail && type !== 'tab'))
+      // TagNode and CommentNode extend Lexical TextNode and serialize token/segmented mode & detail.
+      const textTokenNode = type === 'tag' || type === 'comment'
+      if ((node.mode && node.mode !== 'normal' && !textTokenNode) || (node.detail && type !== 'tab' && !textTokenNode))
         reject(node, path, 'Unsupported text behavior')
       if (node.$) {
         if (Object.keys(node.$).some((key) => key !== 'blockId' && !(key === 'mdListMarker' && type === 'list')))
@@ -382,6 +427,201 @@ export function lexicalToPlate(lexicalJsonString) {
           }
           return element('footnoteDefinition', blocks, { ref: ref.trim() })
         })
+      }
+      case 'grid-container': {
+        requireValue(Array.isArray(node.cells) && node.cells.length > 0, `${path}: grid-container requires cells`)
+        if (node.gap != null && String(node.gap) !== '16px' && node.gap !== 16) {
+          warn(path, `Grid gap ${node.gap} has no Suzuri property`)
+        }
+        const cellBlocks = node.cells.map((cell, i) => document(cell, `${path}.cells[${i}]`))
+        if (cellBlocks.length === 1) {
+          warn(path, 'Single-cell grid-container unwrapped')
+          return cellBlocks[0]
+        }
+        const rawCols = node.cols != null ? Number(node.cols) : cellBlocks.length
+        requireValue(Number.isInteger(rawCols) && rawCols >= 1, `${path}: invalid grid-container cols`)
+        if (rawCols === 1) return cellBlocks.flat()
+        const colsPerRow = Math.min(4, Math.max(2, rawCols))
+        const groups = []
+        for (let i = 0; i < cellBlocks.length; i += colsPerRow) {
+          const slice = cellBlocks.slice(i, i + colsPerRow).map((blocks) => element('column', blocks))
+          if (slice.length === 1) slice.push(element('column', [element('paragraph', [])]))
+          groups.push(element('columnGroup', slice))
+        }
+        return groups.length === 1 ? groups[0] : groups
+      }
+      case 'gallery': {
+        const rawItems = node.items ?? node.images
+        requireValue(Array.isArray(rawItems), `${path}: gallery requires images/items array`)
+        const layout = node.layout ?? 'grid'
+        requireValue(SUZURI_GALLERY_LAYOUTS.includes(layout), `${path}: unsupported gallery layout ${layout}`)
+        const columns = node.columns != null ? Number(node.columns) : undefined
+        requireValue(columns === undefined || [2, 3, 4].includes(columns), `${path}: gallery columns must be 2, 3, or 4`)
+        const allowedItemKeys = new Set(['src', 'url', 'alt', 'altText', 'caption', 'width', 'height', 'thumbhash'])
+        const items = rawItems.map((item, i) => {
+          const at = `${path}.items[${i}]`
+          requireValue(isPlainObject(item), `${at}: invalid gallery item`)
+          for (const [k, v] of Object.entries(item)) {
+            if (!allowedItemKeys.has(k) && v != null && v !== '') throw new Error(`${at}: unsupported gallery item field ${k}`)
+          }
+          const url = item.url ?? item.src
+          requireValue(isSafeMediaImageUrl(url), `${at}: invalid gallery image URL`)
+          const alt = item.alt ?? item.altText
+          requireValue(alt == null || typeof alt === 'string', `${at}: invalid gallery alt`)
+          requireValue(item.caption == null || typeof item.caption === 'string', `${at}: invalid gallery caption`)
+          requireValue(item.thumbhash == null || typeof item.thumbhash === 'string', `${at}: invalid gallery thumbhash`)
+          return {
+            url,
+            ...optional({
+              alt,
+              caption: item.caption,
+              width: isPositiveNumber(item.width) ? item.width : undefined,
+              height: isPositiveNumber(item.height) ? item.height : undefined,
+              thumbhash: item.thumbhash,
+            }),
+          }
+        })
+        return element('gallery', [], { layout, ...(columns !== undefined ? { columns } : {}), items })
+      }
+      case 'mermaid': {
+        const code = node.diagram ?? node.code
+        requireValue(typeof code === 'string', `${path}: missing mermaid diagram`)
+        requireValue(node.caption == null || typeof node.caption === 'string', `${path}: invalid mermaid caption`)
+        return element('mermaid', [], { code, ...optional({ caption: node.caption }) })
+      }
+      case 'excalidraw': {
+        let raw = node.data
+        if (raw == null) {
+          if (typeof node.snapshot === 'string') {
+            const trimmed = node.snapshot.trim()
+            if (!trimmed) raw = { elements: [] }
+            else {
+              requireValue(!trimmed.startsWith('ref:'), `${path}: unresolved Excalidraw ref snapshot must be resolved before conversion`)
+              raw = JSON.parse(trimmed)
+            }
+          } else if (isPlainObject(node.snapshot)) {
+            raw = node.snapshot
+          } else {
+            throw new Error(`${path}: missing excalidraw data or snapshot`)
+          }
+        }
+        requireValue(isPlainObject(raw), `${path}: excalidraw data must be an object`)
+        const allowedDataKeys = new Set(['elements', 'appState', 'files', 'type', 'version', 'source'])
+        for (const key of Object.keys(raw)) {
+          requireValue(allowedDataKeys.has(key), `${path}: unsupported excalidraw data key ${key}`)
+        }
+        const data = {}
+        if (raw.elements !== undefined) data.elements = raw.elements
+        if (raw.appState !== undefined) data.appState = raw.appState
+        if (raw.files !== undefined) data.files = raw.files
+        requireValue(isValidExcalidrawData(data), `${path}: invalid excalidraw scene data`)
+        requireValue(node.previewUrl == null || node.previewUrl === '' || isSafeMediaImageUrl(node.previewUrl), `${path}: invalid excalidraw previewUrl`)
+        requireValue(node.caption == null || typeof node.caption === 'string', `${path}: invalid excalidraw caption`)
+        requireValue(node.height == null || (typeof node.height === 'number' && Number.isFinite(node.height) && node.height >= 120 && node.height <= 1200), `${path}: invalid excalidraw height`)
+        return element('excalidraw', [], {
+          data,
+          ...optional({ previewUrl: node.previewUrl, caption: node.caption, height: node.height }),
+        })
+      }
+      case 'video': {
+        const url = node.url ?? node.src
+        requireValue(isSafeMediaVideoUrl(url), `${path}: invalid video URL`)
+        requireValue(node.poster == null || node.poster === '' || isSafeMediaImageUrl(node.poster), `${path}: invalid video poster URL`)
+        requireValue(node.caption == null || typeof node.caption === 'string', `${path}: invalid video caption`)
+        let width
+        if (node.width != null && node.width !== '') {
+          if (isValidVideoWidth(node.width)) width = node.width
+          else warn(path, `Video width ${node.width} out of Suzuri range and dropped`)
+        }
+        if (node.height != null && node.height !== 0) {
+          warn(path, 'Video height has no Suzuri property')
+        }
+        return element('video', [], { url, ...optional({ poster: node.poster, caption: node.caption, width }) })
+      }
+      case 'audio': {
+        const url = node.url ?? node.src
+        requireValue(isSafeMediaAudioUrl(url), `${path}: invalid audio URL`)
+        requireValue(node.title == null || typeof node.title === 'string', `${path}: invalid audio title`)
+        requireValue(node.caption == null || typeof node.caption === 'string', `${path}: invalid audio caption`)
+        return element('audio', [], { url, ...optional({ title: node.title, caption: node.caption }) })
+      }
+      case 'embed': {
+        requireValue(typeof node.url === 'string' && node.url.trim(), `${path}: missing embed URL`)
+        const parsed = parseEmbedUrl(node.url)
+        requireValue(parsed != null, `${path}: unsafe embed URL`)
+        const rawSource = String(node.provider ?? node.source ?? '').trim().toLowerCase()
+        const normalizedSource = embedProviderAliases[rawSource] ?? rawSource
+        const provider = parsed.provider !== 'generic'
+          ? parsed.provider
+          : (SUZURI_EMBED_PROVIDERS.includes(normalizedSource) ? normalizedSource : 'generic')
+        requireValue(node.title == null || typeof node.title === 'string', `${path}: invalid embed title`)
+        requireValue(node.aspectRatio == null || node.aspectRatio === '' || isValidAspectRatio(node.aspectRatio), `${path}: invalid embed aspectRatio`)
+        return element('embed', [], {
+          url: node.url,
+          provider,
+          ...optional({ title: node.title, aspectRatio: node.aspectRatio }),
+        })
+      }
+      case 'code-snippet': {
+        requireValue(Array.isArray(node.files) && node.files.length > 0, `${path}: code-snippet requires non-empty files array`)
+        const allowedFileKeys = new Set(['id', 'filename', 'name', 'label', 'language', 'lang', 'code'])
+        const items = node.files.map((file, i) => {
+          const at = `${path}.files[${i}]`
+          requireValue(isPlainObject(file), `${at}: invalid code-snippet file`)
+          for (const [k, v] of Object.entries(file)) {
+            if (!allowedFileKeys.has(k) && v != null && v !== '') throw new Error(`${at}: unsupported code-snippet file field ${k}`)
+          }
+          const rawLabel = file.filename ?? file.name ?? file.label ?? `File ${i + 1}`
+          requireValue(typeof rawLabel === 'string' && rawLabel.trim(), `${at}: missing code-snippet filename`)
+          const code = file.code ?? ''
+          requireValue(typeof code === 'string', `${at}: invalid code-snippet code`)
+          const lang = file.language ?? file.lang
+          requireValue(lang == null || typeof lang === 'string', `${at}: invalid code-snippet language`)
+          return element('tabItem', [element('codeBlock', [leaf(code)], optional({ language: lang?.trim() || undefined }))], optional({
+            label: rawLabel.trim(),
+            id: file.id != null && String(file.id) ? String(file.id) : undefined,
+          }))
+        })
+        return element('tabs', items)
+      }
+      case 'spoiler': {
+        const inner = children()
+        requireValue(inner.every(inline), `${path}: spoiler contains block content`)
+        return inner.length ? applySpoilerMark(inner) : [{ text: '', spoiler: true }]
+      }
+      case 'ruby': {
+        const reading = node.ruby ?? node.reading
+        requireValue(typeof reading === 'string' && reading.trim(), `${path}: missing ruby reading`)
+        const inner = children()
+        requireValue(inner.length > 0 && inner.every((c) => Object.hasOwn(c, 'text')), `${path}: ruby only supports inline text children`)
+        return element('ruby', inner, { ruby: reading.trim() })
+      }
+      case 'tag': {
+        const label = node.label ?? node.text
+        requireValue(typeof label === 'string' && label.trim(), `${path}: missing tag label`)
+        const tone = node.tone ?? 'neutral'
+        requireValue(SUZURI_TAG_TONES.includes(tone), `${path}: unsupported tag tone ${tone}`)
+        return element('tag', [], { label: label.trim(), tone })
+      }
+      case 'mention': {
+        const platform = typeof node.platform === 'string' && node.platform.trim() ? node.platform.trim() : undefined
+        const handle = typeof node.handle === 'string' && node.handle.trim() ? node.handle.trim() : undefined
+        const display = typeof node.displayName === 'string' && node.displayName.trim() ? node.displayName.trim() : undefined
+        const value = (typeof node.value === 'string' && node.value.trim()) || display || handle
+        requireValue(Boolean(value), `${path}: missing mention value or handle`)
+        let url = node.url
+        if (url != null && url !== '') {
+          requireValue(isSafeNavigationUrl(url), `${path}: invalid mention URL`)
+        } else if (handle && platform && /^[A-Za-z0-9._-]+$/.test(handle)) {
+          const builder = mentionPlatformUrls[platform.toLowerCase()]
+          if (builder) url = builder(handle)
+        }
+        return element('mention', [], { value, ...optional({ platform, url }) })
+      }
+      case 'comment': {
+        const content = node.content ?? node.text
+        requireValue(typeof content === 'string', `${path}: missing comment content`)
+        return element('comment', [], { content })
       }
       default: throw new Error(`${path}: misplaced ${node.type}`)
     }

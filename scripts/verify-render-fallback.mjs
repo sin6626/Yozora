@@ -37,6 +37,7 @@ const plate = (SuzuriContent = staticEntry.SuzuriContent) => load('plate-content
   '@suzuri/editor/schema': schema,
   '@suzuri/editor/static': { SuzuriContent },
   './code-frame': { PlateCodeBlock: ({ code }) => h('pre', null, h('code', null, code)) },
+  './plate-embed': { PlateEmbed: ({ url }) => h('a', { href: url }, url) },
   './plate-interactions': { default: Interactions },
   './render-fallback': { default: RenderFallback },
 }).default

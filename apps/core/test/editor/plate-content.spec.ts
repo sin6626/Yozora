@@ -441,4 +441,159 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
       }
     })
   })
+
+  describe('Phase C nodes (columns, gallery, mermaid, excalidraw, video, audio, embed, toc, date, inline extensions)', () => {
+    const galleryOne = 'https://img.example/gallery-1.webp'
+    const galleryTwo = 'https://img.example/gallery-2.webp'
+    const videoUrl = 'https://media.example/demo.mp4'
+    const videoPoster = 'https://img.example/video-poster.webp'
+    const audioUrl = 'https://media.example/track.mp3'
+    const whiteboardPreview = 'https://img.example/whiteboard-preview.png'
+    const columnImage = 'https://img.example/in-column.webp'
+
+    const phaseCDoc = envelopeOf([
+      { type: 'toc', children: [{ text: '' }] },
+      { type: 'heading', level: 2, children: [{ text: 'Phase C 能力' }] },
+      {
+        type: 'paragraph',
+        children: [
+          { text: '隐藏剧透', spoiler: true },
+          { text: ' · ' },
+          { type: 'ruby', ruby: 'かんじ', children: [{ text: '漢字' }] },
+          { text: ' · ' },
+          { type: 'tag', label: 'Suzuri', tone: 'neutral', children: [{ text: '' }] },
+          { text: ' · ' },
+          {
+            type: 'mention',
+            value: 'sin6626',
+            platform: 'github',
+            url: 'https://github.com/sin6626',
+            children: [{ text: '' }],
+          },
+          { text: ' · ' },
+          { type: 'date', value: '2026-11-29', children: [{ text: '' }] },
+          { type: 'comment', content: '仅编辑态可见的作者批注', children: [{ text: '' }] },
+        ],
+      },
+      {
+        type: 'columnGroup',
+        layout: [50, 50],
+        children: [
+          {
+            type: 'column',
+            width: '50%',
+            children: [
+              { type: 'heading', level: 3, children: [{ text: '左栏标题' }] },
+              paragraph({ text: '左栏内容' }),
+            ],
+          },
+          {
+            type: 'column',
+            width: '50%',
+            children: [
+              { type: 'image', url: columnImage, alt: 'col-img', children: [{ text: '' }] },
+            ],
+          },
+        ],
+      },
+      {
+        type: 'gallery',
+        layout: 'grid',
+        columns: 2,
+        items: [
+          { url: galleryOne, alt: '第一张', caption: '图一', width: 800, height: 600 },
+          { url: galleryTwo, alt: '第二张' },
+        ],
+        children: [{ text: '' }],
+      },
+      {
+        type: 'mermaid',
+        code: 'graph TD\n  A[Start] --> B[End]',
+        caption: '流程图',
+        children: [{ text: '' }],
+      },
+      {
+        type: 'excalidraw',
+        data: {
+          elements: [{ type: 'rectangle', x: 0, y: 0, width: 120, height: 60 }],
+          appState: {},
+          files: {},
+        },
+        previewUrl: whiteboardPreview,
+        caption: '白板草图',
+        children: [{ text: '' }],
+      },
+      {
+        type: 'video',
+        url: videoUrl,
+        poster: videoPoster,
+        caption: '演示视频',
+        width: 640,
+        children: [{ text: '' }],
+      },
+      {
+        type: 'audio',
+        url: audioUrl,
+        title: '背景音轨',
+        caption: '音频说明',
+        children: [{ text: '' }],
+      },
+      {
+        type: 'embed',
+        url: 'https://x.com/example/status/1234567890123456789',
+        provider: 'tweet',
+        title: '推文引用',
+        children: [{ text: '' }],
+      },
+    ])
+
+    it('validates, restamps, projects to Markdown, and extracts headings including inside columns', () => {
+      const projected = projectPlateContent(drifted(phaseCDoc))
+      expect(JSON.parse(projected.content).schema).toEqual(
+        JSON.parse(phaseCDoc).schema,
+      )
+      expect(projected.text).toContain('## Phase C 能力')
+      expect(projected.text).toContain('左栏内容')
+      expect(projected.text).toContain('graph TD')
+      expect(projected.text).toContain('演示视频')
+      expect(projected.text).toContain('背景音轨')
+      expect(extractHeadings(phaseCDoc).map((h) => h.text)).toEqual([
+        'Phase C 能力',
+        '左栏标题',
+      ])
+    })
+
+    it('collects media across columns, gallery, excalidraw preview, video + poster, and audio', () => {
+      expect(
+        extractImagesFromContent({
+          contentFormat: ContentFormat.Plate,
+          content: phaseCDoc,
+          text: '',
+        }),
+      ).toEqual([
+        columnImage,
+        galleryOne,
+        galleryTwo,
+        whiteboardPreview,
+        videoUrl,
+        videoPoster,
+        audioUrl,
+      ])
+    })
+
+    it('rejects temporary data:/blob: URLs on Phase C media nodes', () => {
+      for (const [orig, temp] of [
+        [columnImage, 'blob:https://blog.example/column'],
+        [galleryOne, 'data:image/png;base64,AA=='],
+        [whiteboardPreview, 'data:image/png;base64,AA=='],
+        [videoUrl, 'blob:https://blog.example/demo.mp4'],
+        [videoPoster, 'data:image/png;base64,AA=='],
+        [audioUrl, 'data:audio/mpeg;base64,AA=='],
+      ]) {
+        expect(() =>
+          projectPlateContent(phaseCDoc.replace(orig, temp)),
+        ).toThrow(BadRequestException)
+      }
+    })
+  })
 })

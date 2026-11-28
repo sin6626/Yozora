@@ -1,7 +1,11 @@
 import type {
+  SuzuriAudioUploadHandler,
+  SuzuriExcalidrawSaveHandler,
   SuzuriLinkCardResolver,
+  SuzuriLivePhotoDownloadHandler,
   SuzuriLivePhotoUploadHandler,
   SuzuriUploadHandler,
+  SuzuriVideoUploadHandler,
 } from '@suzuri/editor/react'
 import type { SuzuriDocumentInput, SuzuriEnvelope } from '@suzuri/editor/schema'
 import type { PropType } from 'vue'
@@ -44,6 +48,10 @@ export const PlateEditor = defineComponent({
     readOnly: Boolean,
     onUploadImage: Function as PropType<SuzuriUploadHandler>,
     onUploadLivePhoto: Function as PropType<SuzuriLivePhotoUploadHandler>,
+    onDownloadLivePhoto: Function as PropType<SuzuriLivePhotoDownloadHandler>,
+    onUploadVideo: Function as PropType<SuzuriVideoUploadHandler>,
+    onUploadAudio: Function as PropType<SuzuriAudioUploadHandler>,
+    onSaveExcalidraw: Function as PropType<SuzuriExcalidrawSaveHandler>,
     onResolveLinkCard: Function as PropType<SuzuriLinkCardResolver>,
   },
   emits: {
@@ -77,6 +85,10 @@ export const PlateEditor = defineComponent({
           readOnly: props.readOnly,
           onUploadImage: props.onUploadImage,
           onUploadLivePhoto: props.onUploadLivePhoto,
+          onDownloadLivePhoto: props.onDownloadLivePhoto,
+          onUploadVideo: props.onUploadVideo,
+          onUploadAudio: props.onUploadAudio,
+          onSaveExcalidraw: props.onSaveExcalidraw,
           onResolveLinkCard: props.onResolveLinkCard,
           onChange: ({ envelope }) => {
             if (unmounting) return
@@ -101,6 +113,10 @@ export const PlateEditor = defineComponent({
           props.readOnly,
           props.onUploadImage,
           props.onUploadLivePhoto,
+          props.onDownloadLivePhoto,
+          props.onUploadVideo,
+          props.onUploadAudio,
+          props.onSaveExcalidraw,
           props.onResolveLinkCard,
         ],
         render,

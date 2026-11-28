@@ -1,9 +1,16 @@
 import type {
+  SuzuriAudioUploadHandler,
+  SuzuriExcalidrawSaveHandler,
   SuzuriLivePhotoUploadHandler,
   SuzuriUploadHandler,
+  SuzuriVideoUploadHandler,
 } from '@suzuri/editor/react'
 
-import { isSafeLivePhotoUrl } from '@suzuri/editor/schema'
+import {
+  isSafeMediaAudioUrl,
+  isSafeMediaImageUrl,
+  isSafeMediaVideoUrl,
+} from '@suzuri/editor/schema'
 import { getCurrentInstance, onBeforeUnmount, readonly, ref } from 'vue'
 
 import { filesApi } from '~/api/files'
@@ -21,9 +28,36 @@ async function naturalSize(file: Blob) {
   }
 }
 
+function titleFromFilename(name: string) {
+  const cleaned = name.replace(/\.[^.]+$/, '').trim()
+  return cleaned || undefined
+}
+
+function dataUrlToImageFile(dataUrl: string): File | null {
+  const match = /^data:(image\/(?:png|jpeg|webp|gif|avif));base64,([A-Za-z0-9+/=\s]+)$/i.exec(
+    dataUrl.trim(),
+  )
+  if (!match) return null
+  const mime = match[1].toLowerCase()
+  const ext = mime.split('/')[1] === 'jpeg' ? 'jpg' : mime.split('/')[1]
+  const binary = atob(match[2].replace(/\s+/g, ''))
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return new File([bytes], `excalidraw-preview.${ext}`, { type: mime })
+}
+
 // 只把 Core 返回的持久地址写进正文；本地 blob:/data: 预览地址一律拒绝（关掉页面就失效）。
-export function persistentUrl(url: string, kind: 'image' | 'video') {
-  if (!/^https?:\/\//i.test(url) || !isSafeLivePhotoUrl(url, kind)) {
+export function persistentUrl(
+  url: string,
+  kind: 'image' | 'video' | 'audio',
+) {
+  const safe =
+    kind === 'image'
+      ? isSafeMediaImageUrl(url)
+      : kind === 'video'
+        ? isSafeMediaVideoUrl(url)
+        : isSafeMediaAudioUrl(url)
+  if (!/^https?:\/\//i.test(url) || !safe) {
     throw new Error('上传返回的地址无效')
   }
   return url
@@ -35,13 +69,13 @@ const allPending = ref(0)
 
 export function pendingUploadsError() {
   return allPending.value > 0
-    ? `还有 ${allPending.value} 个图片或实况图在上传，传完再发布（现在发布会缺这些图）。`
+    ? `还有 ${allPending.value} 个媒体文件在上传，传完再发布（现在发布会缺这些内容）。`
     : null
 }
 
 /**
- * Plate（Suzuri）编辑器的上传处理：图片、实况图封面传图床，短片传 Core 附件，正文里只存持久地址。
- * 写作页和译文编辑都要传给 PlateEditor：不传的话 Suzuri 默认把图片读成 data:、短片存成 blob:，关掉页面就没了。
+ * Plate（Suzuri）编辑器的上传处理：图片、实况图封面、白板预览传图床，短片/视频/音频传 Core 附件，正文里只存持久地址。
+ * 写作页和译文编辑都要传给 PlateEditor：不传的话 Suzuri 默认把图片读成 data:、音视频存成 blob:，关掉页面就没了。
  * pending 是这个编辑器还没传完的个数；cancel() 取消进行中的上传（换文档时调用，组件卸载时自动调用），取消的不会插进正文。
  */
 export function usePlateUploads() {
@@ -97,5 +131,44 @@ export function usePlateUploads() {
       return { url: persistentUrl(url, 'video') }
     })
 
-  return { pending: readonly(pending), uploadImage, uploadLivePhoto, cancel }
+  const uploadVideo: SuzuriVideoUploadHandler = (file) =>
+    track(async (signal) => {
+      const { url } = await filesApi.upload(file, 'file', signal)
+      return {
+        url: persistentUrl(url, 'video'),
+        title: titleFromFilename(file.name),
+      }
+    })
+
+  const uploadAudio: SuzuriAudioUploadHandler = (file) =>
+    track(async (signal) => {
+      const { url } = await filesApi.upload(file, 'file', signal)
+      return {
+        url: persistentUrl(url, 'audio'),
+        title: titleFromFilename(file.name),
+      }
+    })
+
+  // 白板场景 JSON 直接存在 Plate 节点 data 中；若附带了 data:image/ 预览图，则传到图床换取持久地址。
+  const saveExcalidraw: SuzuriExcalidrawSaveHandler = async (payload) => {
+    if (!payload.previewUrl || !/^data:image\//i.test(payload.previewUrl)) {
+      return
+    }
+    const imageFile = dataUrlToImageFile(payload.previewUrl)
+    if (!imageFile) return
+    return track(async (signal) => {
+      const { url } = await filesApi.upload(imageFile, 'image', signal)
+      return { previewUrl: persistentUrl(url, 'image') }
+    })
+  }
+
+  return {
+    pending: readonly(pending),
+    uploadImage,
+    uploadLivePhoto,
+    uploadVideo,
+    uploadAudio,
+    saveExcalidraw,
+    cancel,
+  }
 }

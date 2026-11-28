@@ -259,6 +259,8 @@ const zh = {
     live: "实况",
     playing: "播放中",
     unavailable: "视频无法播放",
+    mute: "静音",
+    unmute: "开启声音",
     download: "下载实况图",
     downloading: "正在打包…",
     downloadFailed: "下载失败",

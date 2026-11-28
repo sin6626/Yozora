@@ -459,6 +459,9 @@ importers:
       marked:
         specifier: 17.0.1
         version: 17.0.1
+      mermaid:
+        specifier: 11.12.3
+        version: 11.12.3
       monaco-editor:
         specifier: 0.55.1
         version: 0.55.1
@@ -5547,7 +5550,7 @@ packages:
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
   '@suzuri/editor@file:vendor/suzuri-editor-0.1.0.tgz':
-    resolution: {integrity: sha512-t6WOJkfU+gXUyEeu3Mp40Slg/1sJ9Iz5uDwQBm0n4Zs/CZVr2iShYiob8+mHKj+ir10vf1GPb/vaZXhNGpoKiA==, tarball: file:vendor/suzuri-editor-0.1.0.tgz}
+    resolution: {integrity: sha512-TYkAJYplLitqB06d5qTci5mec82KsrZvv4hWb9iaoJVL4HVGAjL7LIQqcL8OU6pLylkVTUxDa+9Gr036O8dd7g==, tarball: file:vendor/suzuri-editor-0.1.0.tgz}
     version: 0.1.0
     peerDependencies:
       react: '>=19.2.0'

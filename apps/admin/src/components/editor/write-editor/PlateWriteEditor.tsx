@@ -55,6 +55,9 @@ export const PlateWriteEditor = defineComponent({
       pending: pendingUploads,
       uploadImage,
       uploadLivePhoto,
+      uploadVideo,
+      uploadAudio,
+      saveExcalidraw,
       cancel: cancelUploads,
     } = usePlateUploads()
 
@@ -106,6 +109,9 @@ export const PlateWriteEditor = defineComponent({
           stickyToolbar
           onUploadImage={uploadImage}
           onUploadLivePhoto={uploadLivePhoto}
+          onUploadVideo={uploadVideo}
+          onUploadAudio={uploadAudio}
+          onSaveExcalidraw={saveExcalidraw}
           onChange={(envelope: SuzuriEnvelope) => {
             lastEmittedJson = JSON.stringify(envelope)
             props.onRichContentChange?.(envelope)

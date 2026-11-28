@@ -17,7 +17,7 @@ const load = (path, mocks = {}) => {
   const code = ts.transpileModule(readFileSync(new URL(`src/${path}`, admin), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText
-  vm.runInNewContext(code, { module, exports: module.exports, require: (id) => mocks[id] ?? require(id), AbortController, AbortSignal, DOMException, setTimeout, clearTimeout })
+  vm.runInNewContext(code, { module, exports: module.exports, require: (id) => mocks[id] ?? require(id), AbortController, AbortSignal, DOMException, File, atob, setTimeout, clearTimeout })
   return module.exports
 }
 
@@ -129,7 +129,12 @@ assert.equal(uploads.pending.value, 0)
 await assert.rejects(uploads.uploadImage({ name: 'local' }), /地址无效/, 'data: 地址不写进正文')
 assert.equal((await uploads.uploadLivePhoto({ file: { name: 'c.jpg' }, kind: 'cover' })).naturalWidth, 3)
 assert.equal((await uploads.uploadLivePhoto({ file: { name: 'c.mp4' }, kind: 'video' })).url, 'https://img.example/c.mp4')
-assert.deepEqual(uploaded, ['image', 'image', 'image', 'file'], '封面传图床、短片传附件')
+assert.deepEqual({ ...(await uploads.uploadVideo({ name: 'demo.mp4' })) }, { url: 'https://img.example/demo.mp4', title: 'demo' })
+assert.deepEqual({ ...(await uploads.uploadAudio({ name: 'bgm.mp3' })) }, { url: 'https://img.example/bgm.mp3', title: 'bgm' })
+assert.equal(await uploads.saveExcalidraw({ data: { elements: [] } }), undefined, '无预览图时不触发额外上传')
+assert.equal(await uploads.saveExcalidraw({ data: { elements: [] }, previewUrl: 'https://img.example/already.png' }), undefined, '已是持久 URL 不重复上传')
+assert.deepEqual({ ...(await uploads.saveExcalidraw({ data: { elements: [] }, previewUrl: 'data:image/png;base64,AA==' })) }, { previewUrl: 'https://img.example/excalidraw-preview.png' }, 'data:image 预览图上传为持久地址')
+assert.deepEqual(uploaded, ['image', 'image', 'image', 'file', 'file', 'file', 'image'], '封面/白板预览传图床、短片/音视频传附件')
 // 上传没完成时不许发布（那张图还没插进正文）；换文档、卸载时取消，取消的结果不插进正文
 {
   let release
@@ -208,7 +213,14 @@ const usages = sources.flatMap((file) => {
 })
 assert.ok(usages.length >= 2, `找到写作页和译文编辑两处 PlateEditor（现在 ${usages.length} 处）`)
 for (const [file, tag] of usages) {
-  assert.ok(/onUploadImage=\{[^}]*uploadImage\}/.test(tag) && /onUploadLivePhoto=\{[^}]*uploadLivePhoto\}/.test(tag), `${file} 的 PlateEditor 要传持久上传处理器`)
+  assert.ok(
+    /onUploadImage=\{[^}]*uploadImage\}/.test(tag) &&
+      /onUploadLivePhoto=\{[^}]*uploadLivePhoto\}/.test(tag) &&
+      /onUploadVideo=\{[^}]*uploadVideo\}/.test(tag) &&
+      /onUploadAudio=\{[^}]*uploadAudio\}/.test(tag) &&
+      /onSaveExcalidraw=\{[^}]*saveExcalidraw\}/.test(tag),
+    `${file} 的 PlateEditor 要传持久上传与白板保存处理器`,
+  )
 }
 
 // 迁移后的 Plate 文章还带着旧的 Lexical 草稿：恢复弹窗不能拿 Plate 信封喂给 Lexical 对比器（@haklex/rich-diff 会抛错）

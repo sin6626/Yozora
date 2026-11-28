@@ -215,4 +215,70 @@ describe('PlateTranslationStrategy', () => {
     expect(doc.children[5].children[0].children[0].text).toBe('EN·脚注内容')
     expect(validateDocument(result.content!, { requireEnvelope: true }).ok).toBe(true)
   })
+
+  it('handles Phase C nodes: translates columns, spoiler, and ruby while skipping diagrams, media, embeds, and void tokens', async () => {
+    const phaseCSource = JSON.stringify(
+      createEnvelope({
+        children: [
+          { type: 'toc', children: [{ text: '' }] },
+          {
+            type: 'paragraph',
+            children: [
+              { text: '剧透文字', spoiler: true },
+              { text: '和' },
+              { type: 'ruby', ruby: 'にほんご', children: [{ text: '日本語' }] },
+              { type: 'tag', label: 'KeepTag', tone: 'neutral', children: [{ text: '' }] },
+              { type: 'mention', value: 'sin6626', platform: 'github', children: [{ text: '' }] },
+              { type: 'date', value: '2026-11-29', children: [{ text: '' }] },
+              { type: 'comment', content: '作者私密笔记', children: [{ text: '' }] },
+            ],
+          },
+          {
+            type: 'columnGroup',
+            children: [
+              { type: 'column', children: [{ type: 'paragraph', children: [{ text: '左栏正文' }] }] },
+              { type: 'column', children: [{ type: 'paragraph', children: [{ text: '右栏正文' }] }] },
+            ],
+          },
+          {
+            type: 'gallery',
+            layout: 'grid',
+            columns: 2,
+            items: [{ url: 'https://img.example/g1.webp', alt: 'G1' }],
+            children: [{ text: '' }],
+          },
+          { type: 'mermaid', code: 'graph LR\n  A --> B', children: [{ text: '' }] },
+          { type: 'excalidraw', data: { elements: [] }, children: [{ text: '' }] },
+          { type: 'video', url: 'https://media.example/v.mp4', children: [{ text: '' }] },
+          { type: 'audio', url: 'https://media.example/a.mp3', children: [{ text: '' }] },
+          { type: 'embed', url: 'https://x.com/i/status/123456', provider: 'tweet', children: [{ text: '' }] },
+        ],
+      } as any),
+    )
+
+    const { strategy, calls } = setup()
+    const result = await translate(strategy, { ...article, content: phaseCSource })
+    const sent = Object.values(calls[0])
+    expect(sent).toContain('剧透文字')
+    expect(sent).toContain('日本語')
+    expect(sent).toContain('左栏正文')
+    expect(sent).toContain('右栏正文')
+    expect(sent).not.toContain('KeepTag')
+    expect(sent).not.toContain('sin6626')
+    expect(sent).not.toContain('作者私密笔记')
+    expect(sent).not.toContain('graph LR\n  A --> B')
+
+    const doc = JSON.parse(result.content!).document
+    expect(doc.children[1].children[0]).toEqual({ text: 'EN·剧透文字', spoiler: true })
+    expect(doc.children[1].children[2]).toEqual({
+      type: 'ruby',
+      ruby: 'にほんご',
+      children: [{ text: 'EN·日本語' }],
+    })
+    expect(doc.children[1].children[6].content).toBe('作者私密笔记')
+    expect(doc.children[2].children[0].children[0].children[0].text).toBe('EN·左栏正文')
+    expect(doc.children[2].children[1].children[0].children[0].text).toBe('EN·右栏正文')
+    expect(doc.children[4].code).toBe('graph LR\n  A --> B')
+    expect(validateDocument(result.content!, { requireEnvelope: true }).ok).toBe(true)
+  })
 })
