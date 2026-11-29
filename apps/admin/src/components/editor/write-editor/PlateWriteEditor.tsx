@@ -106,6 +106,7 @@ export const PlateWriteEditor = defineComponent({
           placeholder="输入 / 打开命令菜单…"
           variant={props.variant === 'note' ? 'note' : 'article'}
           surface="transparent"
+          toolbarVariant="card"
           stickyToolbar
           onUploadImage={uploadImage}
           onUploadLivePhoto={uploadLivePhoto}

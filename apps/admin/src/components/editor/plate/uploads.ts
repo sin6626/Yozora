@@ -33,19 +33,6 @@ function titleFromFilename(name: string) {
   return cleaned || undefined
 }
 
-function dataUrlToImageFile(dataUrl: string): File | null {
-  const match = /^data:(image\/(?:png|jpeg|webp|gif|avif));base64,([A-Za-z0-9+/=\s]+)$/i.exec(
-    dataUrl.trim(),
-  )
-  if (!match) return null
-  const mime = match[1].toLowerCase()
-  const ext = mime.split('/')[1] === 'jpeg' ? 'jpg' : mime.split('/')[1]
-  const binary = atob(match[2].replace(/\s+/g, ''))
-  const bytes = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-  return new File([bytes], `excalidraw-preview.${ext}`, { type: mime })
-}
-
 // 只把 Core 返回的持久地址写进正文；本地 blob:/data: 预览地址一律拒绝（关掉页面就失效）。
 export function persistentUrl(
   url: string,
@@ -149,18 +136,8 @@ export function usePlateUploads() {
       }
     })
 
-  // 白板场景 JSON 直接存在 Plate 节点 data 中；若附带了 data:image/ 预览图，则传到图床换取持久地址。
-  const saveExcalidraw: SuzuriExcalidrawSaveHandler = async (payload) => {
-    if (!payload.previewUrl || !/^data:image\//i.test(payload.previewUrl)) {
-      return
-    }
-    const imageFile = dataUrlToImageFile(payload.previewUrl)
-    if (!imageFile) return
-    return track(async (signal) => {
-      const { url } = await filesApi.upload(imageFile, 'image', signal)
-      return { previewUrl: persistentUrl(url, 'image') }
-    })
-  }
+  // Plate 54 Excalidraw 场景 JSON 直接保存在节点 data 中，静态阅读态由 Suzuri 直接从 scene data 渲染 SVG 预览。
+  const saveExcalidraw: SuzuriExcalidrawSaveHandler = async () => {}
 
   return {
     pending: readonly(pending),

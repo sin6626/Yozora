@@ -157,7 +157,8 @@ assert.equal(adapted.report.before.banner, 1)
 assert.equal(adapted.report.before.mermaid, 1)
 assert.equal(adapted.report.after.callout, 3)
 assert.equal(adapted.report.after.details, 1)
-assert.equal(adapted.report.after.mermaid, 1)
+assert.ok(adapted.report.after.codeBlock >= 1, 'mermaid converts to Plate 54 codeBlock (language: mermaid)')
+assert.ok(adapted.nodes.some((n) => n.type === 'codeBlock' && n.language === 'mermaid'))
 const common = { root: { ...complexDocData.root, children: complexDocData.root.children.slice(0, 1) } }
 const editor = createHeadlessEditor({ nodes: allHeadlessNodes, onError(e) { throw e } })
 editor.setEditorState(editor.parseEditorState(JSON.stringify(common)))
@@ -256,27 +257,26 @@ assert.equal(converted(state({ type: 'alert-quote', alertType: 'tip', content: s
   const res = converted(showcase)
   assert.equal(res.report.unsupported.length, 0, 'showcase must have zero blocking errors')
   assert.deepEqual(res.nodes.map((n) => n.type), [
-    'heading', 'paragraph', 'columnGroup', 'gallery', 'mermaid', 'excalidraw',
-    'video', 'audio', 'embed', 'embed', 'tabs',
+    'heading', 'paragraph', 'columnGroup', 'gallery', 'codeBlock', 'excalidraw',
+    'video', 'audio', 'mediaEmbed', 'mediaEmbed', 'tabs',
   ])
 
   const inlineChildren = res.nodes[1].children
   assert.deepEqual(inlineChildren[0], { text: '隐藏剧透', spoiler: true })
   assert.deepEqual(inlineChildren[1], { text: '加粗', bold: true, spoiler: true })
   assert.deepEqual(inlineChildren[3], { type: 'ruby', ruby: 'かんじ', children: [{ text: '漢字' }] })
-  assert.deepEqual(inlineChildren[5], { type: 'tag', label: 'Suzuri', tone: 'neutral', children: [{ text: '' }] })
-  assert.deepEqual(inlineChildren[7], { type: 'tag', label: 'PhaseC', tone: 'blue', children: [{ text: '' }] })
+  assert.deepEqual(inlineChildren[5], { type: 'tag', value: 'Suzuri', children: [{ text: '' }] })
+  assert.deepEqual(inlineChildren[7], { type: 'tag', value: 'PhaseC', children: [{ text: '' }] })
   assert.deepEqual(inlineChildren[9], {
     type: 'mention',
-    value: 'Sin',
-    platform: 'github',
-    url: 'https://github.com/sin6626',
+    ref: 'github:sin6626',
+    label: 'Sin',
     children: [{ text: '' }],
   })
   assert.deepEqual(inlineChildren[11], { type: 'comment', content: '仅作者可见的批注', children: [{ text: '' }] })
 
   assert.equal(res.nodes[2].children.length, 2)
-  assert.deepEqual(res.nodes[2].children.map((c) => c.type), ['column', 'column'])
+  assert.deepEqual(res.nodes[2].children.map((c) => [c.type, c.width]), [['column', '50%'], ['column', '50%']])
   assert.equal(res.nodes[2].children[0].children[0].type, 'heading')
   assert.equal(res.nodes[2].children[1].children[1].type, 'codeBlock')
 
@@ -287,31 +287,37 @@ assert.equal(converted(state({ type: 'alert-quote', alertType: 'tip', content: s
     { url: 'https://example.test/g2.webp', alt: '图2' },
   ])
 
-  assert.equal(res.nodes[4].code, 'sequenceDiagram\n  A->>B: Hello')
-  assert.equal(res.nodes[4].caption, '时序图')
+  assert.equal(res.nodes[4].language, 'mermaid')
+  assert.equal(res.nodes[4].children[0].text, 'sequenceDiagram\n  A->>B: Hello')
 
   assert.equal(res.nodes[5].data.elements.length, 1)
-  assert.equal(res.nodes[5].previewUrl, 'https://example.test/board.png')
-  assert.equal(res.nodes[5].caption, '架构白板')
+  assert.deepEqual(res.nodes[5].data.state, { viewBackgroundColor: '#ffffff' })
+  assert.deepEqual(res.nodes[5].data.files, {})
 
   assert.deepEqual(res.nodes[6], {
     type: 'video',
     url: 'https://example.test/demo.mp4',
-    poster: 'https://example.test/poster.jpg',
-    caption: '演示视频',
+    provider: 'file',
     width: 640,
-    children: [{ text: '' }],
+    children: [{ text: '演示视频' }],
   })
   assert.deepEqual(res.nodes[7], {
     type: 'audio',
     url: 'https://example.test/theme.mp3',
-    title: '夜空主题曲',
-    caption: '循环播放',
-    children: [{ text: '' }],
+    children: [{ text: '夜空主题曲 — 循环播放' }],
   })
-  assert.equal(res.nodes[8].provider, 'tweet')
-  assert.equal(res.nodes[9].provider, 'youtube')
-  assert.equal(res.nodes[9].aspectRatio, '16 / 9')
+  assert.deepEqual(res.nodes[8], {
+    type: 'mediaEmbed',
+    url: 'https://x.com/example/status/1899999999999999999',
+    provider: 'twitter',
+    children: [{ text: '推文演示' }],
+  })
+  assert.deepEqual(res.nodes[9], {
+    type: 'mediaEmbed',
+    url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    provider: 'youtube',
+    children: [{ text: 'YouTube Demo' }],
+  })
 
   assert.deepEqual(res.nodes[10].children.map((t) => [t.type, t.label, t.children[0].language]), [
     ['tabItem', 'index.ts', 'ts'],
@@ -323,10 +329,9 @@ assert.equal(converted(state({ type: 'alert-quote', alertType: 'tip', content: s
   for (const mediaUrl of [
     'https://example.test/g1.webp',
     'https://example.test/g2.webp',
-    'https://example.test/board.png',
     'https://example.test/demo.mp4',
-    'https://example.test/poster.jpg',
     'https://example.test/theme.mp3',
+    'https://x.com/example/status/1899999999999999999',
   ]) {
     assert.ok(collected.includes(mediaUrl), `collectMedia must include ${mediaUrl}`)
   }

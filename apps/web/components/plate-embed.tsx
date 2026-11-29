@@ -23,15 +23,17 @@ export function parseTweetId(url: string): string | null {
  * - Uses Yozora's existing `TweetEmbed` (react-tweet) when `provider === 'tweet'` and a Tweet ID parses cleanly.
  * - Preserves Suzuri's native neutral iframe / link-card rendering for all other providers and invalid tweet URLs.
  */
-export function PlateEmbed({ aspectRatio, provider, title, url }: SuzuriStaticEmbedContext) {
-  if (provider === "tweet" && parseTweetId(url)) {
-    return <TweetEmbed url={url} />;
+export function PlateEmbed({ provider, sourceUrl, url }: SuzuriStaticEmbedContext) {
+  const href = sourceUrl ?? url;
+  if (provider === "tweet" && parseTweetId(href)) {
+    return <TweetEmbed url={href} />;
   }
 
-  const parsed = parseEmbedUrl(url);
-  const effectiveProvider = parsed && parsed.provider !== "generic" ? parsed.provider : provider;
+  const parsed = parseEmbedUrl(href);
+  const host = getLinkCardHostname(href);
+  const isXHost = host === "x.com" || host === "twitter.com" || host === "mobile.twitter.com";
+  const effectiveProvider = parsed && parsed.provider !== "generic" ? parsed.provider : isXHost ? "tweet" : provider;
   const label = PROVIDER_LABELS[effectiveProvider] ?? "Embed";
-  const host = getLinkCardHostname(url);
 
   if (
     parsed?.embedUrl &&
@@ -43,11 +45,11 @@ export function PlateEmbed({ aspectRatio, provider, title, url }: SuzuriStaticEm
       <div className="overflow-hidden rounded-lg border border-border bg-card/40">
         <div
           className="relative w-full bg-black/5 dark:bg-white/5"
-          style={{ aspectRatio: aspectRatio || parsed.defaultAspectRatio }}
+          style={{ aspectRatio: parsed.defaultAspectRatio }}
         >
           <iframe
             src={parsed.embedUrl}
-            title={title || `${label} embed`}
+            title={`${label} embed`}
             loading="lazy"
             sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
             allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -55,19 +57,13 @@ export function PlateEmbed({ aspectRatio, provider, title, url }: SuzuriStaticEm
             className="absolute inset-0 size-full border-0"
           />
         </div>
-        {title && (
-          <div className="flex items-center justify-between gap-2 border-t border-border/70 px-3 py-1.5 text-xs text-muted-foreground">
-            <span className="truncate font-medium text-foreground/90">{title}</span>
-            <span className="shrink-0 font-mono text-[11px]">{label}</span>
-          </div>
-        )}
       </div>
     );
   }
 
   return (
     <a
-      href={url}
+      href={href}
       target="_blank"
       rel="noopener noreferrer"
       className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card/40 px-4 py-3 text-inherit no-underline transition-colors hover:bg-muted/40"
@@ -79,7 +75,7 @@ export function PlateEmbed({ aspectRatio, provider, title, url }: SuzuriStaticEm
           </span>
           <span className="truncate text-xs text-muted-foreground">{host}</span>
         </div>
-        <div className="truncate text-sm font-medium text-foreground">{title || url}</div>
+        <div className="truncate text-sm font-medium text-foreground">{href}</div>
       </div>
       <span className="shrink-0 text-xs text-(--suzuri-link)">Open ↗</span>
     </a>

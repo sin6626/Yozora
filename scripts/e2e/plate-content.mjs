@@ -26,9 +26,18 @@ const cover = "/sample-media/live-cover.jpg";
 const clip = "/sample-media/live-clip.mp4";
 const document = {
   children: [
-    ...SUZURI_SAMPLE_DOCUMENT.children.map((node) =>
-      node.type === "livePhoto" ? { ...node, url: cover, videoUrl: clip } : node.type === "image" ? { ...node, url: cover } : node,
-    ),
+    ...SUZURI_SAMPLE_DOCUMENT.children.map((node) => {
+      if (node.type === "livePhoto") return { ...node, url: cover, videoUrl: clip };
+      if (node.type === "image") return { ...node, url: cover };
+      if (node.type === "video" || node.type === "audio") return { ...node, url: clip };
+      if (node.type === "gallery" && Array.isArray(node.items)) {
+        return {
+          ...node,
+          items: node.items.map((item) => (item.url === "/demo/live-photo-cover.jpg" ? { ...item, url: cover } : item)),
+        };
+      }
+      return node;
+    }),
     { type: "heading", level: 2, children: [{ text: "中文标题" }] },
     { type: "paragraph", children: [{ text: "中文段落，" }, { text: "加粗", bold: true }, { text: "。" }] },
     { type: "callout", variant: "warning", icon: "⚠️", children: [{ text: "注意事项" }] },
@@ -98,7 +107,7 @@ try {
     const style = (el) => el && getComputedStyle(el);
     const tones = Object.fromEntries([...document.querySelectorAll(".editor-callout")].map((el) => [el.dataset.variant, style(el).backgroundColor]));
     const img = document.querySelector(".editor-image img");
-    const link = root.querySelector(".editor-paragraph a");
+    const link = root.querySelector(".editor-paragraph a.editor-link, .editor-paragraph a[data-external-link]");
     const toRgba = (cssColor) => {
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = 1;
@@ -196,7 +205,7 @@ try {
   await sleep(500);
   const light = await browser.evaluate(`(() => {
     const root = document.querySelector(".article-plate .suzuri-root");
-    const link = root.querySelector(".editor-paragraph a");
+    const link = root.querySelector(".editor-paragraph a.editor-link, .editor-paragraph a[data-external-link]");
     const s = getComputedStyle(root);
     const toRgba = (cssColor) => {
       const canvas = document.createElement("canvas");

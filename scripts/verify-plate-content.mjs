@@ -84,31 +84,31 @@ const envelope = schema.createEnvelope({
     ] },
     { type: 'equation', latex: 'e^{i\\pi}+1=0', children: [{ text: '' }] },
     { type: 'footnoteDefinition', ref: '1', children: [{ type: 'paragraph', children: [{ text: '脚注详情' }] }] },
-    // Phase C nodes
+    // Official Plate 54 & Suzuri custom nodes
     { type: 'toc', children: [{ text: '' }] },
     { type: 'paragraph', children: [
       { text: '剧透片段', spoiler: true }, { text: ' · ' },
       { type: 'ruby', ruby: 'にほんご', children: [{ text: '日本語' }] }, { text: ' · ' },
-      { type: 'tag', label: 'Suzuri', tone: 'neutral', children: [{ text: '' }] }, { text: ' · ' },
-      { type: 'mention', value: 'sin6626', platform: 'github', url: 'https://github.com/sin6626', children: [{ text: '' }] }, { text: ' · ' },
+      { type: 'tag', value: 'Suzuri', children: [{ text: '' }] }, { text: ' · ' },
+      { type: 'mention', ref: 'github:sin6626', label: 'sin6626', children: [{ text: '' }] }, { text: ' · ' },
       { type: 'date', value: '2026-11-29', children: [{ text: '' }] },
       { type: 'comment', content: '作者隐藏批注', children: [{ text: '' }] },
     ] },
-    { type: 'columnGroup', layout: [50, 50], children: [
-      { type: 'column', children: [{ type: 'paragraph', children: [{ text: '左栏' }] }] },
-      { type: 'column', children: [{ type: 'paragraph', children: [{ text: '右栏' }] }] },
+    { type: 'columnGroup', children: [
+      { type: 'column', width: '50%', children: [{ type: 'paragraph', children: [{ text: '左栏' }] }] },
+      { type: 'column', width: '50%', children: [{ type: 'paragraph', children: [{ text: '右栏' }] }] },
     ] },
     { type: 'gallery', layout: 'grid', columns: 2, items: [
       { url: 'https://img.example/g1.webp', alt: '画廊一' },
       { url: 'https://img.example/g2.webp', alt: '画廊二' },
     ], children: [{ text: '' }] },
-    { type: 'mermaid', code: 'graph TD\n  A --> B', caption: '流程', children: [{ text: '' }] },
-    { type: 'excalidraw', data: { elements: [{ type: 'rectangle', x: 0, y: 0, width: 120, height: 60 }] }, caption: '草图', children: [{ text: '' }] },
-    { type: 'video', url: 'https://media.example/demo.mp4', poster: 'https://img.example/poster.webp', caption: '视频', children: [{ text: '' }] },
-    { type: 'audio', url: 'https://media.example/bgm.mp3', title: '背景音乐', children: [{ text: '' }] },
-    { type: 'embed', url: 'https://x.com/example/status/1899999999999999999', provider: 'tweet', title: '推文', children: [{ text: '' }] },
-    { type: 'embed', url: 'https://x.com/explore', provider: 'tweet', title: '无法解析ID的推文链接', children: [{ text: '' }] },
-    { type: 'embed', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', provider: 'youtube', title: 'YouTube 视频', children: [{ text: '' }] },
+    { type: 'codeBlock', language: 'mermaid', children: [{ text: 'graph TD\n  A --> B' }] },
+    { type: 'excalidraw', data: { elements: [{ type: 'rectangle', x: 0, y: 0, width: 120, height: 60 }], state: {} }, children: [{ text: '' }] },
+    { type: 'video', url: 'https://media.example/demo.mp4', provider: 'file', children: [{ text: '视频' }] },
+    { type: 'audio', url: 'https://media.example/bgm.mp3', children: [{ text: '背景音乐' }] },
+    { type: 'mediaEmbed', url: 'https://x.com/example/status/1899999999999999999', provider: 'twitter', children: [{ text: '推文' }] },
+    { type: 'mediaEmbed', url: 'https://x.com/explore', provider: 'twitter', children: [{ text: '无法解析ID的推文链接' }] },
+    { type: 'mediaEmbed', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', provider: 'youtube', children: [{ text: 'YouTube 视频' }] },
   ],
 })
 
@@ -123,23 +123,23 @@ assert.ok(html.includes('#e0a6e8') && html.includes('text-align:center'), 'Phase
 assert.ok(html.includes('suzuri-details') && html.includes('展开细节'), 'Phase B Details 渲染')
 assert.ok(html.includes('suzuri-tab-radio') && html.includes('Tab A') && html.includes('Tab B'), 'Phase B 纯 CSS Tabs 渲染')
 assert.ok(html.includes('suzuri-link-card') && html.includes('https://platejs.org'), 'Phase B LinkCard 渲染')
-assert.ok(html.includes('href="#fn-1"') && html.includes('id="fn-1"') && html.includes('href="#fnref-1"'), 'Phase B 双向脚注渲染')
-assert.ok(html.includes('suzuri-toc'), 'Phase C TOC 渲染')
-assert.ok(html.includes('suzuri-spoiler') && html.includes('剧透片段'), 'Phase C Spoiler 渲染')
-assert.ok(html.includes('<ruby') && html.includes('<rt') && html.includes('にほんご'), 'Phase C Ruby 渲染')
-assert.ok(html.includes('suzuri-tag') && html.includes('Suzuri'), 'Phase C Tag 渲染')
-assert.ok(html.includes('data-mention-platform="github"') && html.includes('@sin6626'), 'Phase C Mention 渲染')
-assert.ok(html.includes('<time') && html.includes('2026-11-29'), 'Phase C Date 渲染')
-assert.ok(html.includes('suzuri-comment-hidden') && !html.includes('作者隐藏批注'), 'Phase C Comment 在阅读态隐藏且不泄出正文')
-assert.ok(html.includes('suzuri-columns') && html.includes('左栏') && html.includes('右栏'), 'Phase C Columns 渲染')
-assert.ok(html.includes('suzuri-gallery') && html.includes('画廊一'), 'Phase C Gallery 渲染')
-assert.ok(html.includes('suzuri-mermaid') && html.includes('graph TD'), 'Phase C Mermaid 渲染')
-assert.ok(html.includes('suzuri-excalidraw') && html.includes('<svg'), 'Phase C Excalidraw 静态预览渲染')
-assert.ok(html.includes('suzuri-video') && html.includes('<video'), 'Phase C Video 渲染')
-assert.ok(html.includes('suzuri-audio') && html.includes('<audio'), 'Phase C Audio 渲染')
-assert.ok(html.includes('data-tweet-embed="https://x.com/example/status/1899999999999999999"'), 'Phase C 合法推文 Embed 走 Yozora TweetEmbed')
-assert.ok(html.includes('href="https://x.com/explore"') && html.includes('Post on X'), 'Phase C 无法解析 ID 的推文退回 Suzuri 原生中性卡片')
-assert.ok(html.includes('youtube-nocookie.com/embed/dQw4w9WgXcQ'), 'Phase C YouTube Embed 保留 Suzuri 原生沙盒 iframe')
+assert.ok(html.includes('data-editor-footnote-ref="1"') && html.includes('data-editor-footnote-definition="1"') && html.includes('↩'), 'Plate 54 官方双向脚注渲染')
+assert.ok(html.includes('suzuri-toc'), 'Plate 54 TOC 渲染')
+assert.ok(html.includes('suzuri-spoiler') && html.includes('剧透片段'), 'Spoiler 渲染')
+assert.ok(html.includes('<ruby') && html.includes('<rt') && html.includes('にほんご'), 'Ruby 渲染')
+assert.ok(html.includes('suzuri-tag') && html.includes('Suzuri'), 'Plate 54 Tag 渲染')
+assert.ok(html.includes('data-editor-value="sin6626"') && html.includes('@sin6626'), 'Plate 54 Mention 渲染')
+assert.ok(html.includes('<time') && html.includes('2026-11-29'), 'Plate 54 Date 渲染')
+assert.ok(html.includes('suzuri-comment-hidden') && !html.includes('作者隐藏批注'), 'Comment 在阅读态隐藏且不泄出正文')
+assert.ok(html.includes('editor-columnGroup') && html.includes('左栏') && html.includes('右栏'), 'Plate 54 Columns 渲染')
+assert.ok(html.includes('suzuri-gallery') && html.includes('画廊一'), 'Gallery 渲染')
+assert.ok(html.includes('graph TD'), 'Mermaid codeBlock 渲染')
+assert.ok(html.includes('suzuri-excalidraw') && html.includes('<svg'), 'Plate 54 Excalidraw 静态预览渲染')
+assert.ok(html.includes('suzuri-video') && html.includes('<video') && html.includes('视频'), 'Plate 54 Video 渲染')
+assert.ok(html.includes('suzuri-audio') && html.includes('<audio') && html.includes('背景音乐'), 'Plate 54 Audio 渲染')
+assert.ok(html.includes('data-tweet-embed="https://x.com/example/status/1899999999999999999"'), '合法推文 MediaEmbed 走 Yozora TweetEmbed')
+assert.ok(html.includes('href="https://x.com/explore"') && html.includes('Post on X'), '无法解析 ID 的推文退回 Suzuri 原生中性卡片')
+assert.ok(html.includes('youtube-nocookie.com/embed/dQw4w9WgXcQ'), 'YouTube MediaEmbed 保留 Suzuri 原生沙盒 iframe')
 assert.ok(!html.includes('\uFEFF'))
 assert.ok(html.includes('class="katex'), '公式用 KaTeX 渲染')
 assert.equal(html.includes('data-fallback'), false)

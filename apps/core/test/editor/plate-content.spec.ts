@@ -442,13 +442,12 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
     })
   })
 
-  describe('Phase C nodes (columns, gallery, mermaid, excalidraw, video, audio, embed, toc, date, inline extensions)', () => {
+  describe('Plate 54 native & Suzuri custom nodes (columns, gallery, mermaid codeBlock, excalidraw, video, audio, mediaEmbed, toc, date, inline extensions)', () => {
     const galleryOne = 'https://img.example/gallery-1.webp'
     const galleryTwo = 'https://img.example/gallery-2.webp'
     const videoUrl = 'https://media.example/demo.mp4'
-    const videoPoster = 'https://img.example/video-poster.webp'
     const audioUrl = 'https://media.example/track.mp3'
-    const whiteboardPreview = 'https://img.example/whiteboard-preview.png'
+    const embedUrl = 'https://x.com/example/status/1234567890123456789'
     const columnImage = 'https://img.example/in-column.webp'
 
     const phaseCDoc = envelopeOf([
@@ -461,13 +460,12 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
           { text: ' · ' },
           { type: 'ruby', ruby: 'かんじ', children: [{ text: '漢字' }] },
           { text: ' · ' },
-          { type: 'tag', label: 'Suzuri', tone: 'neutral', children: [{ text: '' }] },
+          { type: 'tag', value: 'Suzuri', children: [{ text: '' }] },
           { text: ' · ' },
           {
             type: 'mention',
-            value: 'sin6626',
-            platform: 'github',
-            url: 'https://github.com/sin6626',
+            ref: 'github:sin6626',
+            label: 'sin6626',
             children: [{ text: '' }],
           },
           { text: ' · ' },
@@ -477,7 +475,6 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
       },
       {
         type: 'columnGroup',
-        layout: [50, 50],
         children: [
           {
             type: 'column',
@@ -507,43 +504,36 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
         children: [{ text: '' }],
       },
       {
-        type: 'mermaid',
-        code: 'graph TD\n  A[Start] --> B[End]',
-        caption: '流程图',
-        children: [{ text: '' }],
+        type: 'codeBlock',
+        language: 'mermaid',
+        children: [{ text: 'graph TD\n  A[Start] --> B[End]' }],
       },
       {
         type: 'excalidraw',
         data: {
           elements: [{ type: 'rectangle', x: 0, y: 0, width: 120, height: 60 }],
-          appState: {},
+          state: {},
           files: {},
         },
-        previewUrl: whiteboardPreview,
-        caption: '白板草图',
         children: [{ text: '' }],
       },
       {
         type: 'video',
         url: videoUrl,
-        poster: videoPoster,
-        caption: '演示视频',
+        provider: 'file',
         width: 640,
-        children: [{ text: '' }],
+        children: [{ text: '演示视频' }],
       },
       {
         type: 'audio',
         url: audioUrl,
-        title: '背景音轨',
-        caption: '音频说明',
-        children: [{ text: '' }],
+        children: [{ text: '背景音轨' }],
       },
       {
-        type: 'embed',
-        url: 'https://x.com/example/status/1234567890123456789',
-        provider: 'tweet',
-        title: '推文引用',
-        children: [{ text: '' }],
+        type: 'mediaEmbed',
+        url: embedUrl,
+        provider: 'twitter',
+        children: [{ text: '推文引用' }],
       },
     ])
 
@@ -555,15 +545,15 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
       expect(projected.text).toContain('## Phase C 能力')
       expect(projected.text).toContain('左栏内容')
       expect(projected.text).toContain('graph TD')
-      expect(projected.text).toContain('演示视频')
-      expect(projected.text).toContain('背景音轨')
+      expect(projected.text).toContain(videoUrl)
+      expect(projected.text).toContain(audioUrl)
       expect(extractHeadings(phaseCDoc).map((h) => h.text)).toEqual([
         'Phase C 能力',
         '左栏标题',
       ])
     })
 
-    it('collects media across columns, gallery, excalidraw preview, video + poster, and audio', () => {
+    it('collects media across columns, gallery, video, audio, and mediaEmbed', () => {
       expect(
         extractImagesFromContent({
           contentFormat: ContentFormat.Plate,
@@ -574,21 +564,19 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
         columnImage,
         galleryOne,
         galleryTwo,
-        whiteboardPreview,
         videoUrl,
-        videoPoster,
         audioUrl,
+        embedUrl,
       ])
     })
 
-    it('rejects temporary data:/blob: URLs on Phase C media nodes', () => {
+    it('rejects temporary data:/blob: URLs on media nodes', () => {
       for (const [orig, temp] of [
         [columnImage, 'blob:https://blog.example/column'],
         [galleryOne, 'data:image/png;base64,AA=='],
-        [whiteboardPreview, 'data:image/png;base64,AA=='],
         [videoUrl, 'blob:https://blog.example/demo.mp4'],
-        [videoPoster, 'data:image/png;base64,AA=='],
         [audioUrl, 'data:audio/mpeg;base64,AA=='],
+        [embedUrl, 'blob:https://blog.example/embed'],
       ]) {
         expect(() =>
           projectPlateContent(phaseCDoc.replace(orig, temp)),

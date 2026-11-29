@@ -2,7 +2,6 @@ import { TEXT_TYPE_TO_FORMAT } from 'lexical'
 import {
   SUZURI_EMBED_PROVIDERS,
   SUZURI_GALLERY_LAYOUTS,
-  SUZURI_TAG_TONES,
   createEnvelope,
   getLinkCardHostname,
   isSafeCssColor,
@@ -11,7 +10,6 @@ import {
   isSafeMediaImageUrl,
   isSafeMediaVideoUrl,
   isSafeNavigationUrl,
-  isValidExcalidrawData,
   parseEmbedUrl,
   validateDocument,
 } from '../../apps/core/node_modules/@suzuri/editor/dist/schema/index.js'
@@ -41,8 +39,8 @@ const fields = {
   'code-snippet': 'files',
   spoiler: 'children',
   ruby: 'children reading ruby',
-  tag: 'text label tone',
-  mention: 'platform handle displayName value url',
+  tag: 'text label value tone url',
+  mention: 'platform handle displayName value ref label url',
   comment: 'text content',
 }
 const metadata = new Set(['type', 'version', 'direction', 'format', 'indent', 'style', 'textStyle', 'textFormat', 'mode', 'detail', '$'])
@@ -56,12 +54,7 @@ const calloutVariants = {
   info: 'note', success: 'tip', error: 'caution',
 }
 const icons = { note: 'ℹ️', tip: '💡', important: '❗', warning: '⚠️', caution: '🛑', info: 'ℹ️', success: '✅', error: '🛑' }
-const embedProviderAliases = { twitter: 'tweet', x: 'tweet' }
-const mentionPlatformUrls = {
-  github: (handle) => `https://github.com/${encodeURIComponent(handle)}`,
-  twitter: (handle) => `https://x.com/${encodeURIComponent(handle)}`,
-  x: (handle) => `https://x.com/${encodeURIComponent(handle)}`,
-}
+const embedProviderAliases = { twitter: 'twitter', x: 'twitter', tweet: 'twitter' }
 const leaf = (text = '') => ({ text })
 const isPlainObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 const isPositiveNumber = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0
@@ -444,8 +437,10 @@ export function lexicalToPlate(lexicalJsonString) {
         const colsPerRow = Math.min(4, Math.max(2, rawCols))
         const groups = []
         for (let i = 0; i < cellBlocks.length; i += colsPerRow) {
-          const slice = cellBlocks.slice(i, i + colsPerRow).map((blocks) => element('column', blocks))
-          if (slice.length === 1) slice.push(element('column', [element('paragraph', [])]))
+          const rawSlice = cellBlocks.slice(i, i + colsPerRow)
+          if (rawSlice.length === 1) rawSlice.push([element('paragraph', [])])
+          const width = `${Math.round((100 / rawSlice.length) * 100) / 100}%`
+          const slice = rawSlice.map((blocks) => element('column', blocks, { width }))
           groups.push(element('columnGroup', slice))
         }
         return groups.length === 1 ? groups[0] : groups
@@ -487,14 +482,15 @@ export function lexicalToPlate(lexicalJsonString) {
         const code = node.diagram ?? node.code
         requireValue(typeof code === 'string', `${path}: missing mermaid diagram`)
         requireValue(node.caption == null || typeof node.caption === 'string', `${path}: invalid mermaid caption`)
-        return element('mermaid', [], { code, ...optional({ caption: node.caption }) })
+        if (node.caption) warn(path, 'Mermaid caption has no Plate 54 codeBlock property')
+        return element('codeBlock', [leaf(code)], { language: 'mermaid' })
       }
       case 'excalidraw': {
         let raw = node.data
         if (raw == null) {
           if (typeof node.snapshot === 'string') {
             const trimmed = node.snapshot.trim()
-            if (!trimmed) raw = { elements: [] }
+            if (!trimmed) raw = { elements: [], state: {} }
             else {
               requireValue(!trimmed.startsWith('ref:'), `${path}: unresolved Excalidraw ref snapshot must be resolved before conversion`)
               raw = JSON.parse(trimmed)
@@ -506,22 +502,26 @@ export function lexicalToPlate(lexicalJsonString) {
           }
         }
         requireValue(isPlainObject(raw), `${path}: excalidraw data must be an object`)
-        const allowedDataKeys = new Set(['elements', 'appState', 'files', 'type', 'version', 'source'])
+        const allowedDataKeys = new Set(['elements', 'state', 'appState', 'files', 'libraryItems', 'type', 'version', 'source'])
         for (const key of Object.keys(raw)) {
           requireValue(allowedDataKeys.has(key), `${path}: unsupported excalidraw data key ${key}`)
         }
-        const data = {}
-        if (raw.elements !== undefined) data.elements = raw.elements
-        if (raw.appState !== undefined) data.appState = raw.appState
-        if (raw.files !== undefined) data.files = raw.files
-        requireValue(isValidExcalidrawData(data), `${path}: invalid excalidraw scene data`)
+        const elements = raw.elements ?? []
+        const state = raw.state ?? raw.appState ?? {}
+        requireValue(Array.isArray(elements) && isPlainObject(state), `${path}: invalid excalidraw scene data`)
+        requireValue(raw.files === undefined || isPlainObject(raw.files), `${path}: invalid excalidraw files`)
+        const data = {
+          elements,
+          state,
+          ...(raw.files !== undefined ? { files: raw.files } : {}),
+        }
         requireValue(node.previewUrl == null || node.previewUrl === '' || isSafeMediaImageUrl(node.previewUrl), `${path}: invalid excalidraw previewUrl`)
         requireValue(node.caption == null || typeof node.caption === 'string', `${path}: invalid excalidraw caption`)
         requireValue(node.height == null || (typeof node.height === 'number' && Number.isFinite(node.height) && node.height >= 120 && node.height <= 1200), `${path}: invalid excalidraw height`)
-        return element('excalidraw', [], {
-          data,
-          ...optional({ previewUrl: node.previewUrl, caption: node.caption, height: node.height }),
-        })
+        if (node.previewUrl) warn(path, 'Excalidraw previewUrl has no Plate 54 property')
+        if (node.caption) warn(path, 'Excalidraw caption has no Plate 54 property')
+        if (node.height != null) warn(path, 'Excalidraw height has no Plate 54 property')
+        return element('excalidraw', [], { data })
       }
       case 'video': {
         const url = node.url ?? node.src
@@ -533,17 +533,24 @@ export function lexicalToPlate(lexicalJsonString) {
           if (isValidVideoWidth(node.width)) width = node.width
           else warn(path, `Video width ${node.width} out of Suzuri range and dropped`)
         }
+        if (node.poster) warn(path, 'Video poster has no Plate 54 property')
         if (node.height != null && node.height !== 0) {
           warn(path, 'Video height has no Suzuri property')
         }
-        return element('video', [], { url, ...optional({ poster: node.poster, caption: node.caption, width }) })
+        const parsed = parseEmbedUrl(url)
+        const provider = parsed?.embedUrl ? parsed.provider : 'file'
+        return element('video', node.caption ? [leaf(node.caption)] : [], { url, provider, ...optional({ width }) })
       }
       case 'audio': {
         const url = node.url ?? node.src
         requireValue(isSafeMediaAudioUrl(url), `${path}: invalid audio URL`)
         requireValue(node.title == null || typeof node.title === 'string', `${path}: invalid audio title`)
         requireValue(node.caption == null || typeof node.caption === 'string', `${path}: invalid audio caption`)
-        return element('audio', [], { url, ...optional({ title: node.title, caption: node.caption }) })
+        const captionText = [node.title, node.caption]
+          .filter((part) => typeof part === 'string' && part.trim())
+          .map((part) => part.trim())
+          .join(' — ')
+        return element('audio', captionText ? [leaf(captionText)] : [], { url })
       }
       case 'embed': {
         requireValue(typeof node.url === 'string' && node.url.trim(), `${path}: missing embed URL`)
@@ -551,15 +558,17 @@ export function lexicalToPlate(lexicalJsonString) {
         requireValue(parsed != null, `${path}: unsafe embed URL`)
         const rawSource = String(node.provider ?? node.source ?? '').trim().toLowerCase()
         const normalizedSource = embedProviderAliases[rawSource] ?? rawSource
-        const provider = parsed.provider !== 'generic'
-          ? parsed.provider
-          : (SUZURI_EMBED_PROVIDERS.includes(normalizedSource) ? normalizedSource : 'generic')
+        const provider = parsed.provider === 'tweet'
+          ? 'twitter'
+          : parsed.provider !== 'generic'
+            ? parsed.provider
+            : (normalizedSource === 'twitter' || SUZURI_EMBED_PROVIDERS.includes(normalizedSource) ? normalizedSource : 'generic')
         requireValue(node.title == null || typeof node.title === 'string', `${path}: invalid embed title`)
         requireValue(node.aspectRatio == null || node.aspectRatio === '' || isValidAspectRatio(node.aspectRatio), `${path}: invalid embed aspectRatio`)
-        return element('embed', [], {
+        if (node.aspectRatio) warn(path, 'Embed aspectRatio has no Plate 54 mediaEmbed property')
+        return element('mediaEmbed', node.title ? [leaf(node.title)] : [], {
           url: node.url,
           provider,
-          ...optional({ title: node.title, aspectRatio: node.aspectRatio }),
         })
       }
       case 'code-snippet': {
@@ -597,26 +606,27 @@ export function lexicalToPlate(lexicalJsonString) {
         return element('ruby', inner, { ruby: reading.trim() })
       }
       case 'tag': {
-        const label = node.label ?? node.text
-        requireValue(typeof label === 'string' && label.trim(), `${path}: missing tag label`)
-        const tone = node.tone ?? 'neutral'
-        requireValue(SUZURI_TAG_TONES.includes(tone), `${path}: unsupported tag tone ${tone}`)
-        return element('tag', [], { label: label.trim(), tone })
+        const rawValue = node.value ?? node.label ?? node.text
+        requireValue(typeof rawValue === 'string' && rawValue.trim(), `${path}: missing tag value`)
+        requireValue(node.url == null || node.url === '' || isSafeNavigationUrl(node.url), `${path}: invalid tag URL`)
+        if (node.tone && node.tone !== 'neutral') warn(path, `Tag tone ${node.tone} normalized to Plate 54 neutral tag`)
+        return element('tag', [], { value: rawValue.trim(), ...optional({ url: node.url }) })
       }
       case 'mention': {
         const platform = typeof node.platform === 'string' && node.platform.trim() ? node.platform.trim() : undefined
         const handle = typeof node.handle === 'string' && node.handle.trim() ? node.handle.trim() : undefined
         const display = typeof node.displayName === 'string' && node.displayName.trim() ? node.displayName.trim() : undefined
-        const value = (typeof node.value === 'string' && node.value.trim()) || display || handle
-        requireValue(Boolean(value), `${path}: missing mention value or handle`)
-        let url = node.url
-        if (url != null && url !== '') {
-          requireValue(isSafeNavigationUrl(url), `${path}: invalid mention URL`)
-        } else if (handle && platform && /^[A-Za-z0-9._-]+$/.test(handle)) {
-          const builder = mentionPlatformUrls[platform.toLowerCase()]
-          if (builder) url = builder(handle)
+        const rawRef = typeof node.ref === 'string' && node.ref.trim() ? node.ref.trim() : undefined
+        const rawLabel = typeof node.label === 'string' && node.label.trim() ? node.label.trim() : undefined
+        const rawValue = typeof node.value === 'string' && node.value.trim() ? node.value.trim() : undefined
+        const ref = rawRef || (platform && handle ? `${platform}:${handle}` : (handle || rawValue || display))
+        requireValue(Boolean(ref), `${path}: missing mention ref or handle`)
+        const label = rawLabel || display || (platform && handle ? handle : undefined)
+        if (node.url != null && node.url !== '') {
+          requireValue(isSafeNavigationUrl(node.url), `${path}: invalid mention URL`)
+          warn(path, 'Mention url has no Plate 54 property')
         }
-        return element('mention', [], { value, ...optional({ platform, url }) })
+        return element('mention', [], { ref, ...optional({ label: label && label !== ref ? label : undefined }) })
       }
       case 'comment': {
         const content = node.content ?? node.text

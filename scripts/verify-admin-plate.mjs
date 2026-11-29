@@ -131,10 +131,8 @@ assert.equal((await uploads.uploadLivePhoto({ file: { name: 'c.jpg' }, kind: 'co
 assert.equal((await uploads.uploadLivePhoto({ file: { name: 'c.mp4' }, kind: 'video' })).url, 'https://img.example/c.mp4')
 assert.deepEqual({ ...(await uploads.uploadVideo({ name: 'demo.mp4' })) }, { url: 'https://img.example/demo.mp4', title: 'demo' })
 assert.deepEqual({ ...(await uploads.uploadAudio({ name: 'bgm.mp3' })) }, { url: 'https://img.example/bgm.mp3', title: 'bgm' })
-assert.equal(await uploads.saveExcalidraw({ data: { elements: [] } }), undefined, '无预览图时不触发额外上传')
-assert.equal(await uploads.saveExcalidraw({ data: { elements: [] }, previewUrl: 'https://img.example/already.png' }), undefined, '已是持久 URL 不重复上传')
-assert.deepEqual({ ...(await uploads.saveExcalidraw({ data: { elements: [] }, previewUrl: 'data:image/png;base64,AA==' })) }, { previewUrl: 'https://img.example/excalidraw-preview.png' }, 'data:image 预览图上传为持久地址')
-assert.deepEqual(uploaded, ['image', 'image', 'image', 'file', 'file', 'file', 'image'], '封面/白板预览传图床、短片/音视频传附件')
+assert.equal(await uploads.saveExcalidraw({ data: { elements: [], state: {} } }), undefined, 'Plate 54 Excalidraw 保存场景数据无需额外图片上传')
+assert.deepEqual(uploaded, ['image', 'image', 'image', 'file', 'file', 'file'], '封面传图床、短片/音视频传附件')
 // 上传没完成时不许发布（那张图还没插进正文）；换文档、卸载时取消，取消的结果不插进正文
 {
   let release
