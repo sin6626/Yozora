@@ -35,7 +35,7 @@
     - `node scripts/verify-blog-cache.mjs`
   - **完成判据**：TypeScript 与 ESLint 零报错，`verify-cache-life.mjs` 与 `verify-blog-cache.mjs` 全绿，`lib/notebook-data.ts` 独立于 `blog-data.ts` 且单文件 `≤ 1000` 行。
 
-- [ ] **T02: 实现严格白名单流式图片代理、HMAC Webhook 与 `verify-notebook.mjs` 自动化门禁**
+- [x] **T02: 实现严格白名单流式图片代理、HMAC Webhook 与 `verify-notebook.mjs` 自动化门禁**
   - **目标**：落地私有仓库图片零泄露代理（O(1) 已发布白名单 + 流式防 OOM + `64 MiB` `/tmp` LRU 缓存）与按需刷新 Webhook，并建立覆盖全部安全边界的纯单测门禁。
   - **涉及文件**：
     - `apps/web/app/api/notebook/media/[...path]/route.ts`（新建：同时导出 `GET` 与 `HEAD`；校验 1..3 层片段与光栅白名单拒 `.svg`；先查 `loadPublishedMediaMap()` 未命中 O(1) 返回 `404`；本地模式 `realpath` 防软链逃逸 + `createReadStream` 绑定 `request.signal` 断连 `destroy()`；线上模式流式拉取 + `/tmp/notebook-media/<hash>.<ext>` `64 MiB` 按 `mtime` LRU 淘汰；仅 `200 OK` 且 `?v=` 匹配 `media.hash` 时下发 `immutable`，未匹配用短缓存，错误一律 `no-store`，响应带 `Accept-Ranges: none` 与 `X-Content-Type-Options: nosniff`）
