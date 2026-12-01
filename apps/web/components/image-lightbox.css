@@ -1,9 +1,9 @@
-/* 点图片放大：深色毛玻璃铺满屏幕，图片按屏幕大小完整显示（不放大到超过原图） */
+/* 点图片放大：深色毛玻璃铺满屏幕，图片按屏幕大小完整显示（不放大到超过原图）；全部使用语义色变量 */
 .lightbox-backdrop {
   position: fixed;
   inset: 0;
   z-index: var(--z-popup);
-  background: rgb(0 0 0 / 0.78);
+  background: color-mix(in srgb, var(--island-bg) 88%, transparent);
   backdrop-filter: blur(8px);
   transition: opacity var(--duration-base) var(--ease-out);
 }
@@ -24,14 +24,35 @@
   cursor: zoom-out;
 }
 
+/* 长竖图（naturalHeight / naturalWidth > 2.2）：解除 100dvh 高度压扁，改为纵向滑读 */
+.lightbox[data-tall] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  cursor: default;
+}
+
 .lightbox-image {
   display: block;
   max-width: 100%;
   max-height: calc(100dvh - 2 * var(--space-12));
-  border-radius: 12px;
-  box-shadow: 0 24px 64px rgb(0 0 0 / 0.5);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popup);
   object-fit: contain;
   transition: opacity var(--duration-slow) var(--ease-out), scale var(--duration-slow) var(--ease-out);
+}
+
+.lightbox[data-tall] .lightbox-image {
+  flex: none;
+  width: min(100%, 40rem);
+  max-width: 100%;
+  max-height: none;
+  height: auto;
+  margin-block: auto;
+  cursor: default;
 }
 
 .lightbox[data-starting-style] .lightbox-image,
@@ -40,26 +61,26 @@
   scale: 0.96;
 }
 
-/* 控件在深色底上一律浅色，不随主题变 */
+/* 控件在深色底上使用岛色语义令牌（浅/深双主题下始终高对比度）；fixed 确保长竖图滚动时按钮留在视口内 */
 .lightbox-button {
-  position: absolute;
+  position: fixed;
   display: grid;
   place-items: center;
   width: 2.5rem;
   height: 2.5rem;
   border-radius: var(--radius-full);
-  background: rgb(255 255 255 / 0.12);
-  color: #fff;
+  background: color-mix(in srgb, var(--island-fg) 14%, transparent);
+  color: var(--island-fg);
   cursor: pointer;
   transition: background var(--duration-fast);
 }
 
 .lightbox-button:hover {
-  background: rgb(255 255 255 / 0.24);
+  background: color-mix(in srgb, var(--island-fg) 26%, transparent);
 }
 
 .lightbox-button:focus-visible {
-  outline: 2px solid #fff;
+  outline: 2px solid var(--island-fg);
   outline-offset: 2px;
 }
 
@@ -83,12 +104,12 @@
 }
 
 .lightbox-count {
-  position: absolute;
+  position: fixed;
   bottom: var(--space-4);
   left: 50%;
   translate: -50% 0;
   margin: 0;
-  color: rgb(255 255 255 / 0.8);
+  color: var(--island-muted);
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }

@@ -8,10 +8,14 @@ import vm from "node:vm";
 
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const ts = require("typescript");
+const React = require("react");
+const { renderToStaticMarkup } = require("react-dom/server");
 const compilerOptions = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true };
 
-function loadTs(relPath, mocks = {}, globals = {}) {
-  const code = ts.transpileModule(readFileSync(new URL(relPath, import.meta.url), "utf8"), { compilerOptions }).outputText;
+function loadTs(relPath, mocks = {}, globals = {}, jsx = false) {
+  const code = ts.transpileModule(readFileSync(new URL(relPath, import.meta.url), "utf8"), {
+    compilerOptions: jsx ? { ...compilerOptions, jsx: ts.JsxEmit.ReactJSX } : compilerOptions,
+  }).outputText;
   const mod = { exports: {} };
   vm.runInNewContext(code, {
     module: mod,
@@ -84,6 +88,139 @@ assert.equal(notebook.resolveFeedHttpUrl("/posts", "https://sin6626.me/notebook?
 assert.equal(notebook.resolveFeedHttpUrl("//evil.com/x", "https://sin6626.me/notebook?id=a"), undefined);
 assert.equal(notebook.resolveFeedHttpUrl("irc://irc.libera.chat/#x", "https://sin6626.me/notebook?id=a"), undefined);
 assert.equal(notebook.resolveFeedHttpUrl("https:evil.com", "https://sin6626.me/notebook?id=a"), undefined);
+
+assert.deepEqual(plain(notebook.safeNotebookLinkHref("/posts")), { href: "/posts", external: false });
+assert.deepEqual(plain(notebook.safeNotebookLinkHref("./posts")), { href: "/posts", external: false });
+assert.deepEqual(plain(notebook.safeNotebookLinkHref("?tag=a")), { href: "/notebook?tag=a", external: false });
+assert.deepEqual(plain(notebook.safeNotebookLinkHref("#entry-1")), { href: "#entry-1", external: false });
+assert.deepEqual(plain(notebook.safeNotebookLinkHref("https://example.com/a")), { href: "https://example.com/a", external: true });
+for (const badHref of ["javascript:alert(1)", "data:text/html,1", "irc://irc.libera.chat/#x", "mailto:a@b.com", "//evil.com/x", "/\\evil.com", "https://u:p@evil.com", "https:evil.com"]) {
+  assert.equal(notebook.safeNotebookLinkHref(badHref), null, `safeNotebookLinkHref should reject ${badHref}`);
+}
+
+// 1b. NotebookBody SSR safety + NotebookList 101-char tag/404/sanitized LoadError + CSS/lightbox static guards
+const { default: NotebookBody } = loadTs(
+  "../apps/web/components/notebook-body.tsx",
+  {
+    "../lib/notebook": notebook,
+    "./locale-provider": { __esModule: true, default: ({ href, children }) => React.createElement("a", { href }, children) },
+  },
+  {},
+  true,
+);
+const renderedBody = renderToStaticMarkup(
+  React.createElement(NotebookBody, {
+    content: [
+      '包含**“中文标点加粗”**与 <b>原始HTML</b><script>alert(1)</script>',
+      "![禁止正文外站图](https://evil.com/tracker.png)",
+      "[恶链](javascript:alert(1)) [相对](./posts) [站内](/posts) [外链](https://example.com/docs)",
+    ].join("\n\n"),
+  }),
+);
+assert.ok(renderedBody.includes('lang="zh-CN"'), "NotebookBody must carry lang=zh-CN");
+assert.ok(renderedBody.includes("<strong>“中文标点加粗”</strong>"), "NotebookBody must handle CJK punctuation bold");
+assert.ok(!renderedBody.includes("<script>") && !renderedBody.includes("<b>") && renderedBody.includes("&lt;b&gt;原始HTML&lt;/b&gt;"), "raw HTML must render as escaped text");
+assert.ok(!renderedBody.includes("<img"), "NotebookBody must not render inline Markdown images");
+assert.ok(!renderedBody.includes("javascript:") && renderedBody.includes("恶链"), "unsafe link must degrade to plain text");
+assert.ok(renderedBody.includes('<a href="/posts">相对</a>'), "NotebookBody must preserve relative ./posts link");
+assert.ok(renderedBody.includes('<a href="/posts">站内</a>') && renderedBody.includes('href="https://example.com/docs"') && renderedBody.includes('rel="noopener noreferrer"'));
+assert.equal(renderToStaticMarkup(React.createElement(NotebookBody, { content: "   " })), "");
+
+const longTag = "长".repeat(101);
+const NOT_FOUND_ERR = new Error("NEXT_NOT_FOUND");
+let mockIndexResult = {
+  version: 1,
+  generatedAt: "2026-11-30T10:00:00+08:00",
+  entries: [
+    { id: "long-tag-entry", publishedAt: "2026-11-30T09:00:00+08:00", tags: [longTag], content: "命中长标签", images: [] },
+  ],
+};
+let mockIndexError = null;
+const loggedErrors = [];
+const zhMsgMod = loadTs("../apps/web/lib/i18n/msg.ts");
+const zhMessages = loadTs("../apps/web/lib/i18n/messages/zh.ts", { "../msg": zhMsgMod }).default;
+const listFiltersMock = {
+  ActiveFilter: ({ label, clearHref }) => React.createElement("p", { "data-filter": clearHref }, label),
+  Pagination: () => null,
+  listHref: (base, filter, page) => {
+    const p = new URLSearchParams(filter);
+    if (page > 1) p.set("page", String(page));
+    const q = p.toString();
+    return q ? `${base}?${q}` : base;
+  },
+};
+const notebookListMod = loadTs(
+  "../apps/web/components/notebook-list.tsx",
+  {
+    "lucide-react": { Rss: () => null },
+    "next/navigation": {
+      notFound: () => {
+        throw NOT_FOUND_ERR;
+      },
+      unstable_rethrow: (err) => {
+        if (err === NOT_FOUND_ERR) throw err;
+      },
+    },
+    "../lib/date": dateMod,
+    "../lib/i18n/config": { htmlLang: () => "zh-CN" },
+    "../lib/i18n/server": { getLocale: async () => "zh", getT: async () => zhMessages },
+    "../lib/notebook": notebook,
+    "../lib/notebook-data": {
+      loadNotebookIndex: async () => {
+        if (mockIndexError) throw mockIndexError;
+        return mockIndexResult;
+      },
+    },
+    "./image-lightbox": { __esModule: true, default: ({ children }) => React.createElement("div", null, children) },
+    "./list-filters": listFiltersMock,
+    "./load-error": { __esModule: true, default: ({ what, href }) => React.createElement("p", { role: "alert", "data-retry": href }, `${what}读取失败`) },
+    "./locale-provider": { __esModule: true, default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children) },
+    "./notebook-body": { __esModule: true, default: NotebookBody },
+    "./notebook-copy-link": { __esModule: true, default: () => null },
+    "./notebook-media": { __esModule: true, default: () => null },
+    "./details-sidebar.css": {},
+    "./notebook.css": {},
+  },
+  {
+    console: { ...console, error: (...args) => loggedErrors.push(args.map(String).join(" ")) },
+  },
+  true,
+);
+
+// 101-char tag matches exact entry without truncation
+const longTagTree = await notebookListMod.default({ searchParams: Promise.resolve({ tag: longTag }) });
+const longTagStreamCall = longTagTree.props.children[1].props.children.find((node) => node && node.type === notebookListMod.NotebookStream);
+assert.ok(longTagStreamCall, "101-char valid tag must match entry instead of truncating to empty");
+assert.equal(longTagStreamCall.props.entries.length, 1);
+assert.equal(longTagStreamCall.props.entries[0].id, "long-tag-entry");
+
+// Invalid id / missing id / invalid page / out-of-range page call notFound() synchronously before streaming
+for (const badParams of [{ id: "INVALID!" }, { id: "missing-entry" }, { page: "0" }, { page: "2" }, { id: "long-tag-entry", page: "2" }]) {
+  await assert.rejects(() => notebookListMod.default({ searchParams: Promise.resolve(badParams) }), (err) => err === NOT_FOUND_ERR);
+}
+
+// Sanitized LoadError & log must NEVER leak raw private manifest fields
+mockIndexError = new notebook.NotebookError("invalid_schema", "Notebook images[0].path 非法: secret/private-field-value.png");
+const errTree = await notebookListMod.default({ searchParams: Promise.resolve({}) });
+const errHtml = renderToStaticMarkup(errTree);
+assert.ok(errHtml.includes('role="alert"') && !errHtml.includes("secret/private-field-value"));
+assert.equal(loggedErrors.length, 1);
+assert.ok(loggedErrors[0].includes("code=invalid_schema") && !loggedErrors[0].includes("secret/private-field-value"), `log leaked raw field: ${loggedErrors[0]}`);
+mockIndexError = null;
+
+// Route file exports instant = false and has no outer Suspense streaming a 200 shell before notFound()
+const notebookPageSrc = readFileSync(new URL("../apps/web/app/[locale]/notebook/page.tsx", import.meta.url), "utf8");
+assert.ok(notebookPageSrc.includes("export const instant = false") && !notebookPageSrc.includes("<Suspense"), "notebook/page.tsx must avoid outer Suspense 200 shell so invalid params return real HTTP 404");
+
+const notebookMediaSrc = readFileSync(new URL("../apps/web/components/notebook-media.tsx", import.meta.url), "utf8");
+assert.ok(notebookMediaSrc.includes("img.complete") && notebookMediaSrc.includes("img.naturalHeight / img.naturalWidth"), "notebook-media.tsx must detect natural strip ratio when width/height omitted");
+
+const notebookCss = readFileSync(new URL("../apps/web/components/notebook.css", import.meta.url), "utf8");
+assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(notebookCss) && !/\brgba?\(|\bhsla?\(/.test(notebookCss), "notebook.css must not hardcode colors");
+assert.ok(!notebookCss.includes("prefers-color-scheme"), "notebook.css must not nest prefers-color-scheme");
+const lightboxCss = readFileSync(new URL("../apps/web/components/image-lightbox.css", import.meta.url), "utf8");
+assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(lightboxCss) && !/\brgba?\(|\bhsla?\(/.test(lightboxCss), "image-lightbox.css must not hardcode colors");
+assert.ok(lightboxCss.includes(".lightbox[data-tall]") && lightboxCss.includes("overflow-y: auto"), "image-lightbox.css must support tall vertical scroll");
 
 const feedImgHtml = notebook.notebookImagesFeedHtml(
   [{ path: "comic/p1.webp", hash: "a1b2c3d4", width: 800, height: 800, alt: 'a "quote" & <tag>' }],

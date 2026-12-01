@@ -34,6 +34,29 @@ export type NotebookPagination = {
   hasNextPage: boolean;
 };
 
+export type NotebookErrorCode =
+  | "source_unconfigured"
+  | "source_invalid_config"
+  | "local_read_failed"
+  | "remote_fetch_failed"
+  | "invalid_json"
+  | "invalid_schema"
+  | "unknown";
+
+export class NotebookError extends Error {
+  constructor(
+    public readonly code: NotebookErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "NotebookError";
+  }
+}
+
+export function getNotebookErrorCode(error: unknown): NotebookErrorCode {
+  return error instanceof NotebookError ? error.code : "unknown";
+}
+
 export const NOTEBOOK_ID_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
 export const NOTEBOOK_HASH_RE = /^[a-f0-9]{8,16}$/;
 const SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -89,10 +112,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function schemaError(message: string): NotebookError {
+  return new NotebookError("invalid_schema", message);
+}
+
 function parseIsoTimestamp(value: unknown, field: string): string {
-  if (typeof value !== "string") throw new Error(`Notebook ${field} 必须是字符串`);
+  if (typeof value !== "string") throw schemaError(`Notebook ${field} 必须是字符串`);
   const match = ISO_TIMESTAMP_RE.exec(value);
-  if (!match) throw new Error(`Notebook ${field} 必须是带时区的 ISO 8601 时间戳`);
+  if (!match) throw schemaError(`Notebook ${field} 必须是带时区的 ISO 8601 时间戳`);
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
@@ -100,12 +127,12 @@ function parseIsoTimestamp(value: unknown, field: string): string {
   const minute = Number(match[5]);
   const second = Number(match[6]);
   if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
-    throw new Error(`Notebook ${field} 时间分量越界`);
+    throw schemaError(`Notebook ${field} 时间分量越界`);
   }
   if (match[8] !== "Z") {
     const tzHour = Number(match[10]);
     const tzMinute = Number(match[11]);
-    if (tzHour > 23 || tzMinute > 59) throw new Error(`Notebook ${field} 时区偏移越界`);
+    if (tzHour > 23 || tzMinute > 59) throw schemaError(`Notebook ${field} 时区偏移越界`);
   }
   const check = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
   if (
@@ -117,7 +144,7 @@ function parseIsoTimestamp(value: unknown, field: string): string {
     check.getUTCSeconds() !== second ||
     Number.isNaN(Date.parse(value))
   ) {
-    throw new Error(`Notebook ${field} 不是真实存在的日历日期`);
+    throw schemaError(`Notebook ${field} 不是真实存在的日历日期`);
   }
   return value;
 }
@@ -125,21 +152,21 @@ function parseIsoTimestamp(value: unknown, field: string): string {
 function parsePositiveInt(value: unknown, field: string): number | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
-    throw new Error(`Notebook ${field} 必须是正整数`);
+    throw schemaError(`Notebook ${field} 必须是正整数`);
   }
   return value;
 }
 
 function parseImage(raw: unknown, index: number): NotebookImage {
-  if (!isRecord(raw)) throw new Error(`Notebook images[${index}] 必须是对象`);
-  if (typeof raw.path !== "string") throw new Error(`Notebook images[${index}].path 缺失`);
+  if (!isRecord(raw)) throw schemaError(`Notebook images[${index}] 必须是对象`);
+  if (typeof raw.path !== "string") throw schemaError(`Notebook images[${index}].path 缺失`);
   const asset = parseNotebookAssetPath(raw.path);
-  if (!asset) throw new Error(`Notebook images[${index}].path 非法: ${raw.path}`);
+  if (!asset) throw schemaError(`Notebook images[${index}].path 非法: ${raw.path}`);
   if (typeof raw.hash !== "string" || !NOTEBOOK_HASH_RE.test(raw.hash)) {
-    throw new Error(`Notebook images[${index}].hash 格式无效`);
+    throw schemaError(`Notebook images[${index}].hash 格式无效`);
   }
   if (raw.alt !== undefined && (typeof raw.alt !== "string" || raw.alt.length > 200)) {
-    throw new Error(`Notebook images[${index}].alt 无效`);
+    throw schemaError(`Notebook images[${index}].alt 无效`);
   }
   const width = parsePositiveInt(raw.width, `images[${index}].width`);
   const height = parsePositiveInt(raw.height, `images[${index}].height`);
@@ -153,32 +180,32 @@ function parseImage(raw: unknown, index: number): NotebookImage {
 }
 
 function parseEntry(raw: unknown, index: number): NotebookEntry {
-  if (!isRecord(raw)) throw new Error(`Notebook entries[${index}] 必须是对象`);
+  if (!isRecord(raw)) throw schemaError(`Notebook entries[${index}] 必须是对象`);
   if (raw.status !== undefined && raw.status !== "published") {
-    throw new Error(`Notebook entries[${index}].status 非公开态`);
+    throw schemaError(`Notebook entries[${index}].status 非公开态`);
   }
   if (typeof raw.id !== "string" || !NOTEBOOK_ID_RE.test(raw.id)) {
-    throw new Error(`Notebook entries[${index}].id 格式无效`);
+    throw schemaError(`Notebook entries[${index}].id 格式无效`);
   }
   const publishedAt = parseIsoTimestamp(raw.publishedAt, `entries[${index}].publishedAt`);
   const updatedAt = raw.updatedAt === undefined ? undefined : parseIsoTimestamp(raw.updatedAt, `entries[${index}].updatedAt`);
   if (typeof raw.content !== "string") {
-    throw new Error(`Notebook entries[${index}].content 必须是字符串`);
+    throw schemaError(`Notebook entries[${index}].content 必须是字符串`);
   }
-  if (!Array.isArray(raw.tags)) throw new Error(`Notebook entries[${index}].tags 必须是数组`);
+  if (!Array.isArray(raw.tags)) throw schemaError(`Notebook entries[${index}].tags 必须是数组`);
   const tagSet = new Set<string>();
   for (const tag of raw.tags) {
     if (typeof tag !== "string" || !tag.trim()) {
-      throw new Error(`Notebook entries[${index}].tags 含非法标签`);
+      throw schemaError(`Notebook entries[${index}].tags 含非法标签`);
     }
     tagSet.add(tag.trim());
   }
   if (!Array.isArray(raw.images)) {
-    throw new Error(`Notebook entries[${index}].images 必须是数组`);
+    throw schemaError(`Notebook entries[${index}].images 必须是数组`);
   }
   const images = raw.images.map((item, imgIndex) => parseImage(item, imgIndex));
   if (!raw.content.trim() && images.length === 0) {
-    throw new Error(`Notebook entries[${index}] 正文与图片不能同时为空`);
+    throw schemaError(`Notebook entries[${index}] 正文与图片不能同时为空`);
   }
   return {
     id: raw.id,
@@ -191,14 +218,14 @@ function parseEntry(raw: unknown, index: number): NotebookEntry {
 }
 
 export function parseNotebookIndex(raw: unknown): NotebookIndex {
-  if (!isRecord(raw)) throw new Error("Notebook index.json 根节点必须是对象");
-  if (raw.version !== 1) throw new Error(`Notebook index.json 版本不受支持: ${String(raw.version)}`);
+  if (!isRecord(raw)) throw schemaError("Notebook index.json 根节点必须是对象");
+  if (raw.version !== 1) throw schemaError(`Notebook index.json 版本不受支持: ${String(raw.version)}`);
   const generatedAt = parseIsoTimestamp(raw.generatedAt, "generatedAt");
-  if (!Array.isArray(raw.entries)) throw new Error("Notebook index.json 缺少 entries 数组");
+  if (!Array.isArray(raw.entries)) throw schemaError("Notebook index.json 缺少 entries 数组");
   const seen = new Set<string>();
   const entries = raw.entries.map((item, index) => {
     const entry = parseEntry(item, index);
-    if (seen.has(entry.id)) throw new Error(`Notebook index.json 存在重复 id: ${entry.id}`);
+    if (seen.has(entry.id)) throw schemaError(`Notebook index.json 存在重复 id: ${entry.id}`);
     seen.add(entry.id);
     return entry;
   });
@@ -289,6 +316,24 @@ export function resolveFeedHttpUrl(value: string | undefined, baseUrl: string): 
   } catch {
     return undefined;
   }
+}
+
+const NOTEBOOK_LINK_BASE = "https://notebook.invalid/notebook";
+
+// 复用 resolveFeedHttpUrl：放行合法相对站内链接（含 ./posts、/posts、?tag=...、#sec）与无凭据 http(s) 外链
+export function safeNotebookLinkHref(value: string | undefined): { href: string; external: boolean } | null {
+  const raw = value?.trim();
+  if (!raw || /[\u0000-\u001f\u007f]/.test(raw)) return null;
+  const resolved = resolveFeedHttpUrl(raw, NOTEBOOK_LINK_BASE);
+  if (!resolved) return null;
+  if (/^https?:\/\//i.test(raw)) {
+    return { href: resolved, external: true };
+  }
+  if (raw.startsWith("#")) {
+    return { href: raw, external: false };
+  }
+  const parsed = new URL(resolved);
+  return { href: `${parsed.pathname}${parsed.search}${parsed.hash}`, external: false };
 }
 
 export function notebookImagesFeedHtml(images: readonly NotebookImage[], siteUrl: string): string {

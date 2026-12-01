@@ -9,7 +9,9 @@ import { CommentList, type Thread } from "@/components/comments";
 import "@/components/article-actions.css";
 import BlogNavigation from "@/components/navigation-menu";
 import { MurmurStream } from "@/components/murmur-list";
+import { NotebookStream } from "@/components/notebook-list";
 import NoteUnlock from "@/components/note-unlock";
+import type { NotebookEntry } from "@/lib/notebook";
 import { NoteBanner, NoteCover } from "@/components/note-extras";
 import "@/components/post-detail.css";
 import SubscribeForm from "@/components/subscribe-form";
@@ -56,6 +58,37 @@ const sampleMurmurs = [
   { id: "m4", content: `两张图：第一张没写宽度就是 100%，点开可以左右切换。\n\n![](${sampleImage})\n\n![第二张](${sampleImage}?2 "w=30%")`, created: "2026-10-27T15:00:00Z", modified: null },
   { id: "m5", content: "跨年的那一天会写上年份。[MDN](https://developer.mozilla.org)", created: "2025-12-31T15:00:00Z", modified: null },
 ];
+
+// 真的小本子示例（不读 KuonShin 源）：覆盖单图、2×2 四格、长竖条漫（1×3 真实比例 PNG）与跨年日期
+const sampleStripPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAADCAIAAADdv/LVAAAAFElEQVR4nGNICGlgmFK1geHEhlsAGt4FRcFK/8QAAAAASUVORK5CYII=";
+const sampleNotebookEntries: NotebookEntry[] = [
+  {
+    id: "debug-comic-4",
+    publishedAt: "2026-11-30T14:20:00+08:00",
+    tags: ["四格漫画", "复盘"],
+    content: "四格漫画 2×2 网格示例，含**中文标点加粗（示例）**、行内代码 `revalidateTag`、站内[文章](/posts)链接与原始 HTML 转义 `<b>纯文本</b>`。",
+    images: [1, 2, 3, 4].map((n) => ({ path: `debug/comic-${n}.webp`, hash: `1111000${n}`, width: 800, height: 800, alt: `第 ${n} 格` })),
+  },
+  {
+    id: "debug-strip-1",
+    publishedAt: "2026-11-30T11:05:00+08:00",
+    tags: ["竖条漫"],
+    content: "单张长竖条漫（高宽比 3:1）：列表内限宽自然纵向滑读，点开灯箱进入纵向滚动模式且点击图面不误关闭。",
+    images: [{ path: "debug/strip.png", hash: "22220001", width: 400, height: 1200, alt: "长竖条漫示例" }],
+  },
+  {
+    id: "debug-single-1",
+    publishedAt: "2025-12-31T23:10:00+08:00",
+    tags: ["日常"],
+    content: "跨年单图示例。[MDN](https://developer.mozilla.org)",
+    images: [{ path: "debug/single.png", hash: "33330001", width: 1200, height: 630, alt: "常规单图示例" }],
+  },
+];
+const sampleNotebookSrcs: Record<string, readonly string[]> = {
+  "debug-comic-4": ["/api/og", "/api/og", "/api/og", "/api/og"],
+  "debug-strip-1": [sampleStripPng],
+  "debug-single-1": ["/api/og"],
+};
 
 // 富文本加粗示例（不读库）：第一段有首字下沉，所以对比的两行放在第二、三段，同一句话一行正文、一行加粗
 const boldSample = "而且早在大二下的时候我就问过班主任能不能请假";
@@ -264,6 +297,13 @@ export default function DebugPage() {
             <MurmurStream items={sampleMurmurs} name="Sin" />
             <p className="post-list-content" role="alert">碎碎念读取失败。<Link href="/debug">重试</Link></p>
             <p className="post-empty">还没有碎碎念。</p>
+          </li>
+          <li id="debug-notebook">
+            <h2>真的小本子</h2>
+            <p className="post-meta">notebook-list.tsx 的 NotebookStream（示例数据，不读 KuonShin 源）：2×2 四格漫画、长竖条漫（含灯箱纵向滑读）、单图跨年、读取失败与空态</p>
+            <NotebookStream entries={sampleNotebookEntries} sampleImageSrcs={sampleNotebookSrcs} />
+            <p className="post-list-content" role="alert">真的小本子读取失败。<Link href="/debug">重试</Link></p>
+            <p className="post-empty">还没有公开的记录。</p>
           </li>
           <li>
             <h2>评论</h2>

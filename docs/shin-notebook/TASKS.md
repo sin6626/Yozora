@@ -49,7 +49,7 @@
     - `pnpm verify`
   - **完成判据**：`pnpm verify` 全量通过（含新增 `verify-notebook.mjs` 全部安全与缓存边界断言），单文件均 `≤ 1000` 行。
 
-- [ ] **T03: 实现 i18n 文案、`/notebook` 公开时间线页、四格/长竖条自动排版、`ImageLightbox` 升级与 `/debug` 样本**
+- [x] **T03: 实现 i18n 文案、`/notebook` 公开时间线页、四格/长竖条自动排版、`ImageLightbox` 升级与 `/debug` 样本**
   - **目标**：先补齐 `zh.ts` 中的小本子与导航词条以支撑 `Messages` 类型推导，再完成公开阅读界面与灯箱纵向滑读能力，严格落实 Yozora 语义令牌（三色板/双主题）与芽衣 5 大量化规则（4px 网格、90/10 配色、无盒中盒、按意图显现次要按钮）。
   - **涉及文件**：
     - `apps/web/lib/i18n/messages/zh.ts`（新增 `nav.notebook` 与 `notebook.*` 全套 UI 壳文案）

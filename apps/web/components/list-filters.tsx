@@ -1,9 +1,10 @@
+import type { ReactNode } from "react";
 import { X } from "lucide-react";
 import Link from "./locale-provider";
 import { getT } from "../lib/i18n/server";
 
-// 文章、手记列表共用：当前筛选（标签或搜索）显示成一枚“标签：Vue ×”，点 × 回到完整列表
-export async function ActiveFilter({ label, clearHref }: { label: string; clearHref: string }) {
+// 文章、手记、小本子列表共用：当前筛选（标签、搜索或单条直链）显示成一枚“标签：Vue ×”，点 × 回到完整列表
+export async function ActiveFilter({ label, clearHref }: { label: ReactNode; clearHref: string }) {
   const { list } = await getT();
   return (
     <p className="active-filter">

@@ -1,0 +1,458 @@
+/* 真的小本子：遵循 Yozora 语义令牌（零硬编码色值）与 4px 网格、90/10 配色、无盒中盒留白分层 */
+.notebook-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.notebook-icon-box {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.notebook-rss-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+  transition: background-color var(--duration-fast), color var(--duration-fast);
+}
+
+@media (hover: hover) {
+  .notebook-rss-link:hover {
+    background: var(--accent);
+    color: var(--primary);
+  }
+}
+
+.notebook-rss-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* 顶部克制标签筛选条：选中态不改字重，避免整行重新换行 */
+.notebook-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-6);
+}
+
+.notebook-tag-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-full);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+  transition: background-color var(--duration-fast), color var(--duration-fast);
+}
+
+@media (hover: hover) {
+  .notebook-tag-chip:hover {
+    background: var(--accent);
+    color: var(--foreground);
+  }
+}
+
+.notebook-tag-chip[aria-current="page"] {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.notebook-tag-chip:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.notebook-active-filter {
+  margin-bottom: var(--space-6);
+}
+
+/* 时间线按日分段（48px）与按条分段（32px），靠左对齐基准线与极简细线分隔，零盒中盒 */
+.notebook-stream {
+  display: grid;
+  gap: var(--space-12);
+}
+
+.notebook-day {
+  min-width: 0;
+}
+
+.notebook-date {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-6);
+  color: var(--foreground);
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: var(--leading-tight);
+  font-variant-numeric: tabular-nums;
+}
+
+.notebook-date small {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+
+.notebook-year {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1;
+}
+
+.notebook-entries {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notebook-entry-item {
+  min-width: 0;
+}
+
+.notebook-entry-item + .notebook-entry-item {
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--border);
+}
+
+.notebook-entry {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.notebook-entry-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 1.5rem;
+}
+
+.notebook-time {
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  transition: color var(--duration-fast);
+}
+
+@media (hover: hover) {
+  .notebook-time:hover {
+    color: var(--primary);
+  }
+}
+
+.notebook-time:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* 次要复制按钮：默认按意图弱化/隐藏，悬停条目或键盘聚焦时清晰显现 */
+.notebook-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--duration-fast), color var(--duration-fast), background-color var(--duration-fast);
+}
+
+.notebook-entry:hover .notebook-copy-btn,
+.notebook-entry:focus-within .notebook-copy-btn,
+.notebook-copy-btn:focus-visible,
+.notebook-copy-btn[data-status] {
+  opacity: 1;
+}
+
+.notebook-copy-btn[data-status="copied"] {
+  color: var(--success);
+}
+
+.notebook-copy-btn[data-status="failed"] {
+  color: var(--danger);
+}
+
+@media (hover: hover) {
+  .notebook-copy-btn:hover {
+    background: var(--accent);
+    color: var(--foreground);
+  }
+}
+
+@media (hover: none) {
+  .notebook-copy-btn {
+    opacity: 0.72;
+  }
+}
+
+.notebook-copy-btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.notebook-copy-text {
+  white-space: nowrap;
+}
+
+/* Markdown 正文 */
+.notebook-body {
+  min-width: 0;
+  color: var(--foreground);
+  font-size: var(--text-base);
+  font-weight: 400;
+  line-height: var(--leading-relaxed);
+  overflow-wrap: anywhere;
+}
+
+.notebook-body > * {
+  margin: 0;
+}
+
+.notebook-body > * + * {
+  margin-top: var(--space-3);
+}
+
+.notebook-body ul,
+.notebook-body ol {
+  padding-left: var(--space-6);
+}
+
+.notebook-body ul {
+  list-style: disc;
+}
+
+.notebook-body ol {
+  list-style: decimal;
+}
+
+.notebook-body li + li {
+  margin-top: var(--space-1);
+}
+
+.notebook-body blockquote {
+  padding-left: var(--space-4);
+  border-left: 2px solid var(--border-strong);
+  color: var(--muted-foreground);
+}
+
+.notebook-body code {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.notebook-body pre {
+  overflow-x: auto;
+  padding: var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+}
+
+.notebook-body pre code {
+  padding: 0;
+  background: none;
+}
+
+.notebook-body a {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 0.25rem;
+}
+
+.notebook-body a:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.notebook-body hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+/* 配图与四格漫画自适应排版（零布局枚举） */
+.notebook-media {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+}
+
+/* 单张长竖条漫：限宽不限高，允许列表内自然纵向滑读 */
+.notebook-media[data-layout="strip"] {
+  max-width: min(100%, 26rem);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* 单张常规配图 */
+.notebook-media[data-layout="single"] {
+  max-width: min(100%, 34rem);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* 双图并排 */
+.notebook-media[data-layout="grid-2"] {
+  max-width: min(100%, 38rem);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* 三图三格 */
+.notebook-media[data-layout="grid-3"] {
+  max-width: min(100%, 42rem);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* 四格漫画标准 2×2（5 张及以上沿用） */
+.notebook-media[data-layout="grid-4"] {
+  max-width: min(100%, 34rem);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.notebook-zoom {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  overflow: hidden;
+  cursor: zoom-in;
+  transition: border-color var(--duration-fast);
+}
+
+@media (hover: hover) {
+  .notebook-zoom:hover {
+    border-color: var(--border-strong);
+  }
+}
+
+.notebook-zoom:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.notebook-image {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.notebook-media[data-layout="grid-2"] .notebook-zoom {
+  aspect-ratio: 4 / 3;
+}
+
+.notebook-media[data-layout="grid-3"] .notebook-zoom,
+.notebook-media[data-layout="grid-4"] .notebook-zoom {
+  aspect-ratio: 1 / 1;
+}
+
+.notebook-media[data-layout="grid-2"] .notebook-image,
+.notebook-media[data-layout="grid-3"] .notebook-image,
+.notebook-media[data-layout="grid-4"] .notebook-image {
+  height: 100%;
+  object-fit: cover;
+}
+
+.notebook-media-error {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--space-2);
+  min-height: 8rem;
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  text-align: center;
+}
+
+.notebook-media-error-title {
+  font-size: var(--text-sm);
+}
+
+.notebook-media-error-alt {
+  max-width: 100%;
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+/* 条目内克制标签 */
+.notebook-entry-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notebook-entry-tag {
+  display: inline-block;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  transition: background-color var(--duration-fast), color var(--duration-fast);
+}
+
+@media (hover: hover) {
+  .notebook-entry-tag:hover {
+    background: var(--accent);
+    color: var(--foreground);
+  }
+}
+
+.notebook-entry-tag[aria-current="page"] {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.notebook-entry-tag:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notebook-rss-link,
+  .notebook-tag-chip,
+  .notebook-time,
+  .notebook-copy-btn,
+  .notebook-zoom,
+  .notebook-entry-tag {
+    transition: none;
+  }
+}

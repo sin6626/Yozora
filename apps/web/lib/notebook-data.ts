@@ -4,7 +4,7 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { cacheLife, cacheTag } from "next/cache";
 import { connection } from "next/server";
-import { parseNotebookIndex, type NotebookImage, type NotebookIndex } from "./notebook";
+import { NotebookError, parseNotebookIndex, type NotebookImage, type NotebookIndex } from "./notebook";
 
 export type NotebookSource =
   | { mode: "local"; dir: string }
@@ -30,9 +30,9 @@ export function getNotebookSource(): NotebookSource {
   const repo = process.env.KUONSHIN_GITHUB_REPO?.trim();
   const ref = process.env.KUONSHIN_GITHUB_REF?.trim() || "main";
   const token = process.env.KUONSHIN_GITHUB_TOKEN?.trim();
-  if (!repo || !token) throw new Error("Notebook 数据源未配置");
+  if (!repo || !token) throw new NotebookError("source_unconfigured", "Notebook 数据源未配置");
   if (!GITHUB_REPO_RE.test(repo) || !GITHUB_REF_RE.test(ref) || ref.includes("..")) {
-    throw new Error("Notebook GitHub 仓库或分支配置无效");
+    throw new NotebookError("source_invalid_config", "Notebook GitHub 仓库或分支配置无效");
   }
   return { mode: "github", repo, ref };
 }
@@ -52,13 +52,13 @@ async function readLocalNotebookIndex(dir: string): Promise<NotebookIndex> {
   try {
     text = await readFile(indexPath, "utf8");
   } catch {
-    throw new Error("无法读取本地 notebook/index.json");
+    throw new NotebookError("local_read_failed", "无法读取本地 notebook/index.json");
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error("本地 notebook/index.json 不是合法 JSON");
+    throw new NotebookError("invalid_json", "本地 notebook/index.json 不是合法 JSON");
   }
   return parseNotebookIndex(parsed);
 }
@@ -71,7 +71,7 @@ async function loadRemoteNotebookSnapshot(repo: string, ref: string): Promise<Re
   const fetchedAt = Date.now();
 
   const token = process.env.KUONSHIN_GITHUB_TOKEN?.trim();
-  if (!token) throw new Error("Notebook GitHub 令牌未配置");
+  if (!token) throw new NotebookError("source_unconfigured", "Notebook GitHub 令牌未配置");
 
   const url = `https://api.github.com/repos/${repo}/contents/notebook/index.json?ref=${encodeURIComponent(ref)}`;
   const response = await fetch(url, {
@@ -85,13 +85,13 @@ async function loadRemoteNotebookSnapshot(repo: string, ref: string): Promise<Re
     signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
   });
   if (!response.ok) {
-    throw new Error(`GitHub 读取 notebook/index.json 失败 (${response.status})`);
+    throw new NotebookError("remote_fetch_failed", `GitHub 读取 notebook/index.json 失败 (${response.status})`);
   }
   let parsed: unknown;
   try {
     parsed = await response.json();
   } catch {
-    throw new Error("远端 notebook/index.json 不是合法 JSON");
+    throw new NotebookError("invalid_json", "远端 notebook/index.json 不是合法 JSON");
   }
   const index = parseNotebookIndex(parsed);
   remoteMediaCache = null;
@@ -122,7 +122,7 @@ export async function loadPublishedMediaMap(): Promise<ReadonlyMap<string, Noteb
     try {
       info = await stat(indexPath, { bigint: true });
     } catch {
-      throw new Error("无法读取本地 notebook/index.json");
+      throw new NotebookError("local_read_failed", "无法读取本地 notebook/index.json");
     }
     const stamp = `${source.dir}:${info.mtimeNs}:${info.size}:${info.ino}`;
     if (localMediaCache?.stamp === stamp) return localMediaCache.map;
