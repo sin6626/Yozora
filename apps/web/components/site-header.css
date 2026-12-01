@@ -185,6 +185,17 @@
   height: 2.75rem;
 }
 
+@media (min-width: 1024px) and (max-width: 1151px) {
+  .site-header[data-mode="bar"] .island {
+    gap: var(--space-3);
+    padding: 0 var(--space-4);
+  }
+
+  .site-header[data-mode="expanded"] .island {
+    gap: var(--space-3);
+  }
+}
+
 /* 桌面上收拢和播报时不显示导航；手机上导航本来只剩菜单按钮，收拢时它留在胶囊右边 */
 @media (min-width: 1024px) {
   .site-header[data-mode="compact"] .island-nav,

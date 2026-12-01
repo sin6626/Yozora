@@ -19,7 +19,7 @@ export type MenuSection = { label: string; href?: string; children: MenuChild[] 
 const pathOf = (href: string) => href.split("?")[0];
 
 // 手机上的导航：顶部只留站名和菜单按钮，点开后整屏变成夜空。和桌面导航一样分级：
-// 一级（首页、文章、手记、时间线、碎碎念、更多）各带一颗星，用一条星座线串起来，当前所在的那颗亮起；二级链接列在一级下面。
+// 一级（首页、文章、手记、时间线、碎碎念、小本子、更多）各带一颗星，用一条星座线串起来，当前所在的那颗亮起；二级链接列在一级下面。
 // 打开时星座线从上往下画出，各组依次浮上，最后底部工具淡入（mobile-menu.css）。开灯/熄灯、语言、登录、搜索在底部。
 export default function MobileMenu({ sections, account }: { sections: MenuSection[]; account?: ReactNode }) {
   const pathname = useLocalePathname();

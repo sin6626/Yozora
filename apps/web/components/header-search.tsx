@@ -21,6 +21,7 @@ export default async function HeaderSearch() {
         { label: t.notes, href: "/notes" },
         { label: t.timeline, href: "/timeline" },
         { label: t.murmurs, href: "/murmurs" },
+        { label: t.notebook, href: "/notebook" },
         ...(["projects", "friends", "says", "thinking"] as const).map((key) => ({ label: t.moreLinks[key].label, href: `/${key}`, note: t.moreLinks[key].note })),
         ...pages,
       ]}

@@ -1,5 +1,5 @@
 // 浏览器回归测试：手机全屏菜单（components/mobile-menu.tsx，2026-11-01 用户要求：要有分级、打开要有过渡）。
-// ① 一级是首页、文章、手记、时间线、碎碎念、更多，每个下面列出它的二级：首页 → 后台页面，文章 → 分类，手记 → 话题（带图片），
+// ① 一级是首页、文章、手记、时间线、碎碎念、小本子、更多，每个下面列出它的二级：首页 → 后台页面，文章 → 分类，手记 → 话题（带图片），
 //    时间线 → 文章 / 手记，更多 → 作品、友链、一言、思考；② 打开时各分组依次浮上（mobile-menu-rise，一组比一组晚）、星座线从上往下画出；
 // ③ 点二级链接会跳转并收起菜单；④ 减少动态效果时不播动画。
 // 需要先运行 pnpm dev（默认 http://127.0.0.1:2323，可用 WEB_URL 覆盖）。用法：pnpm e2e
@@ -34,7 +34,7 @@ try {
   const opened = await menu();
   assert.ok(opened, "点汉堡按钮应打开菜单");
   const titles = opened.sections.map((section) => section.title);
-  assert.deepEqual(titles.slice(0, 6), ["首页", "文章", "手记", "时间线", "碎碎念", "更多"], `一级顺序：${titles}`);
+  assert.deepEqual(titles.slice(0, 7), ["首页", "文章", "手记", "时间线", "碎碎念", "小本子", "更多"], `一级顺序：${titles}`);
   const children = Object.fromEntries(opened.sections.map((section) => [section.title, section.children]));
   assert.ok(children["首页"].length > 0, "首页下面应列出后台页面");
   assert.ok(children["文章"].some((child) => child.href.startsWith("/categories/")), "文章下面应列出分类");

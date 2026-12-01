@@ -29,7 +29,7 @@ try {
   await browser.setViewport(1920, 991);
   await browser.goto(`${base}/notes`);
   const order = await browser.evaluate(`[...document.querySelectorAll(".navigation-List .navigation-Trigger")].map((t) => t.textContent.trim()).filter((t) => t !== "调试")`);
-  assert.deepEqual(order, ["首页", "文章", "手记", "时间线", "碎碎念", "更多"], `导航顺序不对：${order.join(" / ")}`);
+  assert.deepEqual(order, ["首页", "文章", "手记", "时间线", "碎碎念", "小本子", "更多"], `导航顺序不对：${order.join(" / ")}`);
 
   const panels = { 首页: "is-home", 文章: "is-posts", 手记: "is-notes", 时间线: "is-timeline", 更多: "is-more" };
   const hrefs = new Map();

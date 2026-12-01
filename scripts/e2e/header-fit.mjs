@@ -22,9 +22,9 @@ const measure = `(() => {
 
 function problems({ island, viewport, parts }) {
   const found = [];
-  // 桌面是整排导航（6 项以上）；1024px 以下换成菜单按钮
+  // 桌面是整排导航（7 项以上）；1024px 以下换成菜单按钮
   const desktop = viewport >= 1024;
-  if (desktop && parts.filter((part) => !["站名", "工具", "菜单按钮"].includes(part.name)).length < 6) found.push("桌面上导航没有整排显示");
+  if (desktop && parts.filter((part) => !["站名", "工具", "菜单按钮"].includes(part.name)).length < 7) found.push("桌面上导航没有整排显示");
   if (!desktop && !parts.some((part) => part.name === "菜单按钮")) found.push("窄屏上没有菜单按钮");
   for (let i = 0; i < parts.length; i++) {
     const a = parts[i];

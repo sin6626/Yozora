@@ -47,7 +47,7 @@ function placeOf(url: URL, locales: readonly string[], t: Messages) {
   if ((section === "posts" || section === "notes") && detail) return t.list.backPrevious;
   const more = t.nav.moreLinks;
   const names: Record<string, string> = {
-    "": t.nav.home, posts: t.nav.posts, categories: t.nav.posts, notes: t.nav.notes, timeline: t.nav.timeline, murmurs: t.nav.murmurs,
+    "": t.nav.home, posts: t.nav.posts, categories: t.nav.posts, notes: t.nav.notes, timeline: t.nav.timeline, murmurs: t.nav.murmurs, notebook: t.nav.notebook,
     projects: more.projects.label, friends: more.friends.label, says: more.says.label, thinking: more.thinking.label,
   };
   return names[section] ?? t.list.backPrevious;

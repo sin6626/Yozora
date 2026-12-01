@@ -94,7 +94,7 @@ assert.deepEqual(plain(notebook.safeNotebookLinkHref("./posts")), { href: "/post
 assert.deepEqual(plain(notebook.safeNotebookLinkHref("?tag=a")), { href: "/notebook?tag=a", external: false });
 assert.deepEqual(plain(notebook.safeNotebookLinkHref("#entry-1")), { href: "#entry-1", external: false });
 assert.deepEqual(plain(notebook.safeNotebookLinkHref("https://example.com/a")), { href: "https://example.com/a", external: true });
-for (const badHref of ["javascript:alert(1)", "data:text/html,1", "irc://irc.libera.chat/#x", "mailto:a@b.com", "//evil.com/x", "/\\evil.com", "https://u:p@evil.com", "https:evil.com"]) {
+for (const badHref of ["javascript:alert(1)", "data:text/html,1", "irc://irc.libera.chat/#x", "mailto:a@b.com", "//evil.com/x", ".//evil.com", "..//evil.com", "/.//evil.com", "/\\evil.com", "https://u:p@evil.com", "https:evil.com"]) {
   assert.equal(notebook.safeNotebookLinkHref(badHref), null, `safeNotebookLinkHref should reject ${badHref}`);
 }
 
@@ -221,6 +221,15 @@ assert.ok(!notebookCss.includes("prefers-color-scheme"), "notebook.css must not 
 const lightboxCss = readFileSync(new URL("../apps/web/components/image-lightbox.css", import.meta.url), "utf8");
 assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(lightboxCss) && !/\brgba?\(|\bhsla?\(/.test(lightboxCss), "image-lightbox.css must not hardcode colors");
 assert.ok(lightboxCss.includes(".lightbox[data-tall]") && lightboxCss.includes("overflow-y: auto"), "image-lightbox.css must support tall vertical scroll");
+
+// T04 nav / search / back-link integration & no /shin special-casing guard
+const navMenuSrc = readFileSync(new URL("../apps/web/components/navigation-menu.tsx", import.meta.url), "utf8");
+assert.ok(navMenuSrc.includes('{ label: t.notebook, href: "/notebook", children: [] }'), "MobileMenu must include /notebook section");
+assert.ok(navMenuSrc.includes('linkItem(t.notebook, "/notebook", isCurrent(pathname, "/notebook"), null)'), "Desktop nav must include /notebook top-level item");
+const headerSearchSrc = readFileSync(new URL("../apps/web/components/header-search.tsx", import.meta.url), "utf8");
+assert.ok(headerSearchSrc.includes('{ label: t.notebook, href: "/notebook" }'), "⌘K search must include /notebook link");
+const pageDetailSrc = readFileSync(new URL("../apps/web/components/page-detail.tsx", import.meta.url), "utf8");
+assert.ok(!/slug\s*===?\s*['"]shin['"]/i.test(pageDetailSrc), "page-detail.tsx must never hardcode slug === 'shin'");
 
 const feedImgHtml = notebook.notebookImagesFeedHtml(
   [{ path: "comic/p1.webp", hash: "a1b2c3d4", width: 800, height: 800, alt: 'a "quote" & <tag>' }],

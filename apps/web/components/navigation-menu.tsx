@@ -33,8 +33,8 @@ export type NavigationState =
     contacts?: { card: SocialCard; icon: ReactNode }[];
   };
 
-// 一级导航的顺序：首页、文章、手记、时间线、碎碎念、更多（作品、友链、一言、思考），开发环境末尾再加“调试”。
-// 首页、文章、手记、时间线本身是链接（点击跳转），悬停或聚焦时展开各自的面板；碎碎念只是链接；更多只展开。
+// 一级导航的顺序：首页、文章、手记、时间线、碎碎念、小本子、更多（作品、友链、一言、思考），开发环境末尾再加“调试”。
+// 首页、文章、手记、时间线本身是链接（点击跳转），悬停或聚焦时展开各自的面板；碎碎念、小本子只是链接；更多只展开。
 // 文案在 lib/i18n/messages 的 nav 里（按当前语言取）
 type NavCopy = Messages["nav"];
 // “更多”：和时间线面板的分类一样一栏上下排（小星 名字 …… 一句说明）。
@@ -310,6 +310,7 @@ export default function BlogNavigation({ state, account }: { state: NavigationSt
         { label: t.notes, href: "/notes", children: (panels?.topics ?? []).map(({ name, href, icon }) => ({ label: name, href, icon: icon ?? null })) },
         { label: t.timeline, href: "/timeline", children: [{ label: t.posts, href: "/timeline/posts" }, { label: t.notes, href: "/timeline/notes" }] },
         { label: t.murmurs, href: "/murmurs", children: [] },
+        { label: t.notebook, href: "/notebook", children: [] },
         { label: t.more, children: [...moreLinks.map(({ label, href }) => ({ label, href })), { label: t.moreLinks.warp.label, href: warpHref, external: true }, ...devLinks] },
       ]}
       account={account}
@@ -350,6 +351,7 @@ export default function BlogNavigation({ state, account }: { state: NavigationSt
           />
         ))}
         {linkItem(t.murmurs, "/murmurs", isCurrent(pathname, "/murmurs"), null)}
+        {linkItem(t.notebook, "/notebook", isCurrent(pathname, "/notebook"), null)}
         {/* “更多”没有自己的页面，触发器是普通按钮，点击或悬停只展开面板 */}
         <NavigationMenu.Item value="more">
           <NavigationMenu.Trigger className="navigation-Trigger" data-current={moreCurrent ? "" : undefined}>

@@ -763,6 +763,25 @@ li[data-highlighted] > .nav-category .nav-category-name::before,
   }
 }
 
+/* 7 项一级导航（开发态含 Debug 共 8 项）在 1024px 窄桌面下按 4px 网格收紧间距与字距，避免英/日文压住站名与工具区（e2e header-fit.mjs） */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .navigation-List {
+    gap: var(--space-1);
+  }
+
+  .navigation-Trigger {
+    padding: 0 var(--space-2) var(--space-2);
+    letter-spacing: 0.02em;
+  }
+}
+
+@media (min-width: 1024px) and (max-width: 1151px) {
+  .navigation-Trigger {
+    padding: 0 var(--space-1) var(--space-2);
+    letter-spacing: 0;
+  }
+}
+
 .navigation-Positioner {
   z-index: var(--z-popup);
 }

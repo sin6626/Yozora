@@ -333,6 +333,7 @@ export function safeNotebookLinkHref(value: string | undefined): { href: string;
     return { href: raw, external: false };
   }
   const parsed = new URL(resolved);
+  if (parsed.pathname.startsWith("//")) return null;
   return { href: `${parsed.pathname}${parsed.search}${parsed.hash}`, external: false };
 }
 
