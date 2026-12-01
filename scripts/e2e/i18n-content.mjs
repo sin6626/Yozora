@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { openBrowser, sleep } from "../headless-browser.mjs";
 
 const base = process.env.WEB_URL ?? "http://127.0.0.1:2323";
-const pages = ["/en", "/en/posts", "/en/notes", "/en/timeline", "/en/notes/1", "/en/about", "/en/projects", "/en/murmurs", "/en/thinking", "/en/says", "/en/friends"];
+const pages = ["/en", "/en/posts", "/en/notes", "/en/timeline", "/en/notes/1", "/en/about", "/en/projects", "/en/murmurs", "/en/notebook", "/en/thinking", "/en/says", "/en/friends"];
 const scan = (selector) => `(() => {
   const roots = [...document.querySelectorAll(${JSON.stringify(selector)})].filter((root) => root.checkVisibility());
   const found = new Set();

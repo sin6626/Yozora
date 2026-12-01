@@ -47,7 +47,7 @@ function buildMediaMap(index: NotebookIndex): ReadonlyMap<string, NotebookImage>
 
 async function readLocalNotebookIndex(dir: string): Promise<NotebookIndex> {
   await connection();
-  const indexPath = path.join(dir, "notebook", "index.json");
+  const indexPath = path.join(/*turbopackIgnore: true*/ dir, "notebook", "index.json");
   let text: string;
   try {
     text = await readFile(indexPath, "utf8");
@@ -117,7 +117,7 @@ export async function loadPublishedMediaMap(): Promise<ReadonlyMap<string, Noteb
   const source = getNotebookSource();
   if (source.mode === "local") {
     await connection();
-    const indexPath = path.join(source.dir, "notebook", "index.json");
+    const indexPath = path.join(/*turbopackIgnore: true*/ source.dir, "notebook", "index.json");
     let info: { mtimeNs: bigint; size: bigint; ino: bigint };
     try {
       info = await stat(indexPath, { bigint: true });

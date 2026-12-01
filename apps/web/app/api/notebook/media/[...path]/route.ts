@@ -131,7 +131,7 @@ async function createVerifiedLocalSnapshot(
   const maxCacheBytes = getCacheMaxBytes();
   const ledger = getLedger(cacheDir);
   const snapName = `.tmp-local-${expectedHash}-${randomUUID()}${ext}`;
-  const snapPath = path.join(cacheDir, snapName);
+  const snapPath = path.join(/*turbopackIgnore: true*/ cacheDir, snapName);
   ledger.activeTmpNames.add(snapName);
 
   let writeHandle: FileHandle | null = null;
@@ -320,7 +320,7 @@ async function reserveBytesInLedger(cacheDir: string, maxBytes: number, delta: n
 
     for (const name of names) {
       if (ledger.activeTmpNames.has(name)) continue;
-      const fullPath = path.join(cacheDir, name);
+      const fullPath = path.join(/*turbopackIgnore: true*/ cacheDir, name);
       let info;
       try {
         info = await stat(fullPath);
@@ -429,7 +429,7 @@ async function downloadGitHubMediaToCache(
 
   const ledger = getLedger(cacheDir);
   const tmpName = `.tmp-${cacheName}-${randomUUID()}`;
-  const tmpFile = path.join(cacheDir, tmpName);
+  const tmpFile = path.join(/*turbopackIgnore: true*/ cacheDir, tmpName);
   ledger.activeTmpNames.add(tmpName);
 
   let tmpHandle: FileHandle | null = null;
@@ -533,7 +533,7 @@ async function openCachedRemoteMedia(
 ): Promise<{ fh: FileHandle; size: number; release: () => Promise<void> }> {
   const cacheDir = getCacheDir();
   const cacheName = `${media.hash}${ext}`;
-  const cacheFile = path.join(cacheDir, cacheName);
+  const cacheFile = path.join(/*turbopackIgnore: true*/ cacheDir, cacheName);
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const hit = await withLedger(cacheDir, async (ledger) => {
@@ -622,12 +622,12 @@ async function handleMediaRequest(
   }
 
   if (source.mode === "local") {
-    const assetsRoot = path.join(source.dir, "notebook", "assets");
+    const assetsRoot = path.join(/*turbopackIgnore: true*/ source.dir, "notebook", "assets");
     let realRoot: string;
     let realTarget: string;
     try {
       realRoot = await realpath(assetsRoot);
-      realTarget = await realpath(path.resolve(realRoot, ...asset.relPath.split("/")));
+      realTarget = await realpath(path.resolve(/*turbopackIgnore: true*/ realRoot, ...asset.relPath.split("/")));
     } catch {
       return errorResponse(404, "Not Found", headOnly);
     }
