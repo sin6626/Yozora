@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { localizeHref } from "../lib/i18n/config";
 import { useLocale, useT } from "./locale-provider";
 
-// 单条永久直链复制按钮：默认隐藏/弱化，悬停条目或键盘聚焦时显现
+// 单条永久直链复制按钮（底行右侧轻量次级按钮，复制后展示 2s 瞬态反馈）
 export default function NotebookCopyLink({ id }: { id: string }) {
   const locale = useLocale();
   const t = useT().notebook;
@@ -37,14 +37,14 @@ export default function NotebookCopyLink({ id }: { id: string }) {
   return (
     <button
       type="button"
-      className="notebook-copy-btn"
+      className="notebook-act-btn notebook-copy-btn"
       data-status={status !== "idle" ? status : undefined}
       onClick={copy}
       aria-label={label}
       title={label}
     >
-      <span className="notebook-icon-box" aria-hidden="true">
-        {status === "copied" ? <Check size={18} strokeWidth={1.5} /> : <Link2 size={18} strokeWidth={1.5} />}
+      <span className="notebook-act-icon" aria-hidden="true">
+        {status === "copied" ? <Check size={15} strokeWidth={1.5} /> : <Link2 size={15} strokeWidth={1.5} />}
       </span>
       <span className="notebook-copy-text" aria-live="polite">
         {label}

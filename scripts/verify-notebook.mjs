@@ -152,7 +152,7 @@ const listFiltersMock = {
 const notebookListMod = loadTs(
   "../apps/web/components/notebook-list.tsx",
   {
-    "lucide-react": { Rss: () => null },
+    "lucide-react": { Images: () => null, Maximize2: () => null, Rss: () => null },
     "next/navigation": {
       notFound: () => {
         throw NOT_FOUND_ERR;
@@ -175,9 +175,16 @@ const notebookListMod = loadTs(
     "./list-filters": listFiltersMock,
     "./load-error": { __esModule: true, default: ({ what, href }) => React.createElement("p", { role: "alert", "data-retry": href }, `${what}读取失败`) },
     "./locale-provider": { __esModule: true, default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children) },
+    "./notebook-aside": { __esModule: true, default: () => null },
+    "./notebook-avatar": { __esModule: true, default: () => null },
     "./notebook-body": { __esModule: true, default: NotebookBody },
     "./notebook-copy-link": { __esModule: true, default: () => null },
-    "./notebook-media": { __esModule: true, default: () => null },
+    "./notebook-media": {
+      __esModule: true,
+      default: () => null,
+      NotebookEntryMediaScope: ({ children }) => React.createElement(React.Fragment, null, children),
+      NotebookGalleryButton: () => null,
+    },
     "./details-sidebar.css": {},
     "./notebook.css": {},
   },
@@ -194,9 +201,27 @@ assert.ok(longTagStreamCall, "101-char valid tag must match entry instead of tru
 assert.equal(longTagStreamCall.props.entries.length, 1);
 assert.equal(longTagStreamCall.props.entries[0].id, "long-tag-entry");
 
-// Invalid id / missing id / invalid page / out-of-range page call notFound() synchronously before streaming
-for (const badParams of [{ id: "INVALID!" }, { id: "missing-entry" }, { page: "0" }, { page: "2" }, { id: "long-tag-entry", page: "2" }]) {
-  await assert.rejects(() => notebookListMod.default({ searchParams: Promise.resolve(badParams) }), (err) => err === NOT_FOUND_ERR);
+// Invalid, empty, or duplicated query params call notFound() synchronously before streaming
+for (const badParams of [
+  { id: "INVALID!" },
+  { id: "missing-entry" },
+  { id: ["long-tag-entry", "other-entry"] },
+  { page: "0" },
+  { page: "2" },
+  { page: ["1", "2"] },
+  { id: "long-tag-entry", page: "2" },
+  { tag: "" },
+  { tag: "   " },
+  { tag: ["a", "b"] },
+  { view: "" },
+  { view: "video" },
+  { view: ["media", "comic"] },
+  { day: "" },
+  { day: "2026-02-30" },
+  { day: "2026-11-30T10:00:00" },
+  { day: ["2026-11-30", "2026-12-01"] },
+]) {
+  await assert.rejects(() => notebookListMod.default({ searchParams: Promise.resolve(badParams) }), (err) => err === NOT_FOUND_ERR, `must notFound on ${JSON.stringify(badParams)}`);
 }
 
 // Sanitized LoadError & log must NEVER leak raw private manifest fields

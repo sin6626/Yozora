@@ -128,7 +128,7 @@
     - `pnpm verify`
   - **完成判据**：上述全部门禁 exit 0；零 UI/CSS 与 `blog-data.ts` 改动；单文件均 `≤ 1000` 行；无硬编码角色名/handle/本地头像。
 
-- [ ] **T07: 1:1 对照 Ryugi `dir-c` + `dir-b` 与拍板截图重构 `/notebook` UI、`notebook.css` 与灯箱交互**
+- [x] **T07: 1:1 对照 Ryugi `dir-c` + `dir-b` 与拍板截图重构 `/notebook` UI、`notebook.css` 与灯箱交互**
   - **目标**：按方向 C 桌面左栏吸顶档案（头像、名字/handle、简介、统计、RSS、14 日星点跳转、全部/图文/四格切换、竖向标签）+ 方向 B 右侧微流卡片（头像+对齐内容区、大圆角配图/2×2 四格/竖条漫、底行标签与图数/单条/复制直链）重构界面，并完善灯箱点空白关闭与左右切图体验；缺失 `profile` 时优雅隐藏头像与 handle。
   - **涉及文件**：`apps/web/components/notebook-*.tsx`、`apps/web/components/notebook.css`、`apps/web/components/image-lightbox.*`、`apps/web/lib/i18n/messages/zh.ts`、`apps/web/app/[locale]/notebook/page.tsx`、`apps/web/app/[locale]/debug/page.tsx`（按需）。
   - **完成判据**：严格遵守 Yozora 语义色令牌与 4px 网格，零硬编码色值与角色信息，`typecheck`、`lint`、`verify` 全绿。

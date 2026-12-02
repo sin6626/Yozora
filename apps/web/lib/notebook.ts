@@ -419,22 +419,29 @@ function formatUtcDateKey(ms: number): string {
   return `${year}-${month}-${day}`;
 }
 
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return check.getUTCFullYear() === year && check.getUTCMonth() === month - 1 && check.getUTCDate() === day;
+}
+
+export function parseNotebookDay(value: string | undefined): string | null {
+  if (!value) return null;
+  const match = SHANGHAI_DATE_RE.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  return isValidCalendarDate(year, month, day) ? value : null;
+}
+
 // 仅接受东八区自然日 YYYY-MM-DD、严格带时区 ISO 8601、Date 或 epoch 毫秒，彻底杜绝宿主时区漂移
 export function toShanghaiDateKey(value: string | Date | number): string {
   if (typeof value === "string") {
-    const dateMatch = SHANGHAI_DATE_RE.exec(value);
-    if (dateMatch) {
-      const year = Number(dateMatch[1]);
-      const month = Number(dateMatch[2]);
-      const day = Number(dateMatch[3]);
-      if (month < 1 || month > 12 || day < 1 || day > 31) {
-        throw new RangeError(`Invalid calendar date: ${value}`);
-      }
-      const check = new Date(Date.UTC(year, month - 1, day));
-      if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) {
-        throw new RangeError(`Invalid calendar date: ${value}`);
-      }
-      return value;
+    if (SHANGHAI_DATE_RE.test(value)) {
+      const validDay = parseNotebookDay(value);
+      if (!validDay) throw new RangeError(`Invalid calendar date: ${value}`);
+      return validDay;
     }
     const instant = parseIsoTimestampParts(value, (msg) => new RangeError(msg), "timestamp");
     return formatUtcDateKey(instant.epochSec * 1000);
@@ -534,12 +541,18 @@ export function paginateNotebookEntries(
     size = 20,
     tag,
     view = "all",
+    day,
     id,
-  }: { page?: number; size?: number; tag?: string; view?: NotebookMediaView; id?: string } = {},
+  }: { page?: number; size?: number; tag?: string; view?: NotebookMediaView; day?: string; id?: string } = {},
 ): { data: NotebookEntry[]; pagination: NotebookPagination } {
   const filtered = id
     ? entries.filter((entry) => entry.id === id)
-    : entries.filter((entry) => matchesNotebookMediaView(entry, view) && (!tag || entry.tags.includes(tag)));
+    : entries.filter(
+        (entry) =>
+          matchesNotebookMediaView(entry, view) &&
+          (!tag || entry.tags.includes(tag)) &&
+          (!day || toShanghaiDateKey(entry.publishedAt) === day),
+      );
   const total = filtered.length;
   const totalPage = Math.max(1, Math.ceil(total / size));
   const start = (page - 1) * size;

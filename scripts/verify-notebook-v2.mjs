@@ -8,10 +8,14 @@ import vm from "node:vm";
 
 const require = createRequire(new URL("../apps/web/package.json", import.meta.url));
 const ts = require("typescript");
+const React = require("react");
+const { renderToStaticMarkup } = require("react-dom/server");
 const compilerOptions = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true };
 
-function loadTs(relPath, mocks = {}) {
-  const code = ts.transpileModule(readFileSync(new URL(relPath, import.meta.url), "utf8"), { compilerOptions }).outputText;
+function loadTs(relPath, mocks = {}, jsx = false, globals = {}) {
+  const code = ts.transpileModule(readFileSync(new URL(relPath, import.meta.url), "utf8"), {
+    compilerOptions: jsx ? { ...compilerOptions, jsx: ts.JsxEmit.ReactJSX } : compilerOptions,
+  }).outputText;
   const mod = { exports: {} };
   vm.runInNewContext(code, {
     module: mod,
@@ -30,6 +34,7 @@ function loadTs(relPath, mocks = {}) {
     clearTimeout,
     fetch: (...args) => globalThis.fetch(...args),
     require: (id) => (id in mocks ? mocks[id] : require(id)),
+    ...globals,
   });
   return mod.exports;
 }
@@ -111,7 +116,12 @@ assert.deepEqual(plain(notebook.countNotebookViews(viewEntries)), { all: 8, medi
 assert.deepEqual(plain(notebook.filterNotebookByView(viewEntries, "media").map((e) => e.id)), ["v-single", "v-strip", "v-grid2", "v-grid3", "v-grid4", "v-grid5"]);
 assert.deepEqual(plain(notebook.filterNotebookByView(viewEntries, "comic").map((e) => e.id)), ["v-strip", "v-grid4"]);
 assert.deepEqual(plain(notebook.paginateNotebookEntries(viewEntries, { view: "comic", tag: "复盘" }).data.map((e) => e.id)), ["v-strip", "v-grid4"]);
+assert.deepEqual(plain(notebook.paginateNotebookEntries(viewEntries, { view: "comic", day: "2026-11-29" }).data.map((e) => e.id)), ["v-grid4"]);
+assert.deepEqual(plain(notebook.paginateNotebookEntries(viewEntries, { day: "2026-12-01" }).data.map((e) => e.id)), ["v-single", "v-strip"]);
 assert.deepEqual(plain(notebook.paginateNotebookEntries(viewEntries, { view: "comic", id: "v-text" }).data.map((e) => e.id)), ["v-text"]);
+assert.equal(notebook.parseNotebookDay("2026-12-01"), "2026-12-01");
+assert.equal(notebook.parseNotebookDay("2026-02-30"), null);
+assert.equal(notebook.parseNotebookDay("2026-12-01T00:00:00+08:00"), null);
 
 // 3. Asia/Shanghai date-key determinism (reject naive timestamps) + nanosecond comparison + 14-day activity
 assert.equal(notebook.toShanghaiDateKey("2026-11-30"), "2026-11-30");
@@ -288,7 +298,216 @@ try {
   assert.equal(remBadHead.headers.get("cache-control"), "no-store");
   assert.deepEqual(readdirSync(remoteBadDir), [], "remote avatar hash mismatch must not persist cache or tmp files");
 
-  console.log(`PASS notebook v2 profile/comic-5img/TZ(${process.env.TZ ?? "system"})/nanosecond/avatar-allowlist-and-hash-mismatch`);
+  // 5. T07 UI components: direction C aside + direction B stream (with & without profile), zero hardcoded persona, lightbox gallery trigger
+  const zhMsgMod = loadTs("../apps/web/lib/i18n/msg.ts");
+  const zhMessages = loadTs("../apps/web/lib/i18n/messages/zh.ts", { "../msg": zhMsgMod }).default;
+  const { default: NotebookAvatar } = loadTs("../apps/web/components/notebook-avatar.tsx", { "../lib/notebook": notebook }, true);
+  const { default: NotebookAside } = loadTs(
+    "../apps/web/components/notebook-aside.tsx",
+    {
+      "lucide-react": { Rss: () => null },
+      "./locale-provider": { __esModule: true, default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children) },
+      "./notebook-avatar": { __esModule: true, default: NotebookAvatar },
+    },
+    true,
+  );
+  const { default: NotebookBody } = loadTs(
+    "../apps/web/components/notebook-body.tsx",
+    {
+      "../lib/notebook": notebook,
+      "./locale-provider": { __esModule: true, default: ({ href, children }) => React.createElement("a", { href }, children) },
+    },
+    true,
+  );
+  const lightboxMod = loadTs(
+    "../apps/web/components/image-lightbox.tsx",
+    {
+      "@base-ui/react/dialog": { Dialog: {} },
+      "lucide-react": { ChevronLeft: () => null, ChevronRight: () => null, X: () => null },
+      "./locale-provider": { useT: () => zhMessages },
+      "./image-lightbox.css": {},
+    },
+    true,
+  );
+  const mediaMod = loadTs(
+    "../apps/web/components/notebook-media.tsx",
+    {
+      "lucide-react": { ImageOff: () => null, Images: () => null },
+      "../lib/notebook": notebook,
+      "./image-lightbox": lightboxMod,
+      "./locale-provider": { useT: () => zhMessages },
+    },
+    true,
+  );
+  const listMod = loadTs(
+    "../apps/web/components/notebook-list.tsx",
+    {
+      "lucide-react": { Maximize2: () => null },
+      "next/navigation": { notFound: () => { throw new Error("NOT_FOUND"); }, unstable_rethrow: () => {} },
+      "../lib/date": dateMod,
+      "../lib/i18n/config": { htmlLang: () => "zh-CN" },
+      "../lib/i18n/server": { getLocale: async () => "zh", getT: async () => zhMessages },
+      "../lib/notebook": notebook,
+      "../lib/notebook-data": { loadNotebookIndex: async () => ({ version: 1, generatedAt: "2026-12-01T10:00:00+08:00", entries: [] }) },
+      "./image-lightbox": { __esModule: true, default: ({ children }) => React.createElement("div", null, children) },
+      "./list-filters": {
+        ActiveFilter: ({ label }) => React.createElement("p", null, label),
+        Pagination: () => null,
+        listHref: (base, filter, page) => {
+          const p = new URLSearchParams(filter);
+          if (page > 1) p.set("page", String(page));
+          const q = p.toString();
+          return q ? `${base}?${q}` : base;
+        },
+      },
+      "./load-error": { __esModule: true, default: () => null },
+      "./locale-provider": { __esModule: true, default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children) },
+      "./notebook-aside": { __esModule: true, default: NotebookAside },
+      "./notebook-avatar": { __esModule: true, default: NotebookAvatar },
+      "./notebook-body": { __esModule: true, default: NotebookBody },
+      "./notebook-copy-link": { __esModule: true, default: () => React.createElement("button", { type: "button" }, "复制直链") },
+      "./notebook-media": mediaMod,
+      "./details-sidebar.css": {},
+      "./notebook.css": {},
+    },
+    true,
+  );
+
+  const sampleProfile = {
+    name: "Sample Writer",
+    handle: "@sample_writer",
+    bio: "Notes from orbit.",
+    avatar: { path: "profile/avatar.webp", hash: "abcd1234", width: 256, height: 256 },
+  };
+  const asideWithProfile = renderToStaticMarkup(React.createElement(NotebookAside, {
+    profile: sampleProfile,
+    allTags: [{ name: "复盘", count: 2 }],
+    viewCounts: { all: 4, media: 3, comic: 1 },
+    activity: actDateStr,
+    activeView: "all",
+    href: listMod.notebookHref,
+    t: zhMessages.notebook,
+    clearFilterTitle: zhMessages.list.clearFilter,
+  }));
+  assert.ok(asideWithProfile.includes("/api/notebook/media/profile/avatar.webp?v=abcd1234"), "aside must render profile avatar via media proxy");
+  assert.ok(asideWithProfile.includes("Sample Writer") && asideWithProfile.includes("@sample_writer"), "aside must render profile name and handle");
+  assert.ok(asideWithProfile.includes("?view=media") && asideWithProfile.includes("?view=comic"), "aside must render media/comic view switches");
+  assert.ok(asideWithProfile.includes("?day=2026-11-29"), "aside 14d constellation must link lit day to ?day=YYYY-MM-DD");
+
+  const asideNoProfile = renderToStaticMarkup(React.createElement(NotebookAside, {
+    allTags: [],
+    viewCounts: { all: 0, media: 0, comic: 0 },
+    activity: notebook.computeNotebookActivity([], { endDate: "2026-12-02" }),
+    activeView: "all",
+    href: listMod.notebookHref,
+    t: zhMessages.notebook,
+    clearFilterTitle: zhMessages.list.clearFilter,
+  }));
+  assert.ok(!asideNoProfile.includes("<img") && !asideNoProfile.includes("notebook-profile-handle"), "aside without profile must omit avatar and handle");
+
+  const streamWithProfile = renderToStaticMarkup(await listMod.NotebookStream({
+    entries: [viewEntries[5]],
+    profile: sampleProfile,
+    referenceYear: "2026",
+  }));
+  assert.ok(streamWithProfile.includes("data-has-avatar") && streamWithProfile.includes('data-lightbox-open="0"'), "stream card must render avatar column and gallery trigger");
+  assert.ok(streamWithProfile.includes("4 张图") && streamWithProfile.includes("Sample Writer") && streamWithProfile.includes("@sample_writer"));
+
+  const streamNoProfile = renderToStaticMarkup(await listMod.NotebookStream({
+    entries: [viewEntries[0]],
+    referenceYear: "2026",
+  }));
+  assert.ok(!streamNoProfile.includes("data-has-avatar") && !streamNoProfile.includes("notebook-handle"), "stream card without profile must collapse avatar column");
+
+  for (const rel of ["../apps/web/components/notebook-aside.tsx", "../apps/web/components/notebook-avatar.tsx", "../apps/web/components/notebook-list.tsx", "../apps/web/components/notebook-copy-link.tsx"]) {
+    const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+    assert.ok(!/久遠\s*真|@kuonshin/i.test(src), `${rel} must never hardcode persona name or handle`);
+  }
+  const lightboxSrc = readFileSync(new URL("../apps/web/components/image-lightbox.tsx", import.meta.url), "utf8");
+  assert.ok(
+    lightboxSrc.includes("[data-lightbox-open]") &&
+      lightboxSrc.includes(".lightbox-count") &&
+      lightboxSrc.includes("img.complete && img.naturalWidth === 0") &&
+      lightboxSrc.includes("onError={() => notifyLightboxImageError(image.src)}") &&
+      lightboxSrc.includes("key={image.id}") &&
+      lightboxSrc.includes("[activeImageId]"),
+    "image-lightbox.tsx must key <img> by stable image.id and only reset scrollTop when activeImageId changes",
+  );
+
+  // Async image failure while lightbox is already open: prune failed item, preserve stable id & scroll without remount, close when empty
+  const mockWindowLightbox = loadTs(
+    "../apps/web/components/image-lightbox.tsx",
+    {
+      "@base-ui/react/dialog": { Dialog: {} },
+      "lucide-react": { ChevronLeft: () => null, ChevronRight: () => null, X: () => null },
+      "./locale-provider": { useT: () => zhMessages },
+      "./image-lightbox.css": {},
+    },
+    true,
+    { window: { location: { href: "http://127.0.0.1:2323/notebook" } } },
+  );
+  const itemA = { id: "0:http://127.0.0.1:2323/api/notebook/media/a/1.webp?v=1111aaaa", src: "http://127.0.0.1:2323/api/notebook/media/a/1.webp?v=1111aaaa", alt: "1", explicitTall: false, tall: false };
+  const itemB = { id: "1:http://127.0.0.1:2323/api/notebook/media/a/2.webp?v=2222bbbb", src: "http://127.0.0.1:2323/api/notebook/media/a/2.webp?v=2222bbbb", alt: "2", explicitTall: false, tall: true };
+  const itemC = { id: "2:http://127.0.0.1:2323/api/notebook/media/a/3.webp?v=3333cccc", src: "http://127.0.0.1:2323/api/notebook/media/a/3.webp?v=3333cccc", alt: "3", explicitTall: false, tall: false };
+  const afterSecondFails = mockWindowLightbox.pruneLightboxImage({ images: [itemA, itemB], index: 0 }, "/api/notebook/media/a/2.webp?v=2222bbbb");
+  assert.deepEqual(plain(afterSecondFails), { images: [itemA], index: 0 }, "when 2nd image fails asynchronously (relative src matching absolute), lightbox updates to 1/1");
+  assert.equal(afterSecondFails.images[afterSecondFails.index].id, itemA.id, "subsequent failure must keep active image stable id unchanged");
+  assert.equal(mockWindowLightbox.pruneLightboxImage(afterSecondFails, itemA.src), null, "when last remaining image fails, lightbox returns null to close");
+  const keepSecondWhenFirstFails = mockWindowLightbox.pruneLightboxImage({ images: [itemA, itemB], index: 1 }, "/api/notebook/media/a/1.webp?v=1111aaaa");
+  assert.deepEqual(plain(keepSecondWhenFirstFails), { images: [itemB], index: 0 }, "when viewing 2/2 and 1st image fails, active image stays B at index 0 (1/1)");
+  assert.equal(keepSecondWhenFirstFails.images[keepSecondWhenFirstFails.index].id, itemB.id, "preceding failure must keep active image stable id unchanged to avoid remount/scroll reset");
+  const clampCurrentFail = mockWindowLightbox.pruneLightboxImage({ images: [itemA, itemB, itemC], index: 1 }, itemB.src);
+  assert.deepEqual(plain(clampCurrentFail), { images: [itemA, itemC], index: 1 }, "when active middle image fails, index clamps to adjacent valid image C");
+  assert.equal(clampCurrentFail.images[clampCurrentFail.index].id, itemC.id, "when active image itself fails, active id transitions to adjacent valid image C");
+  const receivedErrors = [];
+  const unsubscribe = mockWindowLightbox.subscribeLightboxImageError((src) => receivedErrors.push(src));
+  mockWindowLightbox.notifyLightboxImageError("/api/notebook/media/a/2.webp?v=2222bbbb");
+  unsubscribe();
+  mockWindowLightbox.notifyLightboxImageError(itemA.src);
+  assert.deepEqual(receivedErrors, [itemB.src], "lightbox error subscription must normalize relative src to absolute and stop after unsubscribe");
+
+  // Failed-image coordination: partial failure decrements button count to match zoomable items; total failure hides button
+  const makeMediaWithInitialFailed = (initialFailed) =>
+    loadTs(
+      "../apps/web/components/notebook-media.tsx",
+      {
+        react: {
+          ...React,
+          useState: (init) => (typeof init === "object" && init !== null && !Array.isArray(init) && Object.keys(init).length === 0 ? [initialFailed, () => {}] : React.useState(init)),
+        },
+        "lucide-react": { ImageOff: () => null, Images: () => null },
+        "../lib/notebook": notebook,
+        "./image-lightbox": lightboxMod,
+        "./locale-provider": { useT: () => zhMessages },
+      },
+      true,
+    );
+  const threeImgs = [img(21), img(22), img(23)];
+  const renderMediaWithBtn = (mod) =>
+    renderToStaticMarkup(
+      React.createElement(
+        mod.NotebookEntryMediaScope,
+        null,
+        React.createElement(mod.default, { images: threeImgs }),
+        React.createElement(mod.NotebookGalleryButton, { total: threeImgs.length }),
+      ),
+    );
+  const partialHtml = renderMediaWithBtn(makeMediaWithInitialFailed({ 0: true }));
+  assert.equal((partialHtml.match(/class="notebook-zoom"/g) ?? []).length, 2, "partial failure must render only 2 zoomable buttons");
+  assert.equal((partialHtml.match(/class="notebook-media-error"/g) ?? []).length, 1, "partial failure must render 1 error placeholder");
+  assert.ok(partialHtml.includes("2 张图") && partialHtml.includes("查看全部 2 张配图"), "gallery button count must match remaining 2 available images");
+  const allFailHtml = renderMediaWithBtn(makeMediaWithInitialFailed({ 0: true, 1: true, 2: true }));
+  assert.equal((allFailHtml.match(/class="notebook-zoom"/g) ?? []).length, 0, "total failure must render 0 zoomable buttons");
+  assert.ok(!allFailHtml.includes('data-lightbox-open="0"'), "total failure must hide gallery button instead of rendering inert trigger");
+
+  // CSS guards: 4px grid (no 2px gap), high-contrast selected view count (no opacity attenuation), long-tag overflow protection
+  const nbCss = readFileSync(new URL("../apps/web/components/notebook.css", import.meta.url), "utf8");
+  assert.ok(!/\bgap:\s*2px\b/.test(nbCss), "notebook.css must adhere to 4px grid (no 2px gap)");
+  assert.ok(!/\.notebook-view-count\s*\{[^}]*opacity:/s.test(nbCss), "selected view count must not attenuate contrast via opacity");
+  assert.ok(/\.notebook-entry-tag\s*\{[^}]*max-width:\s*100%[^}]*text-overflow:\s*ellipsis/s.test(nbCss), "entry tags must guard 101-char overflow");
+  assert.ok(/\.notebook-active-filters\s+\.active-filter\s*\{[^}]*max-width:\s*100%/s.test(nbCss), "ActiveFilter must guard long-tag overflow");
+
+  console.log(`PASS notebook v2 profile/comic-5img/TZ(${process.env.TZ ?? "system"})/nanosecond/avatar-allowlist-and-hash-mismatch/ui-v2`);
 } finally {
   globalThis.fetch = savedFetch;
   for (const key of envKeys) {
