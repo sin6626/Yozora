@@ -363,6 +363,7 @@ try {
     "../apps/web/components/notebook-workspace.tsx",
     {
       "lucide-react": { Maximize2: () => null, Minimize2: () => null, X: () => null },
+      "../lib/address-typing": { realHref: () => "http://127.0.0.1:2323/notebook" },
       "../lib/i18n/config": i18nConfigMock,
       "../lib/notebook": notebook,
       "./image-lightbox": { __esModule: true, default: ({ children }) => React.createElement("div", null, children) },

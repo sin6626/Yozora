@@ -2,6 +2,7 @@
 
 import { Maximize2, Minimize2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { realHref } from "../lib/address-typing";
 import { localizeHref } from "../lib/i18n/config";
 import {
   notebookHref,
@@ -29,6 +30,9 @@ export type NotebookClientEntry = Omit<NotebookEntry, "content">;
 function sameFilter(a: NotebookFilterState, b: NotebookFilterState): boolean {
   return a.view === b.view && a.tag === b.tag && a.day === b.day && a.id === b.id && a.page === b.page;
 }
+
+// 当前页面的真实地址：从别的页面进来的约 0.4 秒里地址栏在播「删旧打新」，location 读到的是中间帧
+const currentUrl = () => new URL(realHref(), window.location.origin);
 
 // 同路由换筛选时 Next 会在过渡里同步地址，React 随之起一次整页视图过渡（页面内容其实没变）。
 // 先在 <html> 上做标记：notebook.css 让这次过渡不播 page-leave / page-enter，page-transition.tsx 在过渡就绪时跳过并清掉标记。
@@ -149,9 +153,10 @@ export default function NotebookWorkspace({
 
   useEffect(() => {
     const syncFromLocation = (event?: PopStateEvent) => {
-      if (!/(?:^|\/)notebook$/.test(window.location.pathname)) return;
+      const url = currentUrl();
+      if (!/(?:^|\/)notebook$/.test(url.pathname)) return;
       if (event?.type === "popstate") markShallowNavigation();
-      const next = parseNotebookSearch(window.location.search, validIds);
+      const next = parseNotebookSearch(url.search, validIds);
       setFilter((current) => (sameFilter(current, next) ? current : next));
     };
 
@@ -177,6 +182,9 @@ export default function NotebookWorkspace({
     window.history.replaceState = patchedNotebookReplace;
 
     window.addEventListener("popstate", syncFromLocation);
+    // 挂载时（含 Next 用 <Activity> 藏起再显示本页）按真实地址对齐一次：从别的页面点「小本子」回来时，
+    // Activity 保留着离开前的筛选，而服务端初始筛选与上次相同不会触发同步，地址已是 /notebook 右侧却还是旧筛选
+    syncFromLocation();
     return () => {
       window.removeEventListener("popstate", syncFromLocation);
       if (window.history.pushState === patchedNotebookPush) {
@@ -233,7 +241,8 @@ export default function NotebookWorkspace({
       }
 
       const targetPath = localizeHref(notebookHref(next), locale);
-      const currentPath = `${window.location.pathname}${window.location.search}`;
+      const here = currentUrl();
+      const currentPath = `${here.pathname}${here.search}`;
       if (targetPath !== currentPath) {
         // Next 官方浅路由：state 传 null，由 App Router 的 pushState 补丁复制 __NA 并同步内部 canonicalUrl。
         // 若把带 __NA 的 history.state 原样传回，Next 会当成自己的跳转直接放行、不更新 canonicalUrl，

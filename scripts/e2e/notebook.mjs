@@ -781,6 +781,26 @@ try {
   assert.equal(afterTopNav.allCurrent, "page", "点顶栏「小本子」后左侧「全部」应恢复激活态");
   assert.equal(afterTopNav.sameAside, true, "点顶栏「小本子」清空筛选时左侧栏 DOM 实例不应重建");
 
+  // 7f. 跨页往返：切「图文」→ 站内去 /posts → 点顶栏「小本子」回来。Next 用 <Activity> 留着离开前的筛选，必须按真实地址对齐回「全部」
+  await browser.evaluate(`document.querySelector('.notebook-view-btn[href*="view=media"]').click()`);
+  await waitForUrl(browser, "() => location.search.includes('view=media')");
+  await sleep(250);
+  for (const href of ["/posts", "/notebook"]) {
+    await browser.evaluate(`document.querySelector('.navigation-List a[href="${href}"]').click()`);
+    await waitForUrl(browser, `() => location.pathname === "${href}" && location.search === ""`, 8000);
+    await sleep(600);
+  }
+  const roundTrip = `({
+    search: location.search,
+    count: [...document.querySelectorAll(".notebook-entry")].filter((el) => el.checkVisibility()).length,
+    allCurrent: document.querySelector('.notebook-view-btn[href="/notebook"]')?.getAttribute("aria-current") ?? null,
+  })`;
+  const expectAll = { search: "", count: 6, allCurrent: "page" };
+  assert.deepEqual(await browser.evaluate(roundTrip), expectAll, "从 /posts 点顶栏「小本子」回来，右侧必须是全部 6 条且左栏高亮「全部」");
+  await browser.evaluate("window.next.router.refresh()");
+  await sleep(1500);
+  assert.deepEqual(await browser.evaluate(roundTrip), expectAll, "往返后 router.refresh() 仍须保持全部 6 条");
+
   // 8. 深色（显式校验 theme === "dark" + 三色板）与真实浅色重载 × 4 视口（1920×991 / 1024×768 / 402×874 / 375×812）
   const expectedWithProfileImgs = 19; // 1 左栏头像 + 6 卡片头像 + 12 配图
   for (const [w, h, query, expectTwoCol] of [
