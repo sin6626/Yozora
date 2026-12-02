@@ -362,7 +362,7 @@ try {
   const { default: NotebookWorkspace } = loadTs(
     "../apps/web/components/notebook-workspace.tsx",
     {
-      "lucide-react": { Maximize2: () => null, X: () => null },
+      "lucide-react": { Maximize2: () => null, Minimize2: () => null, X: () => null },
       "../lib/i18n/config": i18nConfigMock,
       "../lib/notebook": notebook,
       "./image-lightbox": { __esModule: true, default: ({ children }) => React.createElement("div", null, children) },
@@ -658,8 +658,17 @@ try {
   assert.ok(!/\.notebook-view-switch\s*\{[^}]*background:\s*var\(--muted\)/s.test(asideCss), "content view switch must not use boxed muted pill container");
   assert.ok(!/\.notebook-sky-cell\s*\{[^}]*border:\s*1px/s.test(asideCss), "14-day star cells must not draw square box borders");
   assert.ok(!/\.notebook-sky-cell\[data-comic\]::after\s*\{[^}]*background:/s.test(asideCss), "lit star cells must share unified starlight hue regardless of entry type");
-  assert.ok(asideCss.includes(".notebook-tag-focus") && asideCss.includes(".notebook-view-hover") && asideCss.includes(".notebook-sky-focus") && nbCss.includes(".notebook-act-hover"), "GPU gliding focus indicators must be styled across aside and action row");
-  assert.ok(asideCss.includes('.notebook-view-bar[data-gliding="true"]') && asideCss.includes('.notebook-tag-bar[data-gliding="true"]') && asideCss.includes("transition: none !important"), "reduced-motion media query must override [data-gliding=true] specificity");
+  assert.ok(
+    [".notebook-view-active", ".notebook-view-hover", ".notebook-sky-active", ".notebook-sky-hover", ".notebook-tag-active", ".notebook-tag-hover"].every((sel) => asideCss.includes(sel)) &&
+      nbCss.includes(".notebook-act-hover"),
+    "aside and action row must style shared active/hover gliding indicators",
+  );
+  assert.ok(!/notebook-(view|tag)-bar/.test(asideCss), "content view and tag index must not mix underline/side bars with pill indicators");
+  assert.ok(/\.notebook-view-btn\s*\{[^}]*align-items:\s*center/s.test(asideCss), "view buttons must center text vertically so the hover pill matches the label");
+  // 共享背板：默认透明、靠 data-shown 淡入，data-gliding 才过渡位移；减少动态效果时一律 0s
+  assert.ok(/\.notebook-glide\s*\{[^}]*opacity:\s*0/s.test(nbCss) && nbCss.includes(".notebook-glide[data-shown]"), "glide indicators must stay mounted and fade via data-shown");
+  const reducedBlock = nbCss.slice(nbCss.lastIndexOf("@media (prefers-reduced-motion: reduce)"));
+  assert.ok(reducedBlock.includes(".notebook-glide[data-gliding]") && reducedBlock.includes("transition: none !important"), "reduced-motion media query must override [data-gliding] specificity");
   assert.ok(/\.notebook-entry-tag\s*\{[^}]*max-width:\s*100%[^}]*text-overflow:\s*ellipsis/s.test(nbCss), "entry tags must guard 101-char overflow");
   assert.ok(/\.notebook-active-filters\s+\.active-filter\s*\{[^}]*max-width:\s*100%/s.test(nbCss), "ActiveFilter must guard long-tag overflow");
 

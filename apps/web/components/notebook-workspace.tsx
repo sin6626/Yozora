@@ -1,7 +1,7 @@
 "use client";
 
-import { Maximize2, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { Maximize2, Minimize2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { localizeHref } from "../lib/i18n/config";
 import {
   notebookHref,
@@ -19,20 +19,12 @@ import { useLocale, useT } from "./locale-provider";
 import NotebookAside from "./notebook-aside";
 import NotebookAvatar from "./notebook-avatar";
 import NotebookCopyLink from "./notebook-copy-link";
-import { isPlainLeftClick, useGlidingIndicator, type GlideRect } from "./notebook-glide";
+import { glideProps, isPlainLeftClick, useGlidingIndicator } from "./notebook-glide";
 import NotebookMedia, { NotebookEntryMediaScope, NotebookGalleryButton } from "./notebook-media";
 
 const PAGE_SIZE = 20;
 
 export type NotebookClientEntry = Omit<NotebookEntry, "content">;
-
-function glideBoxStyle(rect: GlideRect): CSSProperties {
-  return {
-    transform: `translate3d(${rect.x}px, ${rect.y}px, 0)`,
-    width: `${rect.width}px`,
-    height: `${rect.height}px`,
-  };
-}
 
 function sameFilter(a: NotebookFilterState, b: NotebookFilterState): boolean {
   return a.view === b.view && a.tag === b.tag && a.day === b.day && a.id === b.id && a.page === b.page;
@@ -61,7 +53,7 @@ function NotebookActionRow({
 }) {
   const locale = useLocale();
   const { notebook: t } = useT();
-  const glide = useGlidingIndicator<HTMLDivElement>({ activeKey: null, returnToActive: false });
+  const glide = useGlidingIndicator<HTMLDivElement>({ activeKey: null });
   const singleTarget: NotebookFilterState = isSingle
     ? { view: "all", page: 1 }
     : { view: "all", id: entryId, page: 1 };
@@ -69,14 +61,7 @@ function NotebookActionRow({
 
   return (
     <div className="notebook-entry-actions" {...glide.bindContainer()}>
-      {glide.focus && (
-        <span
-          className="notebook-act-hover"
-          aria-hidden="true"
-          data-gliding={glide.focus.gliding ? "true" : undefined}
-          style={glideBoxStyle(glide.focus.rect)}
-        />
-      )}
+      <span className="notebook-glide notebook-act-hover" {...glideProps(glide.hover)} />
       {imageCount > 0 && (
         <span className="notebook-act-slot" {...glide.bindItem("gallery")}>
           <NotebookGalleryButton total={imageCount} />
@@ -96,7 +81,7 @@ function NotebookActionRow({
         {...glide.bindItem("single")}
       >
         <span className="notebook-act-icon" aria-hidden="true">
-          <Maximize2 size={14} strokeWidth={1.5} />
+          {isSingle ? <Minimize2 size={14} strokeWidth={1.5} /> : <Maximize2 size={14} strokeWidth={1.5} />}
         </span>
         <span>{isSingle ? t.backAll : t.singleShort}</span>
       </a>
@@ -130,7 +115,6 @@ export default function NotebookWorkspace({
   const locale = useLocale();
   const { notebook: t, list } = useT();
   const [filter, setFilter] = useState<NotebookFilterState>(initialFilter);
-  const [switchSeq, setSwitchSeq] = useState(0);
   const initialKey = filterKeyOf(initialFilter);
   const [syncedInitialKey, setSyncedInitialKey] = useState(initialKey);
   const streamTopRef = useRef<HTMLDivElement | null>(null);
@@ -143,21 +127,21 @@ export default function NotebookWorkspace({
   // 真实跨页导航回到 /notebook 时同步服务端初始筛选，不卸载左栏
   if (syncedInitialKey !== initialKey) {
     setSyncedInitialKey(initialKey);
-    if (!sameFilter(filter, initialFilter)) {
-      setFilter(initialFilter);
-      setSwitchSeq((seq) => seq + 1);
-    }
+    if (!sameFilter(filter, initialFilter)) setFilter(initialFilter);
   }
+
+  // 每换一次筛选计一次数，用来交替右侧落定动画与键盘焦点落点。由筛选结果在渲染期推导，
+  // 不在 setFilter 的更新函数里再 setState（开发模式严格模式会把更新函数跑两遍，计数会一次加 2）
+  const filterKey = filterKeyOf(filter);
+  const [switchState, setSwitchState] = useState({ key: filterKey, seq: 0 });
+  if (switchState.key !== filterKey) setSwitchState({ key: filterKey, seq: switchState.seq + 1 });
+  const switchSeq = switchState.seq;
 
   useEffect(() => {
     const syncFromLocation = () => {
       if (!/(?:^|\/)notebook$/.test(window.location.pathname)) return;
       const next = parseNotebookSearch(window.location.search, validIds);
-      setFilter((current) => {
-        if (sameFilter(current, next)) return current;
-        setSwitchSeq((seq) => seq + 1);
-        return next;
-      });
+      setFilter((current) => (sameFilter(current, next) ? current : next));
     };
 
     const scheduleExternalSync = () => {
@@ -249,11 +233,7 @@ export default function NotebookWorkspace({
         }
       }
 
-      setFilter((current) => {
-        if (sameFilter(current, next)) return current;
-        setSwitchSeq((seq) => seq + 1);
-        return next;
-      });
+      setFilter((current) => (sameFilter(current, next) ? current : next));
 
       // 翻页或单条切入时，如页面已大幅下滚则温和回到主内容顶栏，保持阅读焦点自然
       const topEl = streamTopRef.current;
@@ -305,7 +285,8 @@ export default function NotebookWorkspace({
 
   const viewLabel = effectiveView === "media" ? t.viewMedia : effectiveView === "comic" ? t.viewComic : t.allEntries;
   const activeFilterCount = Number(Boolean(effectiveDay)) + Number(Boolean(activeTag)) + Number(effectiveView !== "all");
-  const hasFilters = Boolean(entryId || activeFilterCount > 0);
+  // 视图已经写在标题里，左栏也高亮着，不再重复成一枚筛选片；只为日期、标签出筛选片
+  const hasFilterChips = !entryId && Boolean(effectiveDay || activeTag);
   const hasAvatar = Boolean(profile?.avatar);
 
   const pageTarget = (number: number): NotebookFilterState => ({
@@ -352,31 +333,21 @@ export default function NotebookWorkspace({
           <h2 className="notebook-topbar-title" ref={topbarTitleRef} tabIndex={-1}>
             {entryId ? t.singleEntry : viewLabel}
           </h2>
-          <span className="notebook-topbar-count notebook-tnum">
-            {entryId ? t.singleEntry : t.showing(pagination.total, allEntries.length)}
-          </span>
+          {/* 单条模式的「返回全部」就在卡片底行，这里不再重复 */}
+          {!entryId && (
+            <span className="notebook-topbar-count notebook-tnum">{t.showing(pagination.total, allEntries.length)}</span>
+          )}
         </div>
 
-        {hasFilters && (
+        {hasFilterChips && (
           <div className="notebook-active-filters">
-            {entryId && renderActiveFilter("single", t.singleEntry, { view: "all", page: 1 })}
-            {!entryId &&
-              effectiveView !== "all" &&
-              renderActiveFilter("view", `${t.viewPrefix}${viewLabel}`, {
-                view: "all",
-                tag: activeTag,
-                day: effectiveDay,
-                page: 1,
-              })}
-            {!entryId &&
-              effectiveDay &&
+            {effectiveDay &&
               renderActiveFilter("day", `${t.dayPrefix}${effectiveDay}`, {
                 view: effectiveView,
                 tag: activeTag,
                 page: 1,
               })}
-            {!entryId &&
-              activeTag &&
+            {activeTag &&
               renderActiveFilter(
                 "tag",
                 <>
@@ -385,7 +356,7 @@ export default function NotebookWorkspace({
                 </>,
                 { view: effectiveView, day: effectiveDay, page: 1 },
               )}
-            {!entryId && activeFilterCount > 1 && (
+            {activeFilterCount > 1 && (
               <a
                 href={localizeHref("/notebook", locale)}
                 className="notebook-clear-all"

@@ -9,6 +9,38 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 共享滑动背板（notebook-glide.ts）：常驻 DOM，data-shown 控制淡入淡出；
+   data-gliding 才对位移与尺寸做过渡，所以第一次出现只会原地淡入，不会飞进来 */
+.notebook-glide {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition: opacity 150ms ease;
+}
+
+.notebook-glide[data-shown] {
+  opacity: 1;
+}
+
+.notebook-glide[data-gliding] {
+  transition:
+    transform 200ms var(--ease-out),
+    width 200ms var(--ease-out),
+    height 200ms var(--ease-out),
+    opacity 150ms ease;
+}
+
+/* 选中背板在页面打开时直接落位（接替服务端渲染的选中样式），不淡入 */
+.notebook-view-active:not([data-gliding]),
+.notebook-sky-active:not([data-gliding]),
+.notebook-tag-active:not([data-gliding]) {
+  transition: none;
+}
+
 .notebook-shell {
   display: grid;
   grid-template-columns: 16rem minmax(0, 1fr);
@@ -130,30 +162,28 @@
   min-width: 0;
 }
 
+/* 右侧换内容：从略淡、低 6px 处轻轻落定。两个同样的关键帧交替使用，才能每次切换都重播；
+   只填充起始帧（backwards），播完不留 transform，避免给图片灯箱等子元素造成新的包含块 */
 @keyframes notebook-stage-in-a {
   from {
-    opacity: 0.56;
-  }
-  to {
-    opacity: 1;
+    opacity: 0.4;
+    translate: 0 6px;
   }
 }
 
 @keyframes notebook-stage-in-b {
   from {
-    opacity: 0.56;
-  }
-  to {
-    opacity: 1;
+    opacity: 0.4;
+    translate: 0 6px;
   }
 }
 
 .notebook-stage[data-switch="a"] {
-  animation: notebook-stage-in-a 160ms var(--ease-out) both;
+  animation: notebook-stage-in-a 180ms var(--ease-out) backwards;
 }
 
 .notebook-stage[data-switch="b"] {
-  animation: notebook-stage-in-b 160ms var(--ease-out) both;
+  animation: notebook-stage-in-b 180ms var(--ease-out) backwards;
 }
 
 .notebook-stream {
@@ -453,14 +483,15 @@
   padding-top: var(--space-1);
 }
 
+/* 标签与操作按钮自带水平内边距，外层用负边距抵消，让文字与正文左右边缘对齐 */
 .notebook-entry-tags {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
-  max-width: 100%;
-  margin: 0;
+  max-width: calc(100% + var(--space-2));
+  margin: 0 0 0 calc(var(--space-2) * -1);
   padding: 0;
   list-style: none;
 }
@@ -508,6 +539,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
+  margin-right: calc(var(--space-2) * -1);
   margin-left: auto;
 }
 
@@ -516,23 +548,8 @@
 }
 
 .notebook-act-hover {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 0;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--foreground) 6%, transparent);
-  pointer-events: none;
-  will-change: transform, width, height;
-  transition: opacity var(--duration-fast) ease;
-}
-
-.notebook-act-hover[data-gliding="true"] {
-  transition:
-    transform 200ms var(--ease-out),
-    width 200ms var(--ease-out),
-    height 200ms var(--ease-out),
-    opacity var(--duration-fast) ease;
 }
 
 .notebook-act-btn {
@@ -613,8 +630,8 @@
   .notebook-zoom,
   .notebook-image,
   .notebook-entry-tag,
-  .notebook-act-hover,
-  .notebook-act-hover[data-gliding="true"],
+  .notebook-glide,
+  .notebook-glide[data-gliding],
   .notebook-act-btn {
     transition: none !important;
   }

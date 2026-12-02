@@ -1,7 +1,7 @@
 "use client";
 
 import { Rss } from "lucide-react";
-import type { CSSProperties, MouseEvent } from "react";
+import type { MouseEvent } from "react";
 import { localizeHref } from "../lib/i18n/config";
 import type { Messages } from "../lib/i18n/messages/zh";
 import type {
@@ -12,7 +12,7 @@ import type {
 } from "../lib/notebook";
 import { useLocale } from "./locale-provider";
 import NotebookAvatar from "./notebook-avatar";
-import { isPlainLeftClick, useGlidingIndicator, type GlideRect } from "./notebook-glide";
+import { glideProps, isPlainLeftClick, useGlidingIndicator } from "./notebook-glide";
 import "./notebook-aside.css";
 
 const ALL_TAG_KEY = "all";
@@ -25,22 +25,6 @@ type NotebookHrefFn = (params: {
   id?: string;
   page?: number;
 }) => string;
-
-function glideBoxStyle(rect: GlideRect): CSSProperties {
-  return {
-    transform: `translate3d(${rect.x}px, ${rect.y}px, 0)`,
-    width: `${rect.width}px`,
-    height: `${rect.height}px`,
-  };
-}
-
-function glideCenterStyle(rect: GlideRect): CSSProperties {
-  const cx = Math.round((rect.x + rect.width / 2) * 100) / 100;
-  const cy = Math.round((rect.y + rect.height / 2) * 100) / 100;
-  return {
-    transform: `translate3d(${cx}px, ${cy}px, 0)`,
-  };
-}
 
 // 方向 C 左侧吸顶星图档案栏：筛选切换期间 DOM 实例恒定不重绘，视图/星点/标签均配 GPU 焦点悬浮动效
 export default function NotebookAside({
@@ -81,20 +65,17 @@ export default function NotebookAside({
   const activeDayKey = entryId ? null : activeDay ?? null;
   const activeTagKey = entryId ? null : activeTag !== undefined ? tagItemKey(activeTag) : ALL_TAG_KEY;
 
-  const viewGlide = useGlidingIndicator<HTMLElement>({
-    activeKey: activeViewKey,
-    returnToActive: false,
-  });
+  const viewGlide = useGlidingIndicator<HTMLElement>({ activeKey: activeViewKey });
   const skyGlide = useGlidingIndicator<HTMLDivElement>({
     activeKey: activeDayKey,
-    returnToActive: true,
     layoutDeps: `${activity.days.length}:${activity.activeDays}`,
   });
   const tagGlide = useGlidingIndicator<HTMLElement>({
     activeKey: activeTagKey,
-    returnToActive: true,
     layoutDeps: `${allTags.length}`,
   });
+  const firstDay = activity.days[0]?.date;
+  const lastDay = activity.days.at(-1)?.date;
 
   const inspectedDayKey = skyGlide.hoveredKey ?? activeDayKey;
   const inspectedDay = inspectedDayKey
@@ -125,9 +106,9 @@ export default function NotebookAside({
               </p>
             )}
           </div>
-          <a className="notebook-rss-link notebook-rss-compact" href="/notebook/feed.xml" aria-label={t.rssLabel}>
+          <a className="notebook-rss-link" href="/notebook/feed.xml" aria-label={t.rssLabel}>
             <span className="notebook-icon-box" aria-hidden="true">
-              <Rss size={15} strokeWidth={1.5} />
+              <Rss size={14} strokeWidth={1.5} />
             </span>
             <span>{t.rss}</span>
           </a>
@@ -137,29 +118,6 @@ export default function NotebookAside({
           {profile?.bio ?? t.note}
         </p>
 
-        <div className="notebook-profile-foot">
-          <dl className="notebook-stats">
-            <div className="notebook-stat">
-              <dt>{t.statsEntries}</dt>
-              <dd className="notebook-tnum">{viewCounts.all}</dd>
-            </div>
-            <div className="notebook-stat">
-              <dt>{t.statsMedia}</dt>
-              <dd className="notebook-tnum">{viewCounts.media}</dd>
-            </div>
-            <div className="notebook-stat">
-              <dt>{t.statsComic}</dt>
-              <dd className="notebook-tnum">{viewCounts.comic}</dd>
-            </div>
-          </dl>
-
-          <a className="notebook-rss-link notebook-rss-wide" href="/notebook/feed.xml" aria-label={t.rssLabel}>
-            <span className="notebook-icon-box" aria-hidden="true">
-              <Rss size={14} strokeWidth={1.5} />
-            </span>
-            <span>{t.rss}</span>
-          </a>
-        </div>
       </section>
 
       <section className="notebook-aside-section">
@@ -169,28 +127,11 @@ export default function NotebookAside({
         <nav
           className="notebook-view-switch"
           aria-label={t.viewLabel}
-          data-glide-ready={viewGlide.active ? "" : undefined}
+          data-glide-ready={viewGlide.ready ? "" : undefined}
           {...viewGlide.bindContainer()}
         >
-          {viewGlide.focus && (
-            <span
-              className="notebook-view-hover"
-              aria-hidden="true"
-              data-gliding={viewGlide.focus.gliding ? "true" : undefined}
-              style={glideBoxStyle(viewGlide.focus.rect)}
-            />
-          )}
-          {viewGlide.active && (
-            <span
-              className="notebook-view-bar"
-              aria-hidden="true"
-              data-gliding={viewGlide.active.gliding ? "true" : undefined}
-              style={{
-                transform: `translate3d(${viewGlide.active.rect.x}px, 0, 0)`,
-                width: `${viewGlide.active.rect.width}px`,
-              }}
-            />
-          )}
+          <span className="notebook-glide notebook-view-hover" {...glideProps(viewGlide.hover)} />
+          <span className="notebook-glide notebook-view-active" {...glideProps(viewGlide.active)} />
           {views.map((item) => {
             const selected = !entryId && activeView === item.key;
             const nextState: NotebookFilterState = {
@@ -233,17 +174,11 @@ export default function NotebookAside({
           className="notebook-sky-grid"
           role="group"
           aria-label={t.activityLabel}
+          data-glide-ready={skyGlide.ready ? "" : undefined}
           {...skyGlide.bindContainer()}
         >
-          {skyGlide.focus && (
-            <span
-              className="notebook-sky-focus"
-              aria-hidden="true"
-              data-mode={skyGlide.focus.mode}
-              data-gliding={skyGlide.focus.gliding ? "true" : undefined}
-              style={glideCenterStyle(skyGlide.focus.rect)}
-            />
-          )}
+          <span className="notebook-glide notebook-sky-active" {...glideProps(skyGlide.active, "dot")} />
+          <span className="notebook-glide notebook-sky-hover" {...glideProps(skyGlide.hover, "dot")} />
           {activity.days.map((day) => {
             if (day.count === 0) {
               return (
@@ -282,6 +217,12 @@ export default function NotebookAside({
             );
           })}
         </div>
+        {firstDay && lastDay && (
+          <p className="notebook-sky-axis notebook-tnum" aria-hidden="true">
+            <span>{firstDay.slice(5)}</span>
+            <span>{lastDay.slice(5)}</span>
+          </p>
+        )}
       </section>
 
       {allTags.length > 0 && (
@@ -293,26 +234,11 @@ export default function NotebookAside({
           <nav
             className="notebook-tags"
             aria-label={t.tagsLabel}
-            data-glide-ready={tagGlide.active ? "" : undefined}
+            data-glide-ready={tagGlide.ready ? "" : undefined}
             {...tagGlide.bindContainer()}
           >
-            {tagGlide.focus && (
-              <span
-                className="notebook-tag-focus"
-                aria-hidden="true"
-                data-mode={tagGlide.focus.mode}
-                data-gliding={tagGlide.focus.gliding ? "true" : undefined}
-                style={glideBoxStyle(tagGlide.focus.rect)}
-              />
-            )}
-            {tagGlide.active && (
-              <span
-                className="notebook-tag-bar"
-                aria-hidden="true"
-                data-gliding={tagGlide.active.gliding ? "true" : undefined}
-                style={glideBoxStyle(tagGlide.active.rect)}
-              />
-            )}
+            <span className="notebook-glide notebook-tag-hover" {...glideProps(tagGlide.hover)} />
+            <span className="notebook-glide notebook-tag-active" {...glideProps(tagGlide.active)} />
             <a
               href={localizeHref(href({ view: activeView, day: activeDay, page: 1 }), locale)}
               className="notebook-tag-chip"
