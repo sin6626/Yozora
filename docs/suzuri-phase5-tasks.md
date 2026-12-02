@@ -6,7 +6,7 @@
 
 ---
 
-- [ ] **T01 · Phase 0: Clean `Suzuri@919381b` Tarball, Manifest Alignment & Fingerprint Gate**
+- [x] **T01 · Phase 0: Clean `Suzuri@919381b` Tarball, Manifest Alignment & Fingerprint Gate**
   - **Files**: `vendor/suzuri-editor-0.1.0-919381b.tgz` (new, remove old `vendor/suzuri-editor-0.1.0.tgz` via single `rm --`), `apps/web/package.json`, `apps/core/package.json`, `apps/admin/package.json`, `scripts/verify-haklex-patches.mjs`, `pnpm-lock.yaml`.
   - **Invariants**:
     - Pack directly from verified `Suzuri@919381b` (`pnpm verify:package` clean) without leaving untracked files in Suzuri; commit-suffixed filename prevents stale tarball cache (FM-3).
