@@ -54,7 +54,7 @@
     - `pnpm --filter mx-admin exec tsc --noEmit --ignoreDeprecations 6.0 && pnpm --filter mx-admin build && pnpm typecheck:core`
     - Isolated stack `node scripts/dev.mjs --test --with-admin` (`9529`): `ego-browser` Light/Dark check on Admin create post/note, `16px` computed font, card toolbar & slash popup opacity + blank-click dismiss, upload hooks, LinkCard resolve, lazy Excalidraw modal, draft save/recovery, `0` Naive UI pollution; then `task.finish({ keep: [] })` & stop stack.
 
-- [ ] **T05 · Phase 3a: Converter Align `919381b`, Sanitized Migrator & 5-Second EJSON Rollback Script**
+- [x] **T05 · Phase 3a: Converter Align `919381b`, Sanitized Migrator & 5-Second EJSON Rollback Script**
   - **Files**: `scripts/lib/lexical-to-plate.mjs`, `scripts/migrate-lexical-to-plate.mjs`, `scripts/rollback-plate-migration.mjs` (new), `scripts/verify-migrate-lexical-to-plate.mjs`, `scripts/verify-rollback-plate-migration.mjs` (new), `package.json` (`verify` script).
   - **Invariants**:
     - `lexical-to-plate.mjs` emits `authorNote` (never deleted `comment`), expands `tab` → `<h4>`+blocks & `code-snippet` → `<h4>`+`codeBlock`, blocks `nested-doc` as `unsupported`, preserves `color`/`backgroundColor`, resolves Excalidraw `ref:file/...` reliably via `import.meta.url`, strict-validates against `fnv1a64:75d7419e75152a18`, zero silent drops.

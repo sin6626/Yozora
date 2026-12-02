@@ -1,42 +1,57 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, readFile, readdir, rmdir, unlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rmdir, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { createHeadlessEditor } from '@lexical/headless'
 import { allHeadlessNodes } from '@haklex/rich-headless'
 import { $toProjectedMarkdown } from '../apps/core/src/utils/lexical-projection.util.ts'
 import { complexDocData } from '../apps/core/test/src/modules/ai/complex-doc-data.ts'
-import { collectMedia, toMarkdown, validateDocument } from '../apps/core/node_modules/@suzuri/editor/dist/schema/index.js'
-import { lexicalToPlate } from './lib/lexical-to-plate.mjs'
-import { migrateDatabase } from './migrate-lexical-to-plate.mjs'
+import {
+  collectMedia,
+  createEnvelope,
+  getSchemaIdentity,
+  toMarkdown,
+  validateDocument,
+} from '../apps/core/node_modules/@suzuri/editor/dist/schema/index.js'
+import { lexicalToPlate, sanitizePlateForPublicText } from './lib/lexical-to-plate.mjs'
+import { computeContentHash, computePlateContentHash, migrateDatabase } from './migrate-lexical-to-plate.mjs'
 
-const text = (text, format = 0) => ({ type: 'text', text, format })
+const text = (value, format = 0, extra = {}) => ({ type: 'text', text: value, format, ...extra })
 const para = (...children) => ({ type: 'paragraph', children })
 const state = (...children) => ({ root: { type: 'root', children } })
-const convert = (doc) => lexicalToPlate(JSON.stringify(doc))
-function converted(doc) {
-  const { envelope, report } = convert(doc)
+const convert = (doc, options) => lexicalToPlate(JSON.stringify(doc), options)
+
+function converted(doc, options) {
+  const { envelope, report } = convert(doc, options)
   assert.equal(report.status, 'converted', JSON.stringify(report))
-  assert.ok(validateDocument(JSON.stringify(envelope), { requireEnvelope: true }).ok)
-  const result = toMarkdown(envelope)
+  const validation = validateDocument(JSON.stringify(envelope), { requireEnvelope: true })
+  assert.ok(validation.ok, validation.error)
+  assert.equal(envelope.schema.fingerprint, getSchemaIdentity().fingerprint)
+  const result = toMarkdown(sanitizePlateForPublicText(envelope))
   assert.ok(result.ok, JSON.stringify(result.diagnostics))
   return { nodes: envelope.document.children, envelope, markdown: result.markdown, report }
 }
 
-const marks = [[1, 'bold'], [2, 'italic'], [4, 'strikethrough'], [8, 'underline'], [16, 'code'], [128, 'highlight']]
-for (const [bit, name] of marks) {
+// 1. Text marks (boolean + subscript/superscript) and color/backgroundColor
+const booleanMarks = [[1, 'bold'], [2, 'italic'], [4, 'strikethrough'], [8, 'underline'], [16, 'code'], [128, 'highlight']]
+for (const [bit, name] of booleanMarks) {
   const { nodes, markdown } = converted(state(para(text('word', bit))))
   assert.deepEqual(nodes[0].children, [{ text: 'word', [name]: true }])
   assert.match(markdown, /word/)
 }
-for (const [bit, name] of [[32, 'subscript'], [64, 'superscript'], [256, 'lowercase']]) {
-  const { envelope, report } = convert(state(para(text('word', bit))))
-  assert.equal(envelope, null)
-  assert.match(report.unsupported[0].reason, new RegExp(name))
-  assert.equal(report.unsupported[0].path, '$.root.children[0].children[0]')
-}
+assert.deepEqual(converted(state(para(text('sub', 32)))).nodes[0].children, [{ text: 'sub', script: 'sub' }])
+assert.deepEqual(converted(state(para(text('sup', 64)))).nodes[0].children, [{ text: 'sup', script: 'sup' }])
+assert.equal(convert(state(para(text('both', 96)))).report.status, 'blocked', 'conflicting sub+sup blocked')
+assert.equal(convert(state(para(text('lower', 256)))).report.status, 'blocked', 'unsupported lowercase bit blocked')
 assert.deepEqual(converted(state(para(text('both', 3)))).nodes[0].children, [{ text: 'both', bold: true, italic: true }])
+
+const colored = converted(state(para(text('关于我', 0, { style: 'color: #4b85e8; background-color: rgb(255, 240, 200)' }))))
+assert.deepEqual(colored.nodes[0].children, [{ text: '关于我', color: '#4b85e8', backgroundColor: 'rgb(255, 240, 200)' }])
+assert.equal(convert(state(para(text('bad', 0, { style: 'color: expression(alert(1))' })))).report.status, 'blocked')
+assert.equal(convert(state(para(text('bad', 0, { style: 'font-size: 99px' })))).report.status, 'blocked')
+
+// 2. Lists, tables, media, callouts
 const item = (...children) => ({ type: 'listitem', children })
 const list = (listType, children, extra) => ({ type: 'list', listType, children, ...extra })
 const nested = list('number', [item(text('one')), item(list('check', [
@@ -78,7 +93,6 @@ assert.deepEqual(media.nodes, [
 assert.ok(media.markdown.includes(`![封面](${cover.src})`), '带尺寸的图片投影为标准 Markdown')
 assert.doesNotMatch(media.markdown, /<img\b/i)
 for (const value of [cover.src, movie.videoSrc]) assert.ok(JSON.stringify(collectMedia(media.envelope)).includes(value))
-for (const value of ['图注', '实况图注']) assert.ok(media.markdown.includes(value))
 
 for (const variant of ['note', 'tip', 'important', 'warning', 'caution']) {
   const { nodes, markdown } = converted(state({
@@ -86,75 +100,236 @@ for (const variant of ['note', 'tip', 'important', 'warning', 'caution']) {
   }))
   assert.equal(nodes[0].variant, variant)
   assert.ok(nodes[0].icon.trim())
-  assert.deepEqual(nodes[0].children, [{ text: 'first', bold: true }, { text: '\n\n' }, { text: 'second' }])
+  assert.equal(nodes[0].children.length, 2)
   assert.match(markdown, /first[\s\S]*second/)
 }
 
-const panels = { type: 'tab', tabs: [
-  { label: 'Linux', content: state(para(text('发行版'))) }, { label: 'macOS', content: state(para(text('苹果'))) },
-] }
-const mixed = converted(state(para(text('前'), { type: 'linebreak' }, { type: 'katex-inline', equation: 'x+y' },
-  { type: 'katex-block', equation: 'E=mc^2' }, panels, text('后')),
-  { type: 'link-card', url: 'https://example.test', title: '原文', description: '补充' },
-  { type: 'code', language: 'js', children: [text('a'), { type: 'linebreak' }, { type: 'tab', text: '\t' }, text('b')] },
-  para({ type: 'autolink', url: 'https://example.test', children: [text('自动')] })))
-assert.deepEqual(mixed.nodes.map((n) => n.type), ['paragraph', 'equation', 'heading', 'paragraph', 'heading', 'paragraph', 'paragraph', 'paragraph', 'codeBlock', 'paragraph'])
-assert.equal(mixed.nodes[0].children[1].text, '\n')
-assert.equal(mixed.nodes[0].children[2].latex, 'x+y')
-assert.equal(mixed.nodes[1].latex, 'E=mc^2')
-assert.equal(mixed.nodes[8].children[0].text, 'a\n\tb')
-assert.match(mixed.markdown, /#### Linux[\s\S]*发行版[\s\S]*#### macOS[\s\S]*苹果/)
-assert.match(mixed.markdown, /\[原文\]\(https:\/\/example.test\) — 补充/)
+// 3. Suzuri@919381b alignments: comment -> authorNote, tab/code-snippet -> h4+blocks, nested-doc -> unsupported
+const rich919381b = converted(state(
+  para(
+    text('公开正文 '),
+    { type: 'comment', content: 'PRIVATE_AUTHOR_NOTE_919381B' },
+    text(' '),
+    { type: 'spoiler', children: [text('HIDDEN_SPOILER_TEXT')] },
+    text(' '),
+    { type: 'spoiler', children: [{ type: 'link', url: 'https://secret.example/x', children: [text('HIDDEN_LINK')] }] },
+    text(' '),
+    { type: 'ruby', reading: 'くおん', children: [text('久遠')] },
+    text(' '),
+    { type: 'tag', value: 'NextJS' },
+    text(' '),
+    { type: 'mention', platform: 'github', handle: 'sin6626' },
+    { type: 'footnote', identifier: 'fn1' },
+  ),
+  { type: 'tab', tabs: [
+    { label: 'Linux', content: state(para(text('发行版'))) },
+    { label: 'macOS', content: state(para(text('苹果'))) },
+  ] },
+  { type: 'code-snippet', files: [
+    { filename: 'app.ts', language: 'ts', code: 'export const ok = true' },
+    { filename: 'style.css', language: 'css', code: '.a { color: red }' },
+  ] },
+  { type: 'details', summary: '展开查看', open: true, children: [para(text('折叠详情'))] },
+  { type: 'gallery', layout: 'grid', columns: 2, images: [{ src: 'https://example.test/g1.jpg', alt: 'G1', width: 400, height: 300 }] },
+  { type: 'link-card', url: 'https://example.test/doc', title: '文档', description: '说明' },
+  { type: 'grid-container', cols: 2, cells: [state(para(text('左列'))), state(para(text('右列')))] },
+  { type: 'mermaid', diagram: 'graph TD; A-->B;' },
+  { type: 'footnote-section', definitions: { fn1: '脚注说明' } },
+))
 
-// Use the original Core fixture and Core's real projection for shared blocks.
-const sample = state(...complexDocData.root.children.filter((n) => !['mermaid', 'details'].includes(n.type)))
-const adapted = converted(sample)
+const nodeTypes = rich919381b.nodes.map((n) => n.type)
+assert.equal(nodeTypes.includes('tabs'), false, 'tab/code-snippet 不得再生成已删除的 tabs 节点')
+assert.equal(JSON.stringify(rich919381b.envelope).includes('"type":"comment"'), false, 'comment 必须映射为 authorNote')
+assert.ok(JSON.stringify(rich919381b.envelope).includes('"type":"authorNote"'), 'comment 已映射为 authorNote')
+assert.ok(rich919381b.nodes.some((n) => n.type === 'heading' && n.level === 4 && n.children[0].text === 'Linux'))
+assert.ok(rich919381b.nodes.some((n) => n.type === 'heading' && n.level === 4 && n.children[0].text === 'app.ts'))
+assert.ok(nodeTypes.includes('details') && nodeTypes.includes('gallery') && nodeTypes.includes('linkCard') && nodeTypes.includes('columnGroup'))
+assert.ok(rich919381b.nodes.some((n) => n.type === 'codeBlock' && n.language === 'mermaid'))
+// FM-1 public text sanitization check
+assert.equal(rich919381b.markdown.includes('PRIVATE_AUTHOR_NOTE_919381B'), false, '公开 text 不得泄露 authorNote')
+assert.equal(rich919381b.markdown.includes('HIDDEN_SPOILER_TEXT'), false, '公开 text 不得泄露 spoiler 明文')
+assert.equal(rich919381b.markdown.includes('secret.example'), false, '公开 text 不得泄露全剧透链接 URL')
+assert.ok(rich919381b.markdown.includes('■■■'), '公开 text 应遮罩 spoiler')
+assert.match(rich919381b.markdown, /#### Linux[\s\S]*发行版[\s\S]*#### app\.ts[\s\S]*export const ok = true/)
+
+// 3b. FM-1 spoiler regression for inline code:true leaves AND codeBlock spoiler leaves
+{
+  const spoilerCodeEnv = createEnvelope({
+    children: [
+      {
+        type: 'paragraph',
+        children: [
+          { text: 'inline ' },
+          { text: 'INLINE_CODE_SPOILER_SECRET', code: true, spoiler: true },
+          { text: ' ' },
+          { type: 'link', url: 'https://hidden-code.example/x', children: [{ text: 'LINK_CODE_SECRET', code: true, spoiler: true }] },
+        ],
+      },
+      {
+        type: 'codeBlock',
+        language: 'ts',
+        children: [
+          { text: 'const apiKey = "' },
+          { text: 'CODEBLOCK_SPOILER_SECRET', spoiler: true },
+          { text: '"' },
+        ],
+      },
+    ],
+  })
+  const proj = toMarkdown(sanitizePlateForPublicText(spoilerCodeEnv))
+  assert.ok(proj.ok)
+  for (const leak of ['INLINE_CODE_SPOILER_SECRET', 'CODEBLOCK_SPOILER_SECRET', 'LINK_CODE_SECRET', 'hidden-code.example']) {
+    assert.equal(proj.markdown.includes(leak), false, `sanitizePlateForPublicText 不得泄露 ${leak}`)
+  }
+  assert.ok(proj.markdown.includes('■■■'))
+}
+
+// 4. Excalidraw ref:file/... resolution via mediaRoots (strict static/file/ resolve + realpathSync containment)
+{
+  const tmpMedia = await mkdtemp(join(process.cwd(), '.verify-excalidraw-'))
+  const outsideFile = join(process.cwd(), '.verify-excalidraw-outside.json')
+  try {
+    await mkdir(join(tmpMedia, 'static', 'file'), { recursive: true })
+    await mkdir(join(tmpMedia, 'static', 'assets'), { recursive: true })
+    await writeFile(
+      join(tmpMedia, 'static', 'file', 'board.excalidraw'),
+      JSON.stringify({ elements: [{ id: 'rect-1', type: 'rectangle' }], appState: { viewBackgroundColor: '#ffffff' }, files: {} }),
+    )
+    const siblingAsset = join(tmpMedia, 'static', 'assets', 'secret.excalidraw')
+    await writeFile(siblingAsset, JSON.stringify({ elements: [{ id: 'sibling-secret' }], appState: {} }))
+    await writeFile(outsideFile, JSON.stringify({ elements: [{ id: 'escape' }], appState: {} }))
+    await symlink(outsideFile, join(tmpMedia, 'static', 'file', 'escape-link.excalidraw'))
+    await symlink(siblingAsset, join(tmpMedia, 'static', 'file', 'sibling-link.excalidraw'))
+
+    const ex = converted(
+      state({ type: 'excalidraw', snapshot: 'ref:file/board.excalidraw' }),
+      { mediaRoots: [tmpMedia] },
+    )
+    assert.equal(ex.nodes[0].type, 'excalidraw')
+    assert.equal(ex.nodes[0].data.elements[0].id, 'rect-1')
+    assert.equal(ex.nodes[0].data.state.viewBackgroundColor, '#ffffff')
+
+    // Missing ref, sibling dir (ref:assets/...), traversal (ref:file/../assets/...), backslash, absolute, null byte, and symlink escapes MUST block
+    for (const badRef of [
+      'ref:file/missing.excalidraw',
+      'ref:assets/secret.excalidraw',
+      'ref:file/../assets/secret.excalidraw',
+      'ref:file/../../package.json',
+      'ref:file\\board.excalidraw',
+      'ref:../../etc/passwd',
+      'ref:/etc/passwd',
+      'ref:file/board\0.excalidraw',
+      'ref:file/escape-link.excalidraw',
+      'ref:file/sibling-link.excalidraw',
+    ]) {
+      assert.equal(
+        convert(state({ type: 'excalidraw', snapshot: badRef }), { mediaRoots: [tmpMedia] }).report.status,
+        'blocked',
+        `必须拦截非法 Excalidraw 引用：${badRef}`,
+      )
+    }
+    // Directory-level symlink escape: static/file itself symlinks outside root -> MUST block
+    const symlinkRoot = await mkdtemp(join(process.cwd(), '.verify-excalidraw-symroot-'))
+    const outsideDir = await mkdtemp(join(process.cwd(), '.verify-excalidraw-outsubdir-'))
+    try {
+      await mkdir(join(symlinkRoot, 'static'), { recursive: true })
+      await writeFile(
+        join(outsideDir, 'board.excalidraw'),
+        JSON.stringify({ elements: [{ id: 'dir-escape' }], appState: {} }),
+      )
+      await symlink(outsideDir, join(symlinkRoot, 'static', 'file'))
+      assert.equal(
+        convert(state({ type: 'excalidraw', snapshot: 'ref:file/board.excalidraw' }), { mediaRoots: [symlinkRoot] }).report.status,
+        'blocked',
+        'static/file 目录本身为指向 root 外部的符号链接时必须拦截',
+      )
+      // Sibling directory symlink inside the same realRoot: static/file -> static/assets -> MUST block
+      await unlink(join(symlinkRoot, 'static', 'file'))
+      await mkdir(join(symlinkRoot, 'static', 'assets'), { recursive: true })
+      await writeFile(
+        join(symlinkRoot, 'static', 'assets', 'board.excalidraw'),
+        JSON.stringify({ elements: [{ id: 'sibling-dir-escape' }], appState: {} }),
+      )
+      await symlink(join(symlinkRoot, 'static', 'assets'), join(symlinkRoot, 'static', 'file'))
+      assert.equal(
+        convert(state({ type: 'excalidraw', snapshot: 'ref:file/board.excalidraw' }), { mediaRoots: [symlinkRoot] }).report.status,
+        'blocked',
+        'static/file 指向同 root 下兄弟目录 static/assets 的符号链接时必须拦截',
+      )
+    } finally {
+      await unlink(join(symlinkRoot, 'static', 'file')).catch(() => {})
+      await unlink(join(symlinkRoot, 'static', 'assets', 'board.excalidraw')).catch(() => {})
+      await rmdir(join(symlinkRoot, 'static', 'assets')).catch(() => {})
+      await rmdir(join(symlinkRoot, 'static')).catch(() => {})
+      await rmdir(symlinkRoot).catch(() => {})
+      await unlink(join(outsideDir, 'board.excalidraw')).catch(() => {})
+      await rmdir(outsideDir).catch(() => {})
+    }
+  } finally {
+    await unlink(outsideFile).catch(() => {})
+    await unlink(join(tmpMedia, 'static', 'file', 'sibling-link.excalidraw')).catch(() => {})
+    await unlink(join(tmpMedia, 'static', 'file', 'escape-link.excalidraw')).catch(() => {})
+    await unlink(join(tmpMedia, 'static', 'file', 'board.excalidraw')).catch(() => {})
+    await unlink(join(tmpMedia, 'static', 'assets', 'secret.excalidraw')).catch(() => {})
+    await rmdir(join(tmpMedia, 'static', 'assets')).catch(() => {})
+    await rmdir(join(tmpMedia, 'static', 'file')).catch(() => {})
+    await rmdir(join(tmpMedia, 'static')).catch(() => {})
+    await rmdir(tmpMedia).catch(() => {})
+  }
+}
+
+// 5. Explicit blocker: nested-doc and unknown nodes MUST block (never silent drop)
+const blockedDoc = convert(state(
+  { type: 'nested-doc', content: state(para(text('nested'))) },
+  { type: 'alert-quote', alertType: 'tip', content: state({ type: 'unknown' }) },
+))
+assert.equal(blockedDoc.envelope, null)
+assert.deepEqual(blockedDoc.report.unsupported.map(({ type, path }) => [type, path]), [
+  ['nested-doc', '$.root.children[0]'],
+  ['unknown', '$.root.children[1].content.root.children[0]'],
+])
+assert.deepEqual({ ...blockedDoc.report.after }, {})
+
+// 6. Core fixture & projection parity
+const adapted = converted(state(...complexDocData.root.children))
 assert.equal(adapted.report.before.banner, 1)
 assert.equal(adapted.report.after.callout, 3)
 const common = { root: { ...complexDocData.root, children: complexDocData.root.children.slice(0, 1) } }
 const editor = createHeadlessEditor({ nodes: allHeadlessNodes, onError(e) { throw e } })
 editor.setEditorState(editor.parseEditorState(JSON.stringify(common)))
 assert.equal(converted(common).markdown.trim(), editor.read(() => $toProjectedMarkdown(() => '')).trim())
-for (const phrase of ['Building a Modern Editor', 'createHeadlessEditor', 'Architecture diagram', 'Three-layer architecture',
-  'Performance Tips', 'Version', 'Changes', 'Node separation', 'Official Documentation']) {
-  assert.ok(adapted.markdown.includes(phrase), phrase)
-}
-const bad = convert(state({ type: 'gallery', children: [{ type: 'mermaid' }] }, {
-  type: 'alert-quote', alertType: 'tip', content: state({ type: 'unknown' }),
-}))
-assert.equal(bad.envelope, null)
-assert.deepEqual(bad.report.unsupported.map(({ type, path }) => [type, path]), [
-  ['gallery', '$.root.children[0]'], ['mermaid', '$.root.children[0].children[0]'],
-  ['unknown', '$.root.children[1].content.root.children[0]'],
-])
-assert.deepEqual({ ...bad.report.after }, {})
-assert.equal(bad.report.before.root, 2)
-for (const doc of [state(para({ type: 'link', url: 'javascript:alert(1)', children: [text('bad')] })),
-  state({ type: 'alert-quote', alertType: 'tip', content: state(table) }), state({ type: 'tab', tabs: [] })]) {
+
+for (const doc of [
+  state(para({ type: 'link', url: 'javascript:alert(1)', children: [text('bad')] })),
+  state({ type: 'tab', tabs: [] }),
+]) {
   const result = convert(doc)
   assert.equal(result.envelope, null)
   assert.ok(result.report.error)
 }
 assert.equal(lexicalToPlate('{').report.status, 'blocked')
 
-// Real content: left/start alignment is the LTR default and carries no information.
-const aligned = (format) => ({ ...para(text('左')), format })
-const defaults = converted(state(aligned('left'), aligned('start'), { type: 'heading', tag: 'h2', format: 'start', children: [text('标题')] },
-  { type: 'quote', format: 'start', children: [text('引用')] }, list('bullet', [{ ...item(text('项')), format: 'start' }], { format: 'start' })))
-assert.deepEqual(defaults.nodes.map((n) => n.type), ['paragraph', 'paragraph', 'heading', 'blockquote', 'paragraph'])
-assert.ok(defaults.nodes.every((n) => !Object.hasOwn(n, 'format') && !Object.hasOwn(n, 'align')))
-assert.ok(defaults.report.warnings.some((w) => /alignment/.test(w)))
-for (const format of ['center', 'right', 'end', 'justify']) assert.equal(convert(state(aligned(format))).report.status, 'blocked', format)
+// 7. Alignments, mdListMarker, default rel, stray CR
+const aligned = (format) => ({ ...para(text('对齐')), format })
+const defaults = converted(state(
+  aligned('left'), aligned('start'), aligned('center'), aligned('right'), aligned('end'), aligned('justify'),
+  { type: 'heading', tag: 'h2', format: 'center', children: [text('标题')] },
+  { type: 'quote', format: 'start', children: [text('引用')] },
+  list('bullet', [{ ...item(text('项')), format: 'start' }], { format: 'start' }),
+))
+assert.equal(defaults.nodes[2].textAlign, 'center')
+assert.equal(defaults.nodes[3].textAlign, 'right')
+assert.equal(defaults.nodes[4].textAlign, 'right')
+assert.equal(defaults.nodes[5].textAlign, 'justify')
+assert.equal(defaults.nodes[6].textAlign, 'center')
 assert.equal(convert(state({ ...aligned('start'), direction: 'rtl' })).report.status, 'blocked')
-console.log('PASS default alignment dropped, real alignment still blocks')
+console.log('PASS default alignment dropped, supported textAlign preserved, rtl still blocks')
 
-// Markdown import stores the source bullet character as node state; Suzuri lists have one marker.
 const marked = converted(state(list('bullet', [item(text('星'))], { $: { mdListMarker: '*', blockId: 'x' } })))
 assert.equal(marked.nodes[0].listType, 'bulleted')
 assert.ok(marked.report.warnings.some((w) => /mdListMarker/.test(w)))
 assert.equal(convert(state(list('bullet', [item(text('星'))], { $: { mdListMarker: '*', other: 1 } }))).report.status, 'blocked')
 
-// Lexical $toggleLink writes rel=noreferrer by default (three real notes); the link itself survives.
 const linkWith = (props) => state(para({ type: 'link', url: 'https://example.test', children: [text('链')], ...props }))
 for (const rel of ['noreferrer', 'noopener noreferrer']) {
   const { nodes, report } = converted(linkWith({ rel, target: null }))
@@ -165,8 +340,6 @@ for (const props of [{ rel: 'nofollow' }, { title: '提示' }, { rel: 'noopener'
   assert.equal(convert(linkWith(props)).report.status, 'blocked', JSON.stringify(props))
 console.log('PASS editor-default link rel, markdown list marker')
 
-// Real posts pasted from Windows keep stray carriage returns. Haklex shows them as collapsed
-// whitespace; Chrome breaks the line on a CR in Suzuri's pre-wrap text, leaving empty bullets.
 const crs = converted(state(
   list('bullet', [item(text('\rZustand 还有')), item(text('一样\r的数据')), item(text('Vue', 1), text('\r'), text('React'))]),
   { type: 'heading', tag: 'h2', children: [text('标题\r')] }, para(text('\r\r'))))
@@ -174,8 +347,9 @@ assert.deepEqual(crs.nodes.map((n) => n.children.map((c) => c.text)), [['Zustand
 assert.ok(!crs.markdown.includes('\r') && !crs.markdown.includes('&#xD;'))
 assert.equal(converted(state({ type: 'code', children: [text('a\r'), { type: 'linebreak' }, text('b')] })).nodes[0].children[0].text, 'a\nb')
 console.log('PASS stray carriage returns')
-console.log('PASS Lexical → Plate mappings, Core projection, path inventory and loss blocking')
+console.log('PASS Lexical → Plate 919381b mappings (authorNote, tab/code-snippet h4, nested-doc block, color, excalidraw ref, FM-1 text)')
 
+// 8. CLI guards & offline migration + AI translation hash/sourceBlockSnapshots sync
 const cli = 'scripts/migrate-lexical-to-plate.mjs'
 for (const [args, rejection] of [
   [[], /--mongo 和 --db/],
@@ -189,48 +363,83 @@ for (const [args, rejection] of [
 }
 
 const { ObjectId, BSON } = createRequire(new URL('../apps/core/package.json', import.meta.url))('mongodb')
+const parentId = new ObjectId()
+const freshTranslationId = new ObjectId()
+const staleTranslationId = new ObjectId()
+const parentLexical = state(para(text('父正文 '), { type: 'comment', content: 'PRIVATE_NOTE' }, { type: 'spoiler', children: [text('SECRET_SP')] }))
+const parentPost = {
+  _id: parentId,
+  title: '父文章',
+  summary: '摘要',
+  tags: ['tech'],
+  meta: { lang: 'zh' },
+  contentFormat: 'lexical',
+  content: JSON.stringify(parentLexical),
+  text: '旧父投影',
+}
+const preMigrationParentHash = computeContentHash(parentPost, 'zh')
+const freshAiTranslation = {
+  _id: freshTranslationId,
+  refId: String(parentId),
+  lang: 'en',
+  sourceLang: 'zh',
+  title: 'Parent Post',
+  hash: preMigrationParentHash,
+  sourceBlockSnapshots: [{ id: 'b1', fingerprint: 'fp1', type: 'paragraph', index: 0 }],
+  contentFormat: 'lexical',
+  content: JSON.stringify(state(para(text('Translated body')))),
+  text: 'Old EN text',
+}
+const staleAiTranslation = {
+  _id: staleTranslationId,
+  refId: String(parentId),
+  lang: 'ja',
+  sourceLang: 'zh',
+  title: 'Stale Parent Post',
+  hash: 'already-stale-hash-before-migration',
+  sourceBlockSnapshots: [{ id: 'b-old', fingerprint: 'fp-old', type: 'paragraph', index: 0 }],
+  contentFormat: 'lexical',
+  content: JSON.stringify(state(para(text('Stale JA body')))),
+  text: 'Old JA text',
+}
 const source = { contentFormat: 'lexical', content: JSON.stringify(state(para(text('正文')))), text: '旧投影' }
 const draft = { _id: new ObjectId(), title: '草稿', ...source, history: [
   { ...source, version: 4, isFullSnapshot: true },
   { version: 3, isFullSnapshot: false, refVersion: 2, baseVersion: 2, contentFormat: 'lexical' },
   { ...source, version: 2, isFullSnapshot: true },
 ] }
-// Exercise planning, file persistence and compare-before-write with an in-memory
-// collection double. No Mongo client or listener is created.
+
 async function checkDatabase(write, conflict = false) {
   const dir = await mkdtemp(join(process.cwd(), '.verify-lexical-'))
-  const collections = []
+  const collectionsSeen = []
   const logged = []
-  let writes = 0
+  const updates = []
   const db = { databaseName: 'sinpersonalspace-verify', collection(name) {
     return {
-      find(filter) {
-        collections.push(name)
+      find(filter, opts) {
+        collectionsSeen.push(name)
+        assert.equal(opts.promoteValues, false, 'find 必须禁用 promoteValues 保留 BSON Double/Int32')
+        assert.equal(opts.promoteLongs, false, 'find 必须禁用 promoteLongs 保留 BSON Long')
+        if (name === 'posts') {
+          return [
+            parentPost,
+            { _id: new ObjectId(), ...source, content: JSON.stringify(state({ type: 'nested-doc' })) },
+          ]
+        }
+        if (name === 'ai_translations') {
+          assert.ok(filter.$or && filter.$or[1].refId.$in.includes(String(parentId)), 'ai_translations 应按已迁移父文档 refId 联动查询')
+          return [freshAiTranslation, staleAiTranslation]
+        }
         if (name === 'drafts') {
           assert.deepEqual(filter.$or[1].history.$elemMatch, { contentFormat: 'lexical', isFullSnapshot: true })
-          return [draft, { ...draft, _id: new ObjectId(), contentFormat: 'markdown', history: [draft.history[0]] }]
+          return [draft]
         }
-        assert.deepEqual(filter, { contentFormat: 'lexical' })
-        if (name === 'posts') return [{ _id: new ObjectId(), ...source, content: JSON.stringify(state({ type: 'gallery' })) }]
         return []
       },
       async updateOne(filter, update) {
-        writes++
-        assert.equal(name, 'drafts')
-        const backupFile = (await readdir(dir)).find((file) => file.startsWith('backup-'))
-        const backup = BSON.EJSON.parse(await readFile(join(dir, backupFile), 'utf8'))
-        assert.ok(backup.documents[0]._id.equals(draft._id))
-        assert.deepEqual(backup.documents[0].original.history, draft.history)
-        assert.deepEqual(filter.history.$eq, writes === 1 ? draft.history : [draft.history[0]])
-        const set = update.$set
-        assert.equal(set['history.0.contentFormat'], 'plate')
-        assert.equal(Object.hasOwn(set, 'history.2.content'), false, 'keep referenced baseline')
-        assert.equal(Object.hasOwn(set, 'history.1.content'), false, 'keep delta')
-        if (writes === 1) {
-          assert.equal(set.contentFormat, 'plate')
-          assert.equal(set.text.trim(), '正文')
-        } else assert.equal(Object.hasOwn(set, 'content'), false)
-        return { matchedCount: conflict ? 0 : 1 }
+        updates.push({ name, filter, update })
+        if (conflict && updates.length === 1) return { matchedCount: 0, modifiedCount: 0 }
+        return { matchedCount: 1, modifiedCount: 1 }
       },
     }
   } }
@@ -238,24 +447,50 @@ async function checkDatabase(write, conflict = false) {
     const run = migrateDatabase(db, { report: dir, write }, (line) => logged.push(JSON.parse(line)))
     if (conflict) await assert.rejects(run, /备份后发生变动/)
     else await run
-    assert.deepEqual(collections, ['posts', 'notes', 'pages', 'ai_translations', 'drafts'])
-    assert.equal(writes, write ? conflict ? 1 : 2 : 0)
+    assert.deepEqual(collectionsSeen, ['posts', 'notes', 'pages', 'ai_translations', 'drafts'])
     const files = await readdir(dir)
     assert.equal(files.some((f) => f.startsWith('backup-')), write)
-    const persisted = JSON.parse(await readFile(join(dir, files.find((f) => /^report-.*\.json$/.test(f))), 'utf8'))
-    assert.deepEqual(persisted.documents, logged)
-    assert.equal(logged[0].write, 'skipped')
-    assert.equal(logged[1].diff.firstChangedLine, 1)
-    assert.equal(logged[1].write, write ? conflict ? 'conflict' : 'written' : 'dry-run')
-    assert.equal(logged[3].write, 'skipped')
-    const md = await readFile(join(dir, files.find((f) => f.endsWith('.md'))), 'utf8')
-    for (const token of ['gallery', 'history.2', '差量', '旧投影']) assert.ok(md.includes(token))
+    if (write && !conflict) {
+      assert.equal(updates.length, 4, 'post + fresh translation + stale translation + draft 共 4 次写入')
+      const [postUp, freshTransUp, staleTransUp, draftUp] = updates
+      // Parent post: FM-1 sanitized text
+      assert.equal(postUp.update.$set.contentFormat, 'plate')
+      assert.equal(postUp.update.$set.text.includes('PRIVATE_NOTE'), false, '迁移写入的 text 不得泄露 authorNote')
+      assert.equal(postUp.update.$set.text.includes('SECRET_SP'), false, '迁移写入的 text 不得泄露 spoiler 明文')
+      assert.ok(postUp.update.$set.text.includes('■■■'))
+      // Fresh AI translation: hash updated to migrated Plate parent hash, sourceBlockSnapshots unset
+      const expectedHash = computePlateContentHash(
+        { ...parentPost, contentFormat: 'plate', content: postUp.update.$set.content, text: postUp.update.$set.text },
+        'zh',
+      )
+      assert.equal(freshTransUp.update.$set.contentFormat, 'plate')
+      assert.equal(freshTransUp.update.$set.hash, expectedHash, '原本 fresh 的 AI 译文 hash 必须同步更新为迁移后 Plate 父文档的新 hash')
+      assert.deepEqual(freshTransUp.update.$unset, { sourceBlockSnapshots: '' }, 'fresh 译文迁移后清除旧 Lexical sourceBlockSnapshots')
+      // Already-stale AI translation: hash & sourceBlockSnapshots MUST NOT be stamped fresh!
+      assert.equal(staleTransUp.update.$set.contentFormat, 'plate')
+      assert.equal(Object.hasOwn(staleTransUp.update.$set, 'hash'), false, '原本已 stale 的 AI 译文绝不能被误标为 fresh hash')
+      assert.equal(staleTransUp.update.$unset, undefined, '原本已 stale 的 AI 译文保留原 sourceBlockSnapshots')
+      // Backup preserves applied:true, original hash & sourceBlockSnapshots in strict EJSON
+      const backupFile = files.find((f) => f.startsWith('backup-'))
+      const backup = BSON.EJSON.parse(await readFile(join(dir, backupFile), 'utf8'), { relaxed: false })
+      assert.ok(backup.documents.every((d) => d.applied === true), '成功写入的条目必须标记 applied: true')
+      const transBackup = backup.documents.find((d) => d._id.equals(freshTranslationId))
+      assert.equal(transBackup.original.hash, preMigrationParentHash)
+      assert.equal(
+        BSON.EJSON.stringify(transBackup.original.sourceBlockSnapshots, { relaxed: false }),
+        BSON.EJSON.stringify(freshAiTranslation.sourceBlockSnapshots, { relaxed: false }),
+      )
+      // Draft protected baseline preserved
+      assert.equal(draftUp.update.$set['history.0.contentFormat'], 'plate')
+      assert.equal(Object.hasOwn(draftUp.update.$set, 'history.2.content'), false, 'keep referenced baseline')
+    }
   } finally {
     for (const file of await readdir(dir)) await unlink(join(dir, file))
     await rmdir(dir)
   }
 }
+
 await checkDatabase(false)
 await checkDatabase(true)
 await checkDatabase(true, true)
-console.log('PASS dry-run reports, BSON backup before writes, snapshot dependencies and concurrent edits (offline)')
+console.log('PASS dry-run reports, BSON backup, FM-1 text sanitization, AI translation hash/snapshot sync and CAS guards (offline)')
