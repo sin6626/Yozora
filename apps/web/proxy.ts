@@ -13,6 +13,9 @@ const staticFile = /\.(?:ico|png|jpe?g|gif|webp|avif|mp4|svg|txt|xml|json|webman
 
 // 内部改写成 /zh/… 时加在请求上的标记
 const rewriteMark = "x-locale-rewrite";
+// 与 lib/notebook-data.ts 中 NOTEBOOK_PROXY_FAILURE_HEADER 一致；所有进入 proxy() 的请求先无条件剥离外部伪造/重放值
+const notebookFailureHeader = "x-yozora-notebook-proxy-token";
+const isNotebookPath = (p: string) => p === "/notebook" || p.startsWith("/notebook/");
 
 // 问一次 Core 开着哪些语言（GET /ai/i18n）。Core 没有这个接口（404）就是只有中文；
 // 读失败（Core 重启、5xx、超时）沿用上次读到的，从没读到过就先只有中文。检查在 scripts/verify-i18n.mjs
@@ -49,9 +52,32 @@ export async function proxy(request: NextRequest) {
   const { locale, path } = splitLocale(pathname, locales);
   // 中文只有不带前缀的地址：外面直接访问 /zh/… 时跳回去。下面改写成 /zh/… 的请求会再经过这里一次，带着标记，放行
   if (locale === defaultLocale) {
-    return request.headers.get(rewriteMark) ? NextResponse.next() : NextResponse.redirect(new URL(`${path}${search}`, request.url), 308);
+    if (!request.headers.get(rewriteMark)) {
+      return NextResponse.redirect(new URL(`${path}${search}`, request.url), 308);
+    }
+    if (isNotebookPath(path)) {
+      const requestHeaders = new Headers(request.headers);
+      requestHeaders.delete(notebookFailureHeader);
+      return NextResponse.next({ request: { headers: requestHeaders } });
+    }
+    return NextResponse.next();
   }
-  if (locale) return NextResponse.next();
+  if (locale) {
+    if (isNotebookPath(path)) {
+      const requestHeaders = new Headers(request.headers);
+      requestHeaders.delete(notebookFailureHeader);
+      if (path === "/notebook" && search) {
+        const { checkNotebookProxyRequest } = await import("./lib/notebook-data");
+        const verdict = await checkNotebookProxyRequest(request.nextUrl.searchParams);
+        if (verdict.notFound) {
+          return NextResponse.rewrite(new URL(`/${locale}/notebook/__not-found`, request.url), { request: { headers: requestHeaders } });
+        }
+        if (verdict.failureToken) requestHeaders.set(notebookFailureHeader, verdict.failureToken);
+      }
+      return NextResponse.next({ request: { headers: requestHeaders } });
+    }
+    return NextResponse.next();
+  }
   // 关掉的语言的旧链接：去掉前缀（临时跳转，语言可能再开）。页面只有一级，所以两段以上的地址不会是页面
   const [, first, ...rest] = pathname.split("/");
   if (rest.length && isKnownLanguage(first)) {
@@ -70,9 +96,20 @@ export async function proxy(request: NextRequest) {
   if (preferred !== defaultLocale) {
     return withVary(NextResponse.redirect(new URL(`/${preferred}${pathname === "/" ? "" : pathname}${search}`, request.url), 307));
   }
-  const headers = new Headers(request.headers);
-  headers.set(rewriteMark, "1");
-  return withVary(NextResponse.rewrite(new URL(`/${defaultLocale}${pathname === "/" ? "" : pathname}${search}`, request.url), { request: { headers } }));
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set(rewriteMark, "1");
+  if (isNotebookPath(pathname)) {
+    requestHeaders.delete(notebookFailureHeader);
+    if (pathname === "/notebook" && search) {
+      const { checkNotebookProxyRequest } = await import("./lib/notebook-data");
+      const verdict = await checkNotebookProxyRequest(request.nextUrl.searchParams);
+      if (verdict.notFound) {
+        return withVary(NextResponse.rewrite(new URL(`/${defaultLocale}/notebook/__not-found`, request.url), { request: { headers: requestHeaders } }));
+      }
+      if (verdict.failureToken) requestHeaders.set(notebookFailureHeader, verdict.failureToken);
+    }
+  }
+  return withVary(NextResponse.rewrite(new URL(`/${defaultLocale}${pathname === "/" ? "" : pathname}${search}`, request.url), { request: { headers: requestHeaders } }));
 }
 
 // 接口和 Next 自己的资源不经过这里

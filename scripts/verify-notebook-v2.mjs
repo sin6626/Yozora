@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -21,6 +21,7 @@ function loadTs(relPath, mocks = {}, jsx = false, globals = {}) {
     module: mod,
     exports: mod.exports,
     URL,
+    URLSearchParams,
     Response,
     Request,
     Headers,
@@ -30,6 +31,7 @@ function loadTs(relPath, mocks = {}, jsx = false, globals = {}) {
     Buffer,
     process,
     console,
+    performance,
     setTimeout,
     clearTimeout,
     fetch: (...args) => globalThis.fetch(...args),
@@ -168,7 +170,15 @@ assert.deepEqual(plain(notebook.computeNotebookActivity([], { days: 4, endDate: 
 assert.throws(() => notebook.computeNotebookActivity([], { days: 0 }), (err) => err?.name === "RangeError");
 
 // 4. profile.avatar allowlist proxy: local (200/HEAD/404/503 hash mismatch) + remote (404/200 immutable/cache hit + 503 hash mismatch)
-const envKeys = ["KUONSHIN_LOCAL_DIR", "KUONSHIN_GITHUB_REPO", "KUONSHIN_GITHUB_REF", "KUONSHIN_GITHUB_TOKEN", "NOTEBOOK_MEDIA_CACHE_DIR", "NOTEBOOK_MEDIA_CACHE_MAX_BYTES"];
+const envKeys = [
+  "KUONSHIN_LOCAL_DIR",
+  "KUONSHIN_GITHUB_REPO",
+  "KUONSHIN_GITHUB_REF",
+  "KUONSHIN_GITHUB_TOKEN",
+  "NOTEBOOK_WEBHOOK_SECRET",
+  "NOTEBOOK_MEDIA_CACHE_DIR",
+  "NOTEBOOK_MEDIA_CACHE_MAX_BYTES",
+];
 const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
 const savedFetch = globalThis.fetch;
 
@@ -207,8 +217,6 @@ try {
 
   const makeRoute = () => {
     const dataMod = loadTs("../apps/web/lib/notebook-data.ts", {
-      "server-only": {},
-      "next/cache": { cacheLife: () => {}, cacheTag: () => {} },
       "next/server": { connection: async () => {} },
       "./notebook": notebook,
     });
@@ -302,12 +310,24 @@ try {
   const zhMsgMod = loadTs("../apps/web/lib/i18n/msg.ts");
   const zhMessages = loadTs("../apps/web/lib/i18n/messages/zh.ts", { "../msg": zhMsgMod }).default;
   const { default: NotebookAvatar } = loadTs("../apps/web/components/notebook-avatar.tsx", { "../lib/notebook": notebook }, true);
+  const glideMod = loadTs("../apps/web/components/notebook-glide.ts", {}, false);
+  const i18nConfigMock = {
+    htmlLang: () => "zh-CN",
+    localizeHref: (href, locale) => (locale === "zh" ? href : `/${locale}${href}`),
+  };
   const { default: NotebookAside } = loadTs(
     "../apps/web/components/notebook-aside.tsx",
     {
       "lucide-react": { Rss: () => null },
-      "./locale-provider": { __esModule: true, default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children) },
+      "../lib/i18n/config": i18nConfigMock,
+      "./locale-provider": {
+        __esModule: true,
+        default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children),
+        useLocale: () => "zh",
+      },
       "./notebook-avatar": { __esModule: true, default: NotebookAvatar },
+      "./notebook-glide": glideMod,
+      "./notebook-aside.css": {},
     },
     true,
   );
@@ -339,34 +359,45 @@ try {
     },
     true,
   );
+  const { default: NotebookWorkspace } = loadTs(
+    "../apps/web/components/notebook-workspace.tsx",
+    {
+      "lucide-react": { Maximize2: () => null, X: () => null },
+      "../lib/i18n/config": i18nConfigMock,
+      "../lib/notebook": notebook,
+      "./image-lightbox": { __esModule: true, default: ({ children }) => React.createElement("div", null, children) },
+      "./locale-provider": { useLocale: () => "zh", useT: () => zhMessages },
+      "./notebook-aside": { __esModule: true, default: NotebookAside },
+      "./notebook-avatar": { __esModule: true, default: NotebookAvatar },
+      "./notebook-copy-link": { __esModule: true, default: () => React.createElement("button", { type: "button" }, "复制直链") },
+      "./notebook-glide": glideMod,
+      "./notebook-media": mediaMod,
+    },
+    true,
+  );
   const listMod = loadTs(
     "../apps/web/components/notebook-list.tsx",
     {
       "lucide-react": { Maximize2: () => null },
+      "next/headers": { headers: async () => new Headers() },
       "next/navigation": { notFound: () => { throw new Error("NOT_FOUND"); }, unstable_rethrow: () => {} },
       "../lib/date": dateMod,
-      "../lib/i18n/config": { htmlLang: () => "zh-CN" },
+      "../lib/i18n/config": i18nConfigMock,
       "../lib/i18n/server": { getLocale: async () => "zh", getT: async () => zhMessages },
       "../lib/notebook": notebook,
-      "../lib/notebook-data": { loadNotebookIndex: async () => ({ version: 1, generatedAt: "2026-12-01T10:00:00+08:00", entries: [] }) },
-      "./image-lightbox": { __esModule: true, default: ({ children }) => React.createElement("div", null, children) },
-      "./list-filters": {
-        ActiveFilter: ({ label }) => React.createElement("p", null, label),
-        Pagination: () => null,
-        listHref: (base, filter, page) => {
-          const p = new URLSearchParams(filter);
-          if (page > 1) p.set("page", String(page));
-          const q = p.toString();
-          return q ? `${base}?${q}` : base;
-        },
+      "../lib/notebook-data": {
+        NOTEBOOK_PROXY_FAILURE_HEADER: "x-yozora-notebook-proxy-token",
+        verifyNotebookProxyFailureToken: () => null,
+        loadNotebookIndex: async () => ({ version: 1, generatedAt: "2026-12-01T10:00:00+08:00", entries: [] }),
       },
+      "./image-lightbox": { __esModule: true, default: ({ children }) => React.createElement("div", null, children) },
       "./load-error": { __esModule: true, default: () => null },
       "./locale-provider": { __esModule: true, default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children) },
-      "./notebook-aside": { __esModule: true, default: NotebookAside },
       "./notebook-avatar": { __esModule: true, default: NotebookAvatar },
       "./notebook-body": { __esModule: true, default: NotebookBody },
       "./notebook-copy-link": { __esModule: true, default: () => React.createElement("button", { type: "button" }, "复制直链") },
       "./notebook-media": mediaMod,
+      "./notebook-workspace": { __esModule: true, default: NotebookWorkspace },
       "./details-sidebar.css": {},
       "./notebook.css": {},
     },
@@ -419,10 +450,127 @@ try {
   }));
   assert.ok(!streamNoProfile.includes("data-has-avatar") && !streamNoProfile.includes("notebook-handle"), "stream card without profile must collapse avatar column");
 
-  for (const rel of ["../apps/web/components/notebook-aside.tsx", "../apps/web/components/notebook-avatar.tsx", "../apps/web/components/notebook-list.tsx", "../apps/web/components/notebook-copy-link.tsx"]) {
+  for (const rel of [
+    "../apps/web/components/notebook-aside.tsx",
+    "../apps/web/components/notebook-avatar.tsx",
+    "../apps/web/components/notebook-list.tsx",
+    "../apps/web/components/notebook-copy-link.tsx",
+    "../apps/web/components/notebook-workspace.tsx",
+    "../apps/web/components/notebook-glide.ts",
+  ]) {
     const src = readFileSync(new URL(rel, import.meta.url), "utf8");
     assert.ok(!/久遠\s*真|@kuonshin/i.test(src), `${rel} must never hardcode persona name or handle`);
   }
+
+  // URL helper & client popstate search parser parity
+  assert.equal(notebook.notebookHref({ view: "all", page: 1 }), "/notebook");
+  assert.equal(notebook.notebookHref({ view: "media", tag: "日常", day: "2026-12-01", page: 2 }), "/notebook?view=media&day=2026-12-01&tag=%E6%97%A5%E5%B8%B8&page=2");
+  assert.equal(notebook.notebookHref({ id: "v-grid4", view: "comic", tag: "日常" }), "/notebook?id=v-grid4");
+  const validSet = new Set(["v-grid4", "v-text"]);
+  assert.deepEqual(plain(notebook.parseNotebookSearch("?view=comic&day=2026-11-29&tag=%E5%A4%8D%E7%9B%98&page=2", validSet)), {
+    view: "comic",
+    tag: "复盘",
+    day: "2026-11-29",
+    page: 2,
+  });
+  assert.deepEqual(plain(notebook.parseNotebookSearch("?id=v-grid4&view=comic", validSet)), {
+    view: "all",
+    id: "v-grid4",
+    page: 1,
+  });
+  assert.deepEqual(plain(notebook.parseNotebookSearch("?id=missing-id", validSet)), {
+    view: "all",
+    page: 1,
+  });
+
+  // Strict query validator & proxy 404 helper (11 invalid query cases + unconfigured graceful pass-through)
+  for (const bad of [
+    "id=INVALID!",
+    "page=abc",
+    "page=0",
+    "tag=",
+    "tag=%20%20",
+    "tag=a&tag=b",
+    "day=2026-02-30",
+    "day=bad",
+    "view=bad",
+    "view=",
+    "id=v-grid4&page=2",
+    "view=media&view=comic",
+  ]) {
+    assert.equal(notebook.parseNotebookStrictQuery(new URLSearchParams(bad)), null, `strict query should reject ?${bad}`);
+  }
+  assert.deepEqual(plain(notebook.parseNotebookStrictQuery(new URLSearchParams("view=comic&day=2026-11-29&tag=__all__"))), {
+    view: "comic",
+    tag: "__all__",
+    day: "2026-11-29",
+    page: 1,
+  });
+
+  const proxyHelper = loadTs("../apps/web/lib/notebook-data.ts", {
+    "next/server": { connection: async () => {} },
+    "./notebook": notebook,
+  });
+  process.env.KUONSHIN_LOCAL_DIR = localRepo;
+  writeFileSync(indexFile, JSON.stringify({
+    version: 1,
+    generatedAt: "2026-12-01T10:00:00+08:00",
+    entries: [{ id: "only-entry-1", publishedAt: "2026-12-01T09:00:00+08:00", tags: ["__all__"], content: "ok", images: [] }],
+  }));
+  for (const bad of [
+    "id=INVALID!",
+    "id=nonexistent-entry-999",
+    "page=abc",
+    "page=0",
+    "page=99",
+    "tag=",
+    "tag=a&tag=b",
+    "day=2026-02-30",
+    "day=bad",
+    "view=bad",
+    "view=",
+  ]) {
+    assert.equal(await proxyHelper.shouldNotFoundNotebookRequest(new URLSearchParams(bad)), true, `proxy must 404 on ?${bad}`);
+  }
+  for (const ok of ["", "view=comic", "tag=__all__", "id=only-entry-1", "page=1"]) {
+    assert.equal(await proxyHelper.shouldNotFoundNotebookRequest(new URLSearchParams(ok)), false, `proxy must allow ?${ok}`);
+  }
+  process.env.KUONSHIN_LOCAL_DIR = "";
+  process.env.KUONSHIN_GITHUB_REPO = "";
+  process.env.KUONSHIN_GITHUB_TOKEN = "";
+  assert.equal(await proxyHelper.shouldNotFoundNotebookRequest(new URLSearchParams("view=bad")), true, "syntax-invalid query still 404s when source unconfigured");
+  assert.equal(await proxyHelper.shouldNotFoundNotebookRequest(new URLSearchParams("id=nonexistent-entry-999")), false, "data-dependent query defers to LoadError when source unconfigured");
+
+  // Tag named "__all__" must never collide with "全部记录" measurement key
+  const asideSrc = readFileSync(new URL("../apps/web/components/notebook-aside.tsx", import.meta.url), "utf8");
+  assert.ok(asideSrc.includes('const ALL_TAG_KEY = "all"') && asideSrc.includes("`tag:${name}`"), "NotebookAside must namespace tag glide keys away from ALL_TAG_KEY");
+  const asideWithAllTag = renderToStaticMarkup(React.createElement(NotebookAside, {
+    profile: sampleProfile,
+    allTags: [{ name: "__all__", count: 1 }],
+    viewCounts: { all: 2, media: 1, comic: 0 },
+    activity: actDateStr,
+    activeView: "all",
+    activeTag: "__all__",
+    href: listMod.notebookHref,
+    t: zhMessages.notebook,
+    clearFilterTitle: zhMessages.list.clearFilter,
+  }));
+  assert.equal((asideWithAllTag.match(/class="notebook-tag-chip" aria-current="page"/g) ?? []).length, 1, "selecting tag __all__ must mark only #__all__ as aria-current=page");
+  assert.ok(asideWithAllTag.includes("#__all__"));
+
+  // SSR render of NotebookWorkspace (left-stable aside + right-dynamic stream)
+  const workspaceHtml = renderToStaticMarkup(React.createElement(NotebookWorkspace, {
+    profile: sampleProfile,
+    allEntries: [viewEntries[5], viewEntries[0]].map(({ content: _c, ...rest }) => rest),
+    renderedBodies: { "v-grid4": React.createElement("div", { className: "notebook-body" }, "4img"), "v-text": React.createElement("div", { className: "notebook-body" }, "text") },
+    formattedTimes: { "v-grid4": "11月29日 22:15", "v-text": "11月28日 21:00" },
+    allTags: [{ name: "复盘", count: 2 }, { name: "四格", count: 1 }],
+    viewCounts: { all: 2, media: 1, comic: 1 },
+    activity: actDateStr,
+    initialFilter: { view: "comic", page: 1 },
+  }));
+  assert.ok(workspaceHtml.includes('id="entry-v-grid4"') && !workspaceHtml.includes('id="entry-v-text"'), "workspace SSR must filter right stream by initialFilter while keeping full aside stats");
+  assert.ok(workspaceHtml.includes("全部") && workspaceHtml.includes("图文") && workspaceHtml.includes("四格"));
   const lightboxSrc = readFileSync(new URL("../apps/web/components/image-lightbox.tsx", import.meta.url), "utf8");
   assert.ok(
     lightboxSrc.includes("[data-lightbox-open]") &&
@@ -500,14 +648,299 @@ try {
   assert.equal((allFailHtml.match(/class="notebook-zoom"/g) ?? []).length, 0, "total failure must render 0 zoomable buttons");
   assert.ok(!allFailHtml.includes('data-lightbox-open="0"'), "total failure must hide gallery button instead of rendering inert trigger");
 
-  // CSS guards: 4px grid (no 2px gap), high-contrast selected view count (no opacity attenuation), long-tag overflow protection
+  // CSS guards: 4px grid (no 2px gap), zero box-in-box slop, unified starlight hue, GPU gliding layers, long-tag overflow protection
   const nbCss = readFileSync(new URL("../apps/web/components/notebook.css", import.meta.url), "utf8");
-  assert.ok(!/\bgap:\s*2px\b/.test(nbCss), "notebook.css must adhere to 4px grid (no 2px gap)");
-  assert.ok(!/\.notebook-view-count\s*\{[^}]*opacity:/s.test(nbCss), "selected view count must not attenuate contrast via opacity");
+  const asideCss = readFileSync(new URL("../apps/web/components/notebook-aside.css", import.meta.url), "utf8");
+  const allNbCss = `${nbCss}\n${asideCss}`;
+  assert.ok(!/\bgap:\s*2px\b/.test(allNbCss), "notebook CSS must adhere to 4px grid (no 2px gap)");
+  assert.ok(!/\.notebook-view-count\s*\{[^}]*opacity:/s.test(asideCss), "selected view count must not attenuate contrast via opacity");
+  assert.ok(!asideCss.includes(".notebook-constellation-box"), "14-day star map must not wrap cells in a box-in-box container");
+  assert.ok(!/\.notebook-view-switch\s*\{[^}]*background:\s*var\(--muted\)/s.test(asideCss), "content view switch must not use boxed muted pill container");
+  assert.ok(!/\.notebook-sky-cell\s*\{[^}]*border:\s*1px/s.test(asideCss), "14-day star cells must not draw square box borders");
+  assert.ok(!/\.notebook-sky-cell\[data-comic\]::after\s*\{[^}]*background:/s.test(asideCss), "lit star cells must share unified starlight hue regardless of entry type");
+  assert.ok(asideCss.includes(".notebook-tag-focus") && asideCss.includes(".notebook-view-hover") && asideCss.includes(".notebook-sky-focus") && nbCss.includes(".notebook-act-hover"), "GPU gliding focus indicators must be styled across aside and action row");
+  assert.ok(asideCss.includes('.notebook-view-bar[data-gliding="true"]') && asideCss.includes('.notebook-tag-bar[data-gliding="true"]') && asideCss.includes("transition: none !important"), "reduced-motion media query must override [data-gliding=true] specificity");
   assert.ok(/\.notebook-entry-tag\s*\{[^}]*max-width:\s*100%[^}]*text-overflow:\s*ellipsis/s.test(nbCss), "entry tags must guard 101-char overflow");
   assert.ok(/\.notebook-active-filters\s+\.active-filter\s*\{[^}]*max-width:\s*100%/s.test(nbCss), "ActiveFilter must guard long-tag overflow");
 
-  console.log(`PASS notebook v2 profile/comic-5img/TZ(${process.env.TZ ?? "system"})/nanosecond/avatar-allowlist-and-hash-mismatch/ui-v2`);
+  // 7. Cross-chunk / multi-VM-context shared globalThis store (Proxy + RSC + Webhook)
+  const sharedGlobal = {};
+  const loadSharedData = () =>
+    loadTs(
+      "../apps/web/lib/notebook-data.ts",
+      { "next/server": { connection: async () => {} }, "./notebook": notebook },
+      false,
+      { globalThis: sharedGlobal },
+    );
+  const proxyData = loadSharedData();
+  const rscData = loadSharedData();
+  const webhookData = loadSharedData();
+  let crossRevalidateCalls = 0;
+  const crossWebhookRoute = loadTs(
+    "../apps/web/app/api/webhooks/notebook/route.ts",
+    {
+      "next/navigation": { unstable_rethrow: () => {} },
+      "next/cache": { revalidateTag: () => { crossRevalidateCalls++; } },
+      "@/lib/notebook-data": webhookData,
+    },
+    false,
+    { globalThis: sharedGlobal },
+  );
+
+  const crossSecret = "cross-chunk-webhook-secret";
+  process.env.KUONSHIN_LOCAL_DIR = "";
+  process.env.KUONSHIN_GITHUB_REPO = "sin6626/KuonShin";
+  process.env.KUONSHIN_GITHUB_REF = "main";
+  process.env.KUONSHIN_GITHUB_TOKEN = "ghp_cross_chunk_token";
+  process.env.NOTEBOOK_WEBHOOK_SECRET = crossSecret;
+
+  const mkRemoteDoc = (id, imgPath, hash) => JSON.stringify({
+    version: 1,
+    generatedAt: "2026-12-02T10:00:00+08:00",
+    entries: [{
+      id,
+      publishedAt: "2026-12-02T09:00:00+08:00",
+      tags: ["复盘"],
+      content: `content-${id}`,
+      images: [{ path: imgPath, hash, width: 640, height: 640 }],
+    }],
+  });
+  const docV1 = mkRemoteDoc("old-1", "a/v1.webp", "1111aaaa");
+  const docV2 = mkRemoteDoc("new-2", "a/v2.webp", "2222bbbb");
+
+  const signCross = (body) => `sha256=${createHmac("sha256", crossSecret).update(body).digest("hex")}`;
+  const sendCrossWebhook = async () => {
+    const body = '{"ref":"refs/heads/main"}';
+    const res = await crossWebhookRoute.POST(new Request("http://localhost/api/webhooks/notebook", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": "push",
+        "x-hub-signature-256": signCross(body),
+      },
+      body,
+    }));
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { event: "push", revalidated: true });
+  };
+
+  // (A) Cold permalink request: Proxy -> RSC -> Media share 1 upstream fetch via globalThis[Symbol.for(...)]
+  let crossFetchCount = 0;
+  let upstreamDoc = docV1;
+  globalThis.fetch = async () => {
+    crossFetchCount++;
+    return new Response(upstreamDoc, { status: 200 });
+  };
+  assert.equal(await proxyData.shouldNotFoundNotebookRequest(new URLSearchParams("id=old-1")), false, "Proxy sees old-1 on cold fetch");
+  const coldIndex = await rscData.loadNotebookIndex();
+  assert.deepEqual(coldIndex.entries.map((e) => e.id), ["old-1"]);
+  assert.equal((await rscData.lookupPublishedMedia("a/v1.webp"))?.hash, "1111aaaa");
+  assert.equal(crossFetchCount, 1, "Proxy + RSC + media must reuse 1 cold remote fetch across VM contexts");
+  assert.ok(Object.getOwnPropertySymbols(sharedGlobal).includes(Symbol.for("yozora.notebook.store")), "store must live on globalThis[Symbol.for]");
+
+  // (B) Webhook cross-instance instant invalidation: Proxy, RSC, and media allowlist switch to V2 immediately
+  assert.equal(await proxyData.shouldNotFoundNotebookRequest(new URLSearchParams("id=new-2")), true, "before webhook, new-2 is 404");
+  upstreamDoc = docV2;
+  await sendCrossWebhook();
+  assert.equal(crossRevalidateCalls, 1);
+  assert.equal(await proxyData.shouldNotFoundNotebookRequest(new URLSearchParams("id=new-2")), false, "after webhook, Proxy immediately allows new-2");
+  assert.equal(await proxyData.shouldNotFoundNotebookRequest(new URLSearchParams("id=old-1")), true, "after webhook, Proxy immediately 404s deleted old-1");
+  const v2Index = await rscData.loadNotebookIndex();
+  assert.deepEqual(v2Index.entries.map((e) => e.id), ["new-2"]);
+  assert.equal(await rscData.lookupPublishedMedia("a/v1.webp"), null, "after webhook, old media removed from allowlist");
+  assert.equal((await rscData.lookupPublishedMedia("a/v2.webp"))?.hash, "2222bbbb", "after webhook, new media added to allowlist");
+  assert.equal(crossFetchCount, 2, "post-webhook Proxy + RSC + media share 1 fresh fetch");
+
+  // (C) In-flight stale response race guard: generation prevents stale V1 from poisoning post-webhook cache
+  webhookData.invalidateNotebookCache();
+  let releaseSlowV1;
+  let raceFetchCount = 0;
+  globalThis.fetch = () => {
+    raceFetchCount++;
+    if (raceFetchCount === 1) {
+      return new Promise((resolve) => {
+        releaseSlowV1 = () => resolve(new Response(docV1, { status: 200 }));
+      });
+    }
+    return Promise.resolve(new Response(docV2, { status: 200 }));
+  };
+  const slowReq = rscData.loadNotebookIndex();
+  await sendCrossWebhook();
+  releaseSlowV1();
+  const staleRes = await slowReq;
+  assert.deepEqual(staleRes.entries.map((e) => e.id), ["old-1"], "in-flight request resolves with its own response");
+  assert.equal(await proxyData.shouldNotFoundNotebookRequest(new URLSearchParams("id=new-2")), false, "stale V1 must NOT poison post-webhook Proxy cache");
+  assert.equal(await proxyData.shouldNotFoundNotebookRequest(new URLSearchParams("id=old-1")), true, "stale V1 must NOT linger after webhook");
+  assert.deepEqual((await rscData.loadNotebookIndex()).entries.map((e) => e.id), ["new-2"], "subsequent RSC load fetches fresh V2");
+  assert.equal(raceFetchCount, 2);
+
+  // (D) Remote cold timeout: single 5s timeout in Proxy -> <15ms 3s-cooldown hit in RSC (no double timeout), immediate recovery after invalidate
+  webhookData.invalidateNotebookCache();
+  let hangFetchCount = 0;
+  let hangMode = true;
+  globalThis.fetch = (_url, init) => {
+    hangFetchCount++;
+    if (!hangMode) return Promise.resolve(new Response(docV2, { status: 200 }));
+    return new Promise((_resolve, reject) => {
+      // AbortSignal.timeout 在 Node.js 中默认 unref，模拟挂起 socket 需保持事件循环存活至 abort 触发
+      const keepAlive = setTimeout(() => {}, 10_000);
+      init?.signal?.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(keepAlive);
+          reject(init.signal.reason ?? new Error("aborted"));
+        },
+        { once: true },
+      );
+    });
+  };
+  const tTimeoutStart = Date.now();
+  const proxyDuringTimeout = await proxyData.shouldNotFoundNotebookRequest(new URLSearchParams("id=new-2"));
+  const proxyTimeoutMs = Date.now() - tTimeoutStart;
+  assert.equal(proxyDuringTimeout, false, "Proxy must fail-open on remote timeout so RSC renders LoadError");
+  assert.equal(hangFetchCount, 1, "Proxy cold timeout triggers exactly 1 upstream fetch");
+  assert.ok(proxyTimeoutMs >= 4500 && proxyTimeoutMs < 7000, `Proxy timeout should use 5s budget, got ${proxyTimeoutMs}ms`);
+
+  const tCooldownStart = Date.now();
+  await assert.rejects(
+    () => rscData.loadNotebookIndex(),
+    (err) => err?.code === "remote_fetch_failed",
+    "RSC immediately reuses 3s failure cooldown",
+  );
+  const cooldownMs = Date.now() - tCooldownStart;
+  assert.ok(cooldownMs < 50, `RSC cooldown hit must be instantaneous (<50ms), got ${cooldownMs}ms`);
+  assert.equal(hangFetchCount, 1, "RSC must NOT issue a second upstream fetch during 3s failure cooldown");
+
+  // Config errors never enter remoteFailure cooldown; invalidate clears cooldown immediately
+  process.env.KUONSHIN_GITHUB_TOKEN = "";
+  await assert.rejects(() => rscData.loadNotebookIndex(), (err) => err?.code === "source_unconfigured");
+  process.env.KUONSHIN_GITHUB_TOKEN = "ghp_cross_chunk_token";
+  hangMode = false;
+  await sendCrossWebhook();
+  assert.deepEqual((await rscData.loadNotebookIndex()).entries.map((e) => e.id), ["new-2"], "invalidateNotebookCache must immediately clear failure cooldown");
+  assert.equal(hangFetchCount, 2);
+
+  // (E) Stateless HMAC failure token: 300+ concurrent tokens never evict active token, rejects forged/tampered/expired/wrong-secret, and real NextRequest proxy.ts strips external header across all branches
+  webhookData.invalidateNotebookCache();
+  let slowFailFetches = 0;
+  globalThis.fetch = async () => {
+    slowFailFetches++;
+    return new Response("upstream error", { status: 502 });
+  };
+  const verdictFail = await proxyData.checkNotebookProxyRequest(new URLSearchParams("id=new-2"));
+  assert.equal(verdictFail.notFound, false);
+  assert.ok(typeof verdictFail.failureToken === "string" && verdictFail.failureToken.split(":").length === 3, "Proxy failure must issue signed HMAC token");
+  assert.equal(slowFailFetches, 1);
+
+  // Issue 320 concurrent failure tokens (past previous 256 cap); first token must remain valid within 30s TTL with zero eviction
+  for (let i = 0; i < 320; i++) {
+    const extra = await proxyData.checkNotebookProxyRequest(new URLSearchParams(`id=concurrent-${i}`));
+    assert.ok(typeof extra.failureToken === "string");
+  }
+  assert.equal(slowFailFetches, 1, "320 concurrent checks during 3s cooldown must still reuse failure cooldown");
+
+  // Simulate 3s process cooldown expiring before first request's RSC runs (e.g. 4.2s Core i18n delay)
+  const storeObj = sharedGlobal[Symbol.for("yozora.notebook.store")];
+  assert.ok(storeObj?.remoteFailure && Buffer.isBuffer(storeObj.tokenSecret));
+  storeObj.remoteFailure.expiresAt = performance.now() - 1;
+
+  // First token verifies cleanly across VM contexts after 320 subsequent tokens and >3s cooldown expiry
+  const verifiedErr = rscData.verifyNotebookProxyFailureToken(verdictFail.failureToken);
+  assert.ok(verifiedErr instanceof notebook.NotebookError, "verified failure must use caller chunk's NotebookError");
+  assert.equal(verifiedErr?.code, "remote_fetch_failed");
+  assert.equal(slowFailFetches, 1);
+
+  // Tampered, malformed, expired, and foreign-secret tokens must all be rejected
+  const [tokCode, tokExp, tokSig] = verdictFail.failureToken.split(":");
+  const expiredExp = String(Math.max(0, Math.floor(performance.now()) - 10));
+  const expiredSig = createHmac("sha256", storeObj.tokenSecret).update(`${tokCode}:${expiredExp}`).digest("hex");
+  const foreignSig = createHmac("sha256", randomBytes(32)).update(`${tokCode}:${tokExp}`).digest("hex");
+  for (const badTok of [
+    "",
+    "forged-external-token",
+    `invalid_code:${tokExp}:${tokSig}`,
+    `${tokCode}:${Number(tokExp) + 1}:${tokSig}`,
+    `${tokCode}:${tokExp}:${tokSig.slice(0, -1)}${tokSig.endsWith("0") ? "1" : "0"}`,
+    `${tokCode}:${tokExp}:${tokSig}:extra`,
+    `${tokCode}:${expiredExp}:${expiredSig}`,
+    `${tokCode}:${tokExp}:${foreignSig}`,
+  ]) {
+    assert.equal(rscData.verifyNotebookProxyFailureToken(badTok), null, `must reject invalid/expired/forged token: ${badTok}`);
+  }
+
+  // Fresh HTTP request after 3s cooldown expiry retries upstream normally without Webhook
+  globalThis.fetch = async () => {
+    slowFailFetches++;
+    return new Response(docV2, { status: 200 });
+  };
+  assert.deepEqual((await rscData.loadNotebookIndex()).entries.map((e) => e.id), ["new-2"]);
+  assert.equal(slowFailFetches, 2);
+
+  // Real NextRequest test on apps/web/proxy.ts: unconditionally strip BOTH sentinel AND same-process valid HMAC tokens on every /notebook and /notebook/__not-found route
+  const nextServer = require("next/server");
+  const realI18nConfig = loadTs("../apps/web/lib/i18n/config.ts");
+  const proxyMod = loadTs(
+    "../apps/web/proxy.ts",
+    {
+      "next/server": nextServer,
+      "./lib/i18n/config": realI18nConfig,
+      "./lib/notebook-data": proxyData,
+    },
+    false,
+    { globalThis: sharedGlobal },
+  );
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/ai/i18n")) {
+      return new Response(JSON.stringify({ enabled: true, languages: ["en", "ja"] }), { status: 200 });
+    }
+    return new Response(docV2, { status: 200 });
+  };
+  const headerName = proxyData.NOTEBOOK_PROXY_FAILURE_HEADER;
+  const assertHeaderStripped = (res, label) => {
+    const overrideList = (res.headers.get("x-middleware-override-headers") ?? "").split(",").map((s) => s.trim());
+    assert.ok(overrideList.length > 0 && overrideList[0] !== "", `${label}: must explicitly override request headers`);
+    assert.ok(!overrideList.includes(headerName), `${label}: override list must strip ${headerName}`);
+    assert.equal(res.headers.get(`x-middleware-request-${headerName}`), null, `${label}: external token must not reach downstream`);
+  };
+  for (const [tokenLabel, tokenVal] of [
+    ["sentinel", "external-sentinel-value"],
+    ["valid-same-process-hmac", verdictFail.failureToken],
+  ]) {
+    const injectedHeaders = { [headerName]: tokenVal, "x-keep-test": "1" };
+    for (const [label, reqUrl, extraHeaders] of [
+      ["zh default /notebook rewrite", "http://127.0.0.1:2323/notebook", {}],
+      ["zh default /notebook?view=bad 404 rewrite", "http://127.0.0.1:2323/notebook?view=bad", {}],
+      ["zh internal /zh/notebook", "http://127.0.0.1:2323/zh/notebook", { "x-locale-rewrite": "1" }],
+      ["zh direct /notebook/__not-found", "http://127.0.0.1:2323/notebook/__not-found", {}],
+      ["zh internal /zh/notebook/__not-found", "http://127.0.0.1:2323/zh/notebook/__not-found", { "x-locale-rewrite": "1" }],
+      ["en /en/notebook", "http://127.0.0.1:2323/en/notebook", {}],
+      ["en /en/notebook?view=bad 404 rewrite", "http://127.0.0.1:2323/en/notebook?view=bad", {}],
+      ["en direct /en/notebook/__not-found", "http://127.0.0.1:2323/en/notebook/__not-found", {}],
+      ["ja /ja/notebook", "http://127.0.0.1:2323/ja/notebook", {}],
+      ["ja direct /ja/notebook/__not-found", "http://127.0.0.1:2323/ja/notebook/__not-found", {}],
+    ]) {
+      const req = new nextServer.NextRequest(reqUrl, { headers: { ...injectedHeaders, ...extraHeaders } });
+      const res = await proxyMod.proxy(req);
+      assertHeaderStripped(res, `${label} [${tokenLabel}]`);
+      assert.equal(res.headers.get("x-middleware-request-x-keep-test"), "1", `${label} [${tokenLabel}]: unrelated headers must remain intact`);
+    }
+  }
+  // Only when THIS proxy() invocation itself hits a remote failure does it mint & forward a fresh token
+  webhookData.invalidateNotebookCache();
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/ai/i18n")) {
+      return new Response(JSON.stringify({ enabled: true, languages: ["en", "ja"] }), { status: 200 });
+    }
+    return new Response("upstream down", { status: 502 });
+  };
+  const freshFailRes = await proxyMod.proxy(
+    new nextServer.NextRequest("http://127.0.0.1:2323/notebook?id=new-2", { headers: { [headerName]: "external-sentinel" } }),
+  );
+  const mintedToken = freshFailRes.headers.get(`x-middleware-request-${headerName}`);
+  assert.ok(mintedToken && mintedToken !== "external-sentinel", "proxy must replace stripped header with fresh minted token on own remote failure");
+  assert.equal(rscData.verifyNotebookProxyFailureToken(mintedToken)?.code, "remote_fetch_failed");
+
+  console.log(`PASS notebook v2 profile/comic-5img/TZ(${process.env.TZ ?? "system"})/nanosecond/avatar-allowlist-and-hash-mismatch/ui-v2/cross-chunk-store`);
 } finally {
   globalThis.fetch = savedFetch;
   for (const key of envKeys) {

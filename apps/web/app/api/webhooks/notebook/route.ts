@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { revalidateTag } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
+import { invalidateNotebookCache } from "@/lib/notebook-data";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const SIGNATURE_RE = /^sha256=([a-f\d]{64})$/i;
@@ -72,6 +73,7 @@ export async function POST(request: Request) {
   }
 
   try {
+    invalidateNotebookCache();
     revalidateTag("notebook", { expire: 0 });
   } catch (error) {
     unstable_rethrow(error);

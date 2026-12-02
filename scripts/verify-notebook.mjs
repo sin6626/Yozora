@@ -21,6 +21,7 @@ function loadTs(relPath, mocks = {}, globals = {}, jsx = false) {
     module: mod,
     exports: mod.exports,
     URL,
+    URLSearchParams,
     Response,
     Request,
     Headers,
@@ -30,6 +31,7 @@ function loadTs(relPath, mocks = {}, globals = {}, jsx = false) {
     Buffer,
     process,
     console,
+    performance,
     setTimeout,
     clearTimeout,
     fetch: (...args) => globalThis.fetch(...args),
@@ -161,11 +163,14 @@ const notebookListMod = loadTs(
         if (err === NOT_FOUND_ERR) throw err;
       },
     },
+    "next/headers": { headers: async () => new Headers() },
     "../lib/date": dateMod,
     "../lib/i18n/config": { htmlLang: () => "zh-CN" },
     "../lib/i18n/server": { getLocale: async () => "zh", getT: async () => zhMessages },
     "../lib/notebook": notebook,
     "../lib/notebook-data": {
+      NOTEBOOK_PROXY_FAILURE_HEADER: "x-yozora-notebook-proxy-token",
+      verifyNotebookProxyFailureToken: () => null,
       loadNotebookIndex: async () => {
         if (mockIndexError) throw mockIndexError;
         return mockIndexResult;
@@ -174,7 +179,7 @@ const notebookListMod = loadTs(
     "./image-lightbox": { __esModule: true, default: ({ children }) => React.createElement("div", null, children) },
     "./list-filters": listFiltersMock,
     "./load-error": { __esModule: true, default: ({ what, href }) => React.createElement("p", { role: "alert", "data-retry": href }, `${what}读取失败`) },
-    "./locale-provider": { __esModule: true, default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children) },
+    "./locale-provider": { __esModule: true, default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children), useLocale: () => "zh" },
     "./notebook-aside": { __esModule: true, default: () => null },
     "./notebook-avatar": { __esModule: true, default: () => null },
     "./notebook-body": { __esModule: true, default: NotebookBody },
@@ -185,6 +190,7 @@ const notebookListMod = loadTs(
       NotebookEntryMediaScope: ({ children }) => React.createElement(React.Fragment, null, children),
       NotebookGalleryButton: () => null,
     },
+    "./notebook-workspace": { __esModule: true, default: (props) => React.createElement("div", { "data-workspace": "true", ...props }) },
     "./details-sidebar.css": {},
     "./notebook.css": {},
   },
@@ -196,10 +202,10 @@ const notebookListMod = loadTs(
 
 // 101-char tag matches exact entry without truncation
 const longTagTree = await notebookListMod.default({ searchParams: Promise.resolve({ tag: longTag }) });
-const longTagStreamCall = longTagTree.props.children[1].props.children.find((node) => node && node.type === notebookListMod.NotebookStream);
-assert.ok(longTagStreamCall, "101-char valid tag must match entry instead of truncating to empty");
-assert.equal(longTagStreamCall.props.entries.length, 1);
-assert.equal(longTagStreamCall.props.entries[0].id, "long-tag-entry");
+assert.equal(longTagTree.props.initialFilter?.tag, longTag, "101-char valid tag must be preserved in initialFilter without truncation");
+const longTagMatches = notebook.paginateNotebookEntries(longTagTree.props.allEntries, { tag: longTagTree.props.initialFilter.tag }).data;
+assert.equal(longTagMatches.length, 1);
+assert.equal(longTagMatches[0].id, "long-tag-entry");
 
 // Invalid, empty, or duplicated query params call notFound() synchronously before streaming
 for (const badParams of [
@@ -240,9 +246,11 @@ assert.ok(notebookPageSrc.includes("export const instant = false") && !notebookP
 const notebookMediaSrc = readFileSync(new URL("../apps/web/components/notebook-media.tsx", import.meta.url), "utf8");
 assert.ok(notebookMediaSrc.includes("img.complete") && notebookMediaSrc.includes("img.naturalHeight / img.naturalWidth"), "notebook-media.tsx must detect natural strip ratio when width/height omitted");
 
-const notebookCss = readFileSync(new URL("../apps/web/components/notebook.css", import.meta.url), "utf8");
-assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(notebookCss) && !/\brgba?\(|\bhsla?\(/.test(notebookCss), "notebook.css must not hardcode colors");
-assert.ok(!notebookCss.includes("prefers-color-scheme"), "notebook.css must not nest prefers-color-scheme");
+for (const cssRel of ["../apps/web/components/notebook.css", "../apps/web/components/notebook-aside.css"]) {
+  const css = readFileSync(new URL(cssRel, import.meta.url), "utf8");
+  assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(css) && !/\brgba?\(|\bhsla?\(/.test(css), `${cssRel} must not hardcode colors`);
+  assert.ok(!css.includes("prefers-color-scheme"), `${cssRel} must not nest prefers-color-scheme`);
+}
 const lightboxCss = readFileSync(new URL("../apps/web/components/image-lightbox.css", import.meta.url), "utf8");
 assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(lightboxCss) && !/\brgba?\(|\bhsla?\(/.test(lightboxCss), "image-lightbox.css must not hardcode colors");
 assert.ok(lightboxCss.includes(".lightbox[data-tall]") && lightboxCss.includes("overflow-y: auto"), "image-lightbox.css must support tall vertical scroll");
@@ -325,8 +333,6 @@ try {
   );
 
   const dataMod = loadTs("../apps/web/lib/notebook-data.ts", {
-    "server-only": {},
-    "next/cache": { cacheLife: () => {}, cacheTag: () => {} },
     "next/server": { connection: async () => {} },
     "./notebook": notebook,
   });
@@ -495,8 +501,6 @@ try {
   });
 
   const remoteDataMod = loadTs("../apps/web/lib/notebook-data.ts", {
-    "server-only": {},
-    "next/cache": { cacheLife: () => {}, cacheTag: () => {} },
     "next/server": { connection: async () => {} },
     "./notebook": notebook,
   });
@@ -682,8 +686,6 @@ try {
     }],
   });
   const ledgerDataMod = loadTs("../apps/web/lib/notebook-data.ts", {
-    "server-only": {},
-    "next/cache": { cacheLife: () => {}, cacheTag: () => {} },
     "next/server": { connection: async () => {} },
     "./notebook": notebook,
   });
@@ -801,9 +803,11 @@ try {
 
   // 3. Webhook POST /api/webhooks/notebook
   const revalidateCalls = [];
+  let invalidateCalls = 0;
   let failRevalidate = false;
   const webhookRoute = loadTs("../apps/web/app/api/webhooks/notebook/route.ts", {
     "next/navigation": { unstable_rethrow: () => {} },
+    "@/lib/notebook-data": { invalidateNotebookCache: () => { invalidateCalls++; } },
     "next/cache": {
       revalidateTag: (...args) => {
         if (failRevalidate) throw new Error("cache down");
@@ -835,23 +839,27 @@ try {
   assert.equal(pingRes.status, 200);
   assert.deepEqual(await pingRes.json(), { event: "ping", revalidated: false });
   assert.equal(revalidateCalls.length, 0);
+  assert.equal(invalidateCalls, 0);
 
   const otherBody = '{"ref":"refs/heads/dev"}';
   const otherRes = await webhookRoute.POST(req(otherBody, { "x-github-event": "push", "x-hub-signature-256": sign(otherBody) }));
   assert.equal(otherRes.status, 200);
   assert.deepEqual(await otherRes.json(), { event: "push", revalidated: false });
   assert.equal(revalidateCalls.length, 0);
+  assert.equal(invalidateCalls, 0);
 
   const mainBody = '{"ref":"refs/heads/main","commits":[{"modified":["README.md"]}]}';
   const mainRes = await webhookRoute.POST(req(mainBody, { "x-github-event": "push", "x-hub-signature-256": sign(mainBody) }));
   assert.equal(mainRes.status, 200);
   assert.deepEqual(await mainRes.json(), { event: "push", revalidated: true });
   assert.deepEqual(plain(revalidateCalls.at(-1)), ["notebook", { expire: 0 }]);
+  assert.equal(invalidateCalls, 1);
 
   const manualBody = '{"action":"revalidate"}';
   const manualRes = await webhookRoute.POST(req(manualBody, { "x-hub-signature-256": sign(manualBody) }));
   assert.equal(manualRes.status, 200);
   assert.deepEqual(await manualRes.json(), { event: "manual", revalidated: true });
+  assert.equal(invalidateCalls, 2);
 
   const hugeBody = "x".repeat(1024 * 1024 + 1);
   assert.equal((await webhookRoute.POST(req(hugeBody, { "x-hub-signature-256": sign(hugeBody) }))).status, 413);

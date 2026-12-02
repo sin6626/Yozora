@@ -1,0 +1,652 @@
+/* 真的小本子 v2：左侧吸顶星图档案栏（方向 C，左稳不动）
+   无盒中盒套娃，100% 沿用 Yozora 语义令牌与 4px 网格 */
+
+.notebook-aside {
+  position: sticky;
+  top: calc(var(--header-height) + var(--space-6));
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+  max-height: calc(100dvh - var(--header-height) - var(--space-12));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.notebook-profile-card {
+  display: grid;
+  gap: var(--space-3);
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+}
+
+.notebook-profile-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.notebook-aside-avatar {
+  width: 3rem;
+  height: 3rem;
+}
+
+.notebook-profile-identity {
+  min-width: 0;
+  flex: 1;
+}
+
+.notebook-title {
+  margin: 0;
+  color: var(--foreground);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: var(--leading-tight);
+}
+
+.notebook-profile-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  margin: var(--space-1) 0 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
+}
+
+.notebook-profile-name {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.notebook-profile-handle {
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.notebook-profile-bio {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.notebook-profile-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding-top: var(--space-1);
+}
+
+.notebook-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+}
+
+.notebook-stat {
+  display: inline-flex;
+  flex-direction: row-reverse;
+  align-items: baseline;
+  gap: var(--space-1);
+}
+
+.notebook-stat dt {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+
+.notebook-stat dd {
+  margin: 0;
+  color: var(--foreground);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.notebook-icon-box {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 1rem;
+  height: 1rem;
+}
+
+.notebook-rss-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  height: 1.75rem;
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  transition:
+    border-color var(--duration-fast),
+    background-color var(--duration-fast),
+    color var(--duration-fast);
+}
+
+.notebook-rss-compact {
+  display: none;
+}
+
+@media (hover: hover) {
+  .notebook-rss-link:hover {
+    border-color: var(--border);
+    background: color-mix(in srgb, var(--foreground) 6%, transparent);
+    color: var(--primary);
+  }
+}
+
+.notebook-rss-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.notebook-aside-section {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.notebook-section-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  letter-spacing: 0.06em;
+}
+
+.notebook-section-label > span:first-child:is(:lang(zh), :lang(ja)) {
+  letter-spacing: 0.16em;
+}
+
+.notebook-section-meta {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  transition: color var(--duration-fast);
+}
+
+.notebook-section-meta[data-active] {
+  color: var(--primary);
+}
+
+/* ---------- 内容视图（无外框套娃：发丝底轨 + GPU 滑动焦点背板 + 星光底条） ---------- */
+.notebook-view-switch {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--border);
+}
+
+.notebook-view-hover {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  pointer-events: none;
+  will-change: transform, width;
+  transition: opacity var(--duration-fast) ease;
+}
+
+.notebook-view-hover[data-gliding="true"] {
+  transition:
+    transform 220ms var(--ease-out),
+    width 220ms var(--ease-out),
+    height 220ms var(--ease-out),
+    opacity var(--duration-fast) ease;
+}
+
+.notebook-view-bar {
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  z-index: 1;
+  height: 2px;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  box-shadow: 0 0 8px var(--star-glow);
+  pointer-events: none;
+  will-change: transform, width;
+}
+
+.notebook-view-bar[data-gliding="true"] {
+  transition:
+    transform 240ms var(--ease-out),
+    width 240ms var(--ease-out);
+}
+
+.notebook-view-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: var(--space-1);
+  min-width: 0;
+  height: 2rem;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  transition: color var(--duration-fast);
+}
+
+@media (hover: hover) {
+  .notebook-view-btn:hover {
+    color: var(--foreground);
+  }
+}
+
+.notebook-view-btn[aria-current="page"] {
+  color: var(--foreground);
+}
+
+.notebook-view-btn[aria-current="page"] .notebook-view-count {
+  color: var(--primary);
+}
+
+/* 水合测量完成前的 SSR 降级底条，避免首帧闪烁 */
+.notebook-view-switch:not([data-glide-ready]) .notebook-view-btn[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: calc(var(--space-1) * -1 - 1px);
+  left: 0;
+  height: 2px;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  box-shadow: 0 0 8px var(--star-glow);
+}
+
+.notebook-view-btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.notebook-view-count {
+  color: var(--muted-foreground);
+  transition: color var(--duration-fast);
+}
+
+/* ---------- 近 14 日星图（无外框、无小方格：双行星轨 + 统一星点光源 + 滑动焦点光环） ---------- */
+.notebook-sky-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--space-1);
+  padding-block: var(--space-1);
+}
+
+/* 两条两端渐隐的极淡水平星轨线，穿过两行星点中心 */
+.notebook-sky-grid::before,
+.notebook-sky-grid::after {
+  content: "";
+  position: absolute;
+  right: 0.5rem;
+  left: 0.5rem;
+  height: 1px;
+  background: linear-gradient(
+    to right,
+    transparent,
+    var(--constellation-line) 12%,
+    var(--constellation-line) 88%,
+    transparent
+  );
+  pointer-events: none;
+}
+
+.notebook-sky-grid::before {
+  top: calc(25% + var(--space-1) * 0.25);
+}
+
+.notebook-sky-grid::after {
+  bottom: calc(25% + var(--space-1) * 0.25);
+}
+
+.notebook-sky-focus {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-top: -0.875rem;
+  margin-left: -0.875rem;
+  border: 1px solid color-mix(in srgb, var(--primary) 36%, transparent);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  pointer-events: none;
+  will-change: transform;
+  transition:
+    opacity var(--duration-fast) ease,
+    border-color var(--duration-fast) ease,
+    background-color var(--duration-fast) ease;
+}
+
+.notebook-sky-focus[data-mode="active"] {
+  border-color: color-mix(in srgb, var(--primary) 55%, transparent);
+  background: color-mix(in srgb, var(--primary) 13%, transparent);
+}
+
+.notebook-sky-focus[data-gliding="true"] {
+  transition:
+    transform 240ms var(--ease-out),
+    opacity var(--duration-fast) ease,
+    border-color var(--duration-fast) ease,
+    background-color var(--duration-fast) ease;
+}
+
+.notebook-sky-cell {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+}
+
+/* 空日：克制极淡的微星尘点，无方格无边框 */
+.notebook-sky-cell[data-empty]::after {
+  content: "";
+  width: 0.1875rem;
+  height: 0.1875rem;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--muted-foreground) 34%, transparent);
+}
+
+/* 亮灯日：统一 Yozora 主强调星光点光源，不按内容类型变色 */
+.notebook-sky-cell[data-lit]::after {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--radius-full);
+  background: radial-gradient(
+    circle,
+    var(--primary) 0 46%,
+    color-mix(in srgb, var(--primary) 42%, transparent) 72%,
+    transparent 100%
+  );
+  box-shadow: 0 0 8px var(--star-glow);
+  transition: transform var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast);
+}
+
+.notebook-sky-cell[data-lit][data-multi]::after,
+.notebook-sky-cell[data-lit][data-comic]::after {
+  width: 0.625rem;
+  height: 0.625rem;
+  box-shadow: 0 0 10px var(--star-glow);
+}
+
+@media (hover: hover) {
+  .notebook-sky-cell[data-lit]:hover::after {
+    transform: scale(1.25);
+    box-shadow: 0 0 12px var(--star-glow);
+  }
+}
+
+/* 选中日：星点核心加细腻十字星芒 */
+.notebook-sky-cell[aria-current="date"]::before {
+  content: "";
+  position: absolute;
+  width: 1rem;
+  height: 1rem;
+  background:
+    linear-gradient(to right, transparent, var(--primary) 50%, transparent) center / 100% 1px no-repeat,
+    linear-gradient(to bottom, transparent, var(--primary) 50%, transparent) center / 1px 100% no-repeat;
+  opacity: 0.78;
+  pointer-events: none;
+}
+
+.notebook-sky-cell:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+/* ---------- 竖向标签索引（共享 GPU 焦点悬浮背板 + 独立星光激活条，选中不改字重） ---------- */
+.notebook-tags {
+  position: relative;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.notebook-tag-focus {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--primary) 9%, transparent);
+  pointer-events: none;
+  will-change: transform, width, height;
+  transition:
+    background-color var(--duration-fast) ease,
+    box-shadow var(--duration-fast) ease,
+    opacity var(--duration-fast) ease;
+}
+
+.notebook-tag-focus[data-mode="hover"] {
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+
+.notebook-tag-focus[data-gliding="true"] {
+  transition:
+    transform 220ms var(--ease-out),
+    width 220ms var(--ease-out),
+    height 220ms var(--ease-out),
+    background-color var(--duration-fast) ease,
+    box-shadow var(--duration-fast) ease,
+    opacity var(--duration-fast) ease;
+}
+
+.notebook-tag-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  pointer-events: none;
+  will-change: transform, width, height;
+}
+
+.notebook-tag-bar::after {
+  content: "";
+  position: absolute;
+  top: 0.375rem;
+  bottom: 0.375rem;
+  left: 0;
+  width: 2px;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  box-shadow: 0 0 8px var(--star-glow);
+}
+
+.notebook-tag-bar[data-gliding="true"] {
+  transition:
+    transform 240ms var(--ease-out),
+    width 240ms var(--ease-out),
+    height 240ms var(--ease-out);
+}
+
+.notebook-tag-chip {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 2rem;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+  transition: color var(--duration-fast);
+}
+
+.notebook-tag-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .notebook-tag-chip:hover {
+    color: var(--foreground);
+  }
+}
+
+.notebook-tag-chip[aria-current="page"] {
+  color: var(--primary);
+}
+
+.notebook-tag-chip[aria-current="page"] .tag-count {
+  color: var(--primary);
+}
+
+/* 水合前 SSR 降级激活态 */
+.notebook-tags:not([data-glide-ready]) .notebook-tag-chip[aria-current="page"] {
+  background: color-mix(in srgb, var(--primary) 9%, transparent);
+}
+
+.notebook-tags:not([data-glide-ready]) .notebook-tag-chip[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  top: 0.375rem;
+  bottom: 0.375rem;
+  left: 0;
+  width: 2px;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  box-shadow: 0 0 8px var(--star-glow);
+}
+
+.notebook-tag-chip:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* ---------- 移动端与窄屏（≤1023px）左栏收敛 ---------- */
+@media (max-width: 63.9375rem) {
+  .notebook-aside {
+    position: static;
+    gap: var(--space-4);
+    max-height: none;
+    overflow: visible;
+    padding-bottom: var(--space-4);
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  }
+
+  .notebook-profile-card {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+
+  .notebook-rss-wide {
+    display: none;
+  }
+
+  .notebook-rss-compact {
+    display: inline-flex;
+    flex: none;
+  }
+
+  .notebook-sky-grid {
+    grid-template-columns: repeat(14, minmax(0, 1fr));
+    gap: var(--space-1);
+  }
+
+  .notebook-sky-grid::before {
+    top: 50%;
+  }
+
+  .notebook-sky-grid::after {
+    display: none;
+  }
+
+  .notebook-tags {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: var(--space-1);
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    padding-bottom: var(--space-1);
+    scrollbar-width: none;
+  }
+
+  .notebook-tags::-webkit-scrollbar {
+    display: none;
+  }
+
+  .notebook-tag-bar::after {
+    top: auto;
+    right: var(--space-2);
+    bottom: 0;
+    left: var(--space-2);
+    width: auto;
+    height: 2px;
+  }
+
+  .notebook-tags:not([data-glide-ready]) .notebook-tag-chip[aria-current="page"]::before {
+    top: auto;
+    right: var(--space-2);
+    bottom: 0;
+    left: var(--space-2);
+    width: auto;
+    height: 2px;
+  }
+
+  .notebook-tag-chip {
+    flex: none;
+    max-width: min(100%, 16rem);
+    font-size: var(--text-xs);
+    white-space: nowrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notebook-rss-link,
+  .notebook-section-meta,
+  .notebook-view-hover,
+  .notebook-view-hover[data-gliding="true"],
+  .notebook-view-bar,
+  .notebook-view-bar[data-gliding="true"],
+  .notebook-view-btn,
+  .notebook-view-count,
+  .notebook-sky-focus,
+  .notebook-sky-focus[data-gliding="true"],
+  .notebook-sky-cell[data-lit]::after,
+  .notebook-tag-focus,
+  .notebook-tag-focus[data-gliding="true"],
+  .notebook-tag-bar,
+  .notebook-tag-bar[data-gliding="true"],
+  .notebook-tag-chip {
+    transition: none !important;
+    animation: none !important;
+  }
+}

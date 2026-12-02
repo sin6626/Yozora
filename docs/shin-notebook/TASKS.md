@@ -137,3 +137,8 @@
   - **目标**：在深/浅双主题与桌面 `1920×991` / 窄桌面 `1024×768` / 移动 `375×812` 三视口下完成实机渲染与交互扫雷（14 日星点跳转、全部/图文/四格切换、灯箱点空白关闭与左右切图、复制直链、单条直链、无 `profile` 降级），并错开 dev 跑通纯净 `pnpm build`。
   - **涉及文件**：`scripts/e2e/notebook.mjs` 及相关回归检查。
   - **完成判据**：全量 E2E、实机截图验收与纯净 `pnpm build` 通过，自启服务与无头浏览器彻底清理。
+
+- [x] **T09: 全页 UI Slop 全面整治、左稳右动无刷新切换与 GPU 焦点悬浮动效**
+  - **目标**：彻底移除「内容视图」灰框套娃胶囊与「近 14 日星图」外框套 14 小方格及按类型变色等 UI Slop；拆出 `notebook-aside.css`（单文件均 ≤ 1000 行）；建立客户端 `NotebookWorkspace` 左稳右动无刷新架构（保留服务端 11 类真实 HTTP 404 与完整 SSR，普通左键走 `history.pushState` + `popstate`，切换筛选时左侧栏 DOM 实例恒定不变且不触发整页 `ViewTransition`）；在内容视图、14 日星点、标签索引与底行操作栏落地 GPU `translate3d` 焦点悬浮与激活滑动指示器（严格遵循 `prefers-reduced-motion`）；统一 Proxy/RSC/Webhook 进程级共享存储与无状态 HMAC 失败透传令牌，杜绝生产 standalone 缓存分裂与同请求双重超时。
+  - **涉及文件**：`apps/web/lib/notebook.ts`、`apps/web/lib/notebook-data.ts`、`apps/web/proxy.ts`、`apps/web/app/api/webhooks/notebook/route.ts`、`apps/web/components/notebook-glide.ts`、`apps/web/components/notebook-aside.tsx`、`apps/web/components/notebook-aside.css`、`apps/web/components/notebook-workspace.tsx`、`apps/web/components/notebook-list.tsx`、`apps/web/components/notebook.css`、`apps/web/components/page-transition.tsx`、`scripts/verify-notebook.mjs`、`scripts/verify-notebook-v2.mjs`、`scripts/e2e/notebook.mjs`、`scripts/e2e/notebook-remote-standalone.mjs`。
+  - **完成判据**：`pnpm typecheck`、`pnpm lint`、`pnpm verify`、`scripts/e2e/notebook.mjs`、`scripts/e2e/notebook-remote-standalone.mjs` 与纯净无 `KUONSHIN_*` 环境变量下的 `pnpm build` 全部通过（已完成 Round 5 审查并勾选提交）。

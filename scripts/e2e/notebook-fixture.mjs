@@ -135,7 +135,7 @@ export async function createNotebookFixture(targetDir, { withProfile = true, now
       {
         id: "fixture-text-only",
         publishedAt: `${dayTextOnly}T20:10:00+08:00`,
-        tags: ["复盘"],
+        tags: ["复盘", "__all__"],
         content: "纯文字复盘动态：仅出现在全部视图，不出现在图文与四格视图。",
         images: [],
       },

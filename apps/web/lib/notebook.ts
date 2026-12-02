@@ -35,7 +35,17 @@ export type NotebookIndex = {
 
 export type NotebookMediaLayout = "strip" | "single" | "grid-2" | "grid-3" | "grid-4";
 
+export const NOTEBOOK_PAGE_SIZE = 20;
+
 export type NotebookMediaView = "all" | "media" | "comic";
+
+export type NotebookFilterState = {
+  view: NotebookMediaView;
+  tag?: string;
+  day?: string;
+  id?: string;
+  page: number;
+};
 
 export type NotebookActivityDay = {
   date: string;
@@ -624,6 +634,120 @@ export function safeNotebookLinkHref(value: string | undefined): { href: string;
   const parsed = new URL(resolved);
   if (parsed.pathname.startsWith("//")) return null;
   return { href: `${parsed.pathname}${parsed.search}${parsed.hash}`, external: false };
+}
+
+export function notebookHref({
+  tag,
+  view,
+  day,
+  id,
+  page = 1,
+}: {
+  tag?: string;
+  view?: NotebookMediaView;
+  day?: string;
+  id?: string;
+  page?: number;
+}): string {
+  if (id) return `/notebook?id=${encodeURIComponent(id)}`;
+  const params = new URLSearchParams();
+  if (view && view !== "all") params.set("view", view);
+  if (day) params.set("day", day);
+  if (tag) params.set("tag", tag);
+  if (page > 1) params.set("page", String(page));
+  const query = params.toString();
+  return query ? `/notebook?${query}` : "/notebook";
+}
+
+export function parseNotebookSearch(
+  search: string,
+  validEntryIds?: ReadonlySet<string>,
+): NotebookFilterState {
+  const params = new URLSearchParams(search);
+  const rawId = params.get("id")?.trim();
+  if (rawId && isNotebookId(rawId) && (!validEntryIds || validEntryIds.has(rawId))) {
+    return { view: "all", id: rawId, page: 1 };
+  }
+  const parsedView = parseNotebookMediaView(params.get("view") ?? undefined) ?? "all";
+  const parsedDay = parseNotebookDay(params.get("day") ?? undefined) ?? undefined;
+  const rawTag = params.get("tag")?.trim() || undefined;
+  const rawPage = params.get("page");
+  const parsedPage = rawPage && /^[1-9]\d*$/.test(rawPage) ? Number(rawPage) : 1;
+  return {
+    view: parsedView,
+    ...(rawTag ? { tag: rawTag } : {}),
+    ...(parsedDay ? { day: parsedDay } : {}),
+    page: Number.isSafeInteger(parsedPage) && parsedPage >= 1 ? parsedPage : 1,
+  };
+}
+
+// 严格查询参数校验（供 proxy.ts 与服务端 NotebookList 共用）：任何非法/空/重复参数均返回 null 触发真实 HTTP 404
+export function parseNotebookStrictQuery(
+  input: URLSearchParams | Readonly<Record<string, string | string[] | undefined>>,
+): NotebookFilterState | null {
+  const readSingle = (key: string): { ok: true; value: string | undefined } | { ok: false } => {
+    if (input instanceof URLSearchParams) {
+      const values = input.getAll(key);
+      if (values.length === 0) return { ok: true, value: undefined };
+      if (values.length > 1) return { ok: false };
+      return { ok: true, value: values[0] };
+    }
+    const raw = input[key];
+    if (raw === undefined) return { ok: true, value: undefined };
+    if (typeof raw !== "string") return { ok: false };
+    return { ok: true, value: raw };
+  };
+
+  const pageParam = readSingle("page");
+  if (!pageParam.ok) return null;
+  const rawPage = pageParam.value ?? "1";
+  if (!/^[1-9]\d*$/.test(rawPage)) return null;
+  const page = Number(rawPage);
+  if (!Number.isSafeInteger(page)) return null;
+
+  const idParam = readSingle("id");
+  if (!idParam.ok) return null;
+  let id: string | undefined;
+  if (idParam.value !== undefined) {
+    if (!isNotebookId(idParam.value) || page !== 1) return null;
+    id = idParam.value;
+  }
+
+  const viewParam = readSingle("view");
+  if (!viewParam.ok) return null;
+  let view: NotebookMediaView = "all";
+  if (viewParam.value !== undefined) {
+    if (!viewParam.value) return null;
+    const parsedView = parseNotebookMediaView(viewParam.value);
+    if (!parsedView) return null;
+    view = parsedView;
+  }
+
+  const dayParam = readSingle("day");
+  if (!dayParam.ok) return null;
+  let day: string | undefined;
+  if (dayParam.value !== undefined) {
+    const parsedDay = parseNotebookDay(dayParam.value);
+    if (!parsedDay) return null;
+    day = parsedDay;
+  }
+
+  const tagParam = readSingle("tag");
+  if (!tagParam.ok) return null;
+  let tag: string | undefined;
+  if (tagParam.value !== undefined) {
+    const trimmed = tagParam.value.trim();
+    if (!trimmed) return null;
+    tag = trimmed;
+  }
+
+  if (id) return { view: "all", id, page: 1 };
+  return {
+    view,
+    ...(tag ? { tag } : {}),
+    ...(day ? { day } : {}),
+    page,
+  };
 }
 
 export function notebookImagesFeedHtml(images: readonly NotebookImage[], siteUrl: string): string {

@@ -288,10 +288,138 @@ try {
     assert.ok(strip && strip.layout === "strip" && strip.width <= 420, `${stripId} 长竖条排版异常：${JSON.stringify(strip)}`);
   }
 
-  // 4. 真实点击动态 14 日星点（dayFiveImgs）跳转 ?day= 并清除返回全部
+  // 4. 反 UI Slop 计算样式核查 + 焦点悬浮（Hover Gliding）实测 + 左稳右动无刷新切换与前进/后退
+  const antiSlop = await browser.evaluate(`(() => {
+    const viewSwitch = document.querySelector(".notebook-view-switch");
+    const viewStyle = viewSwitch ? getComputedStyle(viewSwitch) : null;
+    const skyCells = [...document.querySelectorAll(".notebook-sky-cell")];
+    const litStars = [...document.querySelectorAll(".notebook-sky-cell[data-lit]")];
+    return {
+      constellationBoxes: document.querySelectorAll(".notebook-constellation-box").length,
+      viewSwitchBg: viewStyle?.backgroundColor,
+      viewSwitchTopBorder: viewStyle?.borderTopWidth,
+      skyCellsBoxless: skyCells.every((el) => {
+        const s = getComputedStyle(el);
+        return s.borderTopWidth === "0px" && s.backgroundColor === "rgba(0, 0, 0, 0)";
+      }),
+      litStarBgs: [...new Set(litStars.map((el) => getComputedStyle(el, "::after").backgroundImage))],
+    };
+  })()`);
+  assert.equal(antiSlop.constellationBoxes, 0, "14 日星图不得再包外层盒中盒 .notebook-constellation-box");
+  assert.equal(antiSlop.viewSwitchBg, "rgba(0, 0, 0, 0)", "内容视图切换栏不得使用灰底大外框");
+  assert.equal(antiSlop.viewSwitchTopBorder, "0px", "内容视图切换栏不得画四边大外框");
+  assert.equal(antiSlop.skyCellsBoxless, true, "14 日星点格不得画小方格边框或底色");
+  assert.equal(antiSlop.litStarBgs.length, 1, `同组件亮灯星点应保持统一星光色相，实际 ${JSON.stringify(antiSlop.litStarBgs)}`);
+
+  // 实测 GPU 焦点悬浮背板随鼠标悬停真实移动（标签索引 / 内容视图 / 14 日星点）
+  const hoverTargets = await browser.evaluate(`(() => {
+    const center = (el) => {
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), top: r.top, left: r.left };
+    };
+    const tags = [...document.querySelectorAll(".notebook-tags .notebook-tag-chip")];
+    const views = [...document.querySelectorAll(".notebook-view-switch .notebook-view-btn")];
+    const stars = [...document.querySelectorAll(".notebook-sky-cell[data-lit]")];
+    const main = document.querySelector(".notebook-main").getBoundingClientRect();
+    return {
+      tag0: center(tags[0]),
+      tag1: center(tags[1]),
+      tag3: center(tags[3]),
+      view1: center(views[1]),
+      view2: center(views[2]),
+      star0: { ...center(stars[0]), day: stars[0].getAttribute("href")?.match(/day=(\\d{4}-\\d{2}-\\d{2})/)?.[1] },
+      star1: { ...center(stars[1]), day: stars[1].getAttribute("href")?.match(/day=(\\d{4}-\\d{2}-\\d{2})/)?.[1] },
+      neutral: { x: Math.round(main.left + 80), y: Math.round(main.top + 40) },
+    };
+  })()`);
+
+  await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: hoverTargets.tag1.x, y: hoverTargets.tag1.y });
+  await sleep(300);
+  const tagGlide1 = await browser.evaluate(`(() => {
+    const el = document.querySelector(".notebook-tag-focus");
+    return el ? { mode: el.dataset.mode, top: el.getBoundingClientRect().top } : null;
+  })()`);
+  assert.ok(tagGlide1 && tagGlide1.mode === "hover" && Math.abs(tagGlide1.top - hoverTargets.tag1.top) <= 2, `标签悬浮背板未滑到第 2 项：${JSON.stringify(tagGlide1)} vs ${hoverTargets.tag1.top}`);
+
+  await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: hoverTargets.tag3.x, y: hoverTargets.tag3.y });
+  await sleep(300);
+  const tagGlide3 = await browser.evaluate(`(() => {
+    const el = document.querySelector(".notebook-tag-focus");
+    return el ? { mode: el.dataset.mode, top: el.getBoundingClientRect().top } : null;
+  })()`);
+  assert.ok(tagGlide3 && tagGlide3.mode === "hover" && Math.abs(tagGlide3.top - hoverTargets.tag3.top) <= 2, `标签悬浮背板未滑到第 4 项：${JSON.stringify(tagGlide3)} vs ${hoverTargets.tag3.top}`);
+
+  await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: hoverTargets.neutral.x, y: hoverTargets.neutral.y });
+  await sleep(300);
+  const tagReturn = await browser.evaluate(`(() => {
+    const el = document.querySelector(".notebook-tag-focus");
+    return el ? { mode: el.dataset.mode, top: el.getBoundingClientRect().top } : null;
+  })()`);
+  assert.ok(tagReturn && tagReturn.mode === "active" && Math.abs(tagReturn.top - hoverTargets.tag0.top) <= 2, `离开标签栏后悬浮背板应平滑回落到当前激活项：${JSON.stringify(tagReturn)} vs ${hoverTargets.tag0.top}`);
+
+  await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: hoverTargets.view1.x, y: hoverTargets.view1.y });
+  await sleep(280);
+  const viewGlide1 = await browser.evaluate(`document.querySelector(".notebook-view-hover")?.getBoundingClientRect().left ?? null`);
+  assert.ok(viewGlide1 !== null && Math.abs(viewGlide1 - hoverTargets.view1.left) <= 2, `视图悬浮背板未对齐图文项：${viewGlide1} vs ${hoverTargets.view1.left}`);
+  await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: hoverTargets.view2.x, y: hoverTargets.view2.y });
+  await sleep(280);
+  const viewGlide2 = await browser.evaluate(`document.querySelector(".notebook-view-hover")?.getBoundingClientRect().left ?? null`);
+  assert.ok(viewGlide2 !== null && Math.abs(viewGlide2 - hoverTargets.view2.left) <= 2, `视图悬浮背板未滑向四格项：${viewGlide2} vs ${hoverTargets.view2.left}`);
+
+  await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: hoverTargets.star0.x, y: hoverTargets.star0.y });
+  await sleep(280);
+  const starGlide0 = await browser.evaluate(`(() => {
+    const focus = document.querySelector(".notebook-sky-focus")?.getBoundingClientRect();
+    const meta = document.querySelector(".notebook-section-meta[data-active]")?.textContent?.trim();
+    return { cx: focus ? focus.left + focus.width / 2 : null, cy: focus ? focus.top + focus.height / 2 : null, meta };
+  })()`);
+  assert.ok(starGlide0.cx !== null && Math.abs(starGlide0.cx - hoverTargets.star0.x) <= 2 && starGlide0.meta?.includes(hoverTargets.star0.day.slice(5)), `星点悬浮光环或日期提示异常：${JSON.stringify(starGlide0)} vs ${JSON.stringify(hoverTargets.star0)}`);
+  await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: hoverTargets.star1.x, y: hoverTargets.star1.y });
+  await sleep(280);
+  const starGlide1 = await browser.evaluate(`(() => {
+    const focus = document.querySelector(".notebook-sky-focus")?.getBoundingClientRect();
+    const meta = document.querySelector(".notebook-section-meta[data-active]")?.textContent?.trim();
+    return { cx: focus ? focus.left + focus.width / 2 : null, cy: focus ? focus.top + focus.height / 2 : null, meta };
+  })()`);
+  assert.ok(starGlide1.cx !== null && Math.abs(starGlide1.cx - hoverTargets.star1.x) <= 2 && starGlide1.meta?.includes(hoverTargets.star1.day.slice(5)), `星点悬浮光环未滑到另一亮灯日：${JSON.stringify(starGlide1)} vs ${JSON.stringify(hoverTargets.star1)}`);
+  await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: hoverTargets.neutral.x, y: hoverTargets.neutral.y });
+  await sleep(200);
+
+  // 记录左侧栏 DOM 节点实例与整页过渡计数，验证后续所有切换均保持左稳右动、零重载、零整页 ViewTransition
+  await browser.evaluate(`(() => {
+    window.__asideRef = document.querySelector(".notebook-aside");
+    window.__tagsRef = document.querySelector(".notebook-tags");
+    window.__pageTransitions = 0;
+    const seen = new WeakSet();
+    (function watchTransitions() {
+      for (const anim of document.getAnimations()) {
+        if ((anim.animationName === "page-enter" || anim.animationName === "page-leave") && !seen.has(anim)) {
+          seen.add(anim);
+          window.__pageTransitions += 1;
+        }
+      }
+      if (!window.__stopWatchTransitions) requestAnimationFrame(watchTransitions);
+    })();
+  })()`);
+
+  const assertAsideStable = async (stepLabel) => {
+    const state = await browser.evaluate(`({
+      sameAside: document.querySelector(".notebook-aside") === window.__asideRef,
+      sameTags: document.querySelector(".notebook-tags") === window.__tagsRef,
+      stats: [...document.querySelectorAll(".notebook-stat dd")].map((el) => el.textContent?.trim()),
+      pageTransitions: window.__pageTransitions,
+    })`);
+    assert.equal(state.sameAside, true, `${stepLabel}：左侧栏 .notebook-aside DOM 节点不得重建`);
+    assert.equal(state.sameTags, true, `${stepLabel}：左侧标签栏 .notebook-tags DOM 节点不得重建`);
+    assert.deepEqual(state.stats, ["6", "5", "2"], `${stepLabel}：左侧栏全量统计数字不得跳变`);
+    assert.equal(state.pageTransitions, 0, `${stepLabel}：站内小本子筛选切换不得触发整页 page-enter/page-leave 过渡`);
+  };
+
+  // 真实点击动态 14 日星点（dayFiveImgs）无刷新切换 ?day= 并清除返回全部
   await browser.evaluate(`document.querySelector('.notebook-sky-cell[href*="day=${dayFiveImgs}"]').click()`);
   await waitForUrl(browser, `() => location.search.includes("day=${dayFiveImgs}")`);
-  await sleep(300);
+  await sleep(260);
+  await assertAsideStable("点击 14 日星点");
   assert.deepEqual(
     await browser.evaluate(`({
       ids: [...document.querySelectorAll(".notebook-entry")].map((e) => e.id),
@@ -301,28 +429,45 @@ try {
   );
   await browser.evaluate(`document.querySelector(".active-filter a").click()`);
   await waitForUrl(browser, "() => !location.search.includes('day=')");
-  await sleep(300);
+  await sleep(260);
+  await assertAsideStable("清除日期筛选");
   assert.equal(await browser.evaluate(`document.querySelectorAll(".notebook-entry").length`), 6);
 
-  // 5. 真实点击切换 全部 / 图文 / 四格（验证 5 图不入四格）
+  // 5. 真实点击切换 全部 / 图文 / 四格（验证左稳右动 + 5 图不入四格）
   await browser.evaluate(`document.querySelector('.notebook-view-btn[href*="view=media"]').click()`);
   await waitForUrl(browser, "() => location.search.includes('view=media')");
-  await sleep(300);
+  await sleep(260);
+  await assertAsideStable("切到图文视图");
   assert.equal(await browser.evaluate(`document.querySelectorAll(".notebook-entry").length`), 5);
   assert.equal(await browser.evaluate(`!!document.querySelector("#entry-fixture-text-only")`), false);
 
   await browser.evaluate(`document.querySelector('.notebook-view-btn[href*="view=comic"]').click()`);
   await waitForUrl(browser, "() => location.search.includes('view=comic')");
-  await sleep(300);
+  await sleep(260);
+  await assertAsideStable("切到四格视图");
   assert.deepEqual(
     await browser.evaluate(`[...document.querySelectorAll(".notebook-entry")].map((e) => e.id)`),
     ["entry-fixture-comic-4", "entry-fixture-strip-explicit"],
     "四格视图绝不可包含 5 张普通配图或纯文字条目",
   );
 
+  // 浏览器后退 / 前进与左稳右动同步
+  await browser.evaluate("history.back()");
+  await waitForUrl(browser, "() => location.search.includes('view=media')");
+  await sleep(260);
+  await assertAsideStable("history.back() 返回图文视图");
+  assert.equal(await browser.evaluate(`document.querySelectorAll(".notebook-entry").length`), 5);
+
+  await browser.evaluate("history.forward()");
+  await waitForUrl(browser, "() => location.search.includes('view=comic')");
+  await sleep(260);
+  await assertAsideStable("history.forward() 回到四格视图");
+  assert.equal(await browser.evaluate(`document.querySelectorAll(".notebook-entry").length`), 2);
+
   await browser.evaluate(`document.querySelector('.notebook-view-btn[href="/notebook"]').click()`);
   await waitForUrl(browser, "() => location.search === ''");
-  await sleep(300);
+  await sleep(260);
+  await assertAsideStable("切回全部视图");
   assert.equal(await browser.evaluate(`document.querySelectorAll(".notebook-entry").length`), 6);
 
   // 6. 多图灯箱：底行「4 张图」按钮打开 → 按钮+键盘切图 → 真实点击空白遮罩关闭；长竖条漫纵向滑读 + 点图不误关 + 点空白与 Esc 关闭
@@ -391,22 +536,138 @@ try {
 
   await browser.evaluate(`document.querySelector('#entry-fixture-comic-4 .notebook-entry-actions a[href*="id=fixture-comic-4"]').click()`);
   await waitForUrl(browser, "() => location.search === '?id=fixture-comic-4'");
-  await sleep(300);
+  await sleep(260);
+  await assertAsideStable("切入单条直链");
   assert.equal(await browser.evaluate(`document.querySelectorAll(".notebook-entry").length`), 1);
   await browser.evaluate(`document.querySelector(".active-filter a").click()`);
   await waitForUrl(browser, "() => location.search === ''");
-  await sleep(300);
+  await sleep(260);
+  await assertAsideStable("单条返回全部");
 
   await browser.evaluate(`(() => {
     const target = [...document.querySelectorAll(".notebook-tags .notebook-tag-chip")].find((a) => a.textContent.includes(${JSON.stringify(FIXTURE_LONG_TAG)}));
     target.click();
   })()`);
   await waitForUrl(browser, "() => location.search.includes('tag=')");
-  await sleep(300);
+  await sleep(260);
+  await assertAsideStable("点击 101 字长标签");
   assert.deepEqual(
     await browser.evaluate(`[...document.querySelectorAll(".notebook-entry")].map((e) => e.id)`),
     ["entry-fixture-comic-4"],
   );
+
+  // 7b. Bug 5 回归：合法标签 "__all__" 与「全部记录」使用命名空间隔离键，指示器精准落到 #__all__ 行
+  const allTagCoords = await browser.evaluate(`(() => {
+    const chips = [...document.querySelectorAll(".notebook-tags .notebook-tag-chip")];
+    const allChip = chips[0];
+    const literalAll = chips.find((a) => a.querySelector(".notebook-tag-name")?.textContent?.trim() === "#__all__");
+    const r0 = allChip.getBoundingClientRect();
+    const r1 = literalAll.getBoundingClientRect();
+    return {
+      allTop: r0.top,
+      targetTop: r1.top,
+      x: Math.round(r1.left + r1.width / 2),
+      y: Math.round(r1.top + r1.height / 2),
+    };
+  })()`);
+  await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: allTagCoords.x, y: allTagCoords.y });
+  await sleep(280);
+  await dispatchClick(browser, allTagCoords.x, allTagCoords.y);
+  await waitForUrl(browser, "() => location.search.includes('tag=__all__')");
+  await sleep(280);
+  await assertAsideStable("点击 #__all__ 标签");
+  const allTagCheck = await browser.evaluate(`(() => {
+    const barTop = document.querySelector(".notebook-tag-bar")?.getBoundingClientRect().top ?? null;
+    const focusTop = document.querySelector(".notebook-tag-focus")?.getBoundingClientRect().top ?? null;
+    const ids = [...document.querySelectorAll(".notebook-entry")].map((e) => e.id);
+    return { barTop, focusTop, ids };
+  })()`);
+  assert.deepEqual(allTagCheck.ids, ["entry-fixture-text-only"]);
+  assert.ok(
+    allTagCheck.barTop !== null &&
+      Math.abs(allTagCheck.barTop - allTagCoords.targetTop) <= 2 &&
+      Math.abs(allTagCheck.barTop - allTagCoords.allTop) > 10,
+    `#__all__ 激活指示条应落在 #__all__ 行而非「全部记录」：${JSON.stringify(allTagCheck)} vs ${JSON.stringify(allTagCoords)}`,
+  );
+
+  // 7c. Bug 2 回归：键盘 Enter 打开单条与关闭筛选，焦点绝不落回 document.body
+  await browser.evaluate(`document.querySelector('.notebook-tags .notebook-tag-chip').click()`);
+  await waitForUrl(browser, "() => location.search === ''");
+  await sleep(220);
+  await browser.evaluate(`document.querySelector("#entry-fixture-comic-4 .notebook-single-toggle").focus()`);
+  await browser.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await browser.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await waitForUrl(browser, "() => location.search === '?id=fixture-comic-4'");
+  await sleep(260);
+  const kbSingleFocus = await browser.evaluate(`({
+    tag: document.activeElement?.tagName,
+    inBodyOnly: document.activeElement === document.body,
+    inMain: Boolean(document.activeElement?.closest(".notebook-main")),
+    text: document.activeElement?.textContent?.trim(),
+  })`);
+  assert.equal(kbSingleFocus.inBodyOnly, false, `键盘进入单条后焦点不得落回 body：${JSON.stringify(kbSingleFocus)}`);
+  assert.equal(kbSingleFocus.inMain, true, `键盘进入单条后焦点应位于主内容内有效控件：${JSON.stringify(kbSingleFocus)}`);
+
+  await browser.evaluate(`document.querySelector(".active-filter a").focus()`);
+  await browser.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await browser.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await waitForUrl(browser, "() => location.search === ''");
+  await sleep(260);
+  const kbClearFocus = await browser.evaluate(`({
+    inBodyOnly: document.activeElement === document.body,
+    inMain: Boolean(document.activeElement?.closest(".notebook-main")),
+    className: document.activeElement?.className,
+  })`);
+  assert.equal(kbClearFocus.inBodyOnly, false, `键盘清空筛选后焦点不得落回 body：${JSON.stringify(kbClearFocus)}`);
+  assert.equal(kbClearFocus.inMain, true, `键盘清空筛选后焦点应回到主内容锚点：${JSON.stringify(kbClearFocus)}`);
+
+  // 7d. Bug 4 回归：prefers-reduced-motion: reduce 下所有滑动指示器 transitionDuration 严格为 0s
+  await browser.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+  });
+  try {
+    await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: hoverTargets.view1.x, y: hoverTargets.view1.y });
+    await sleep(120);
+    await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: hoverTargets.tag1.x, y: hoverTargets.tag1.y });
+    await sleep(120);
+    await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: hoverTargets.star0.x, y: hoverTargets.star0.y });
+    await sleep(120);
+    const reducedDurations = await browser.evaluate(`(() => {
+      const sels = [".notebook-view-bar", ".notebook-sky-focus", ".notebook-tag-focus", ".notebook-tag-bar"];
+      return sels.map((sel) => {
+        const el = document.querySelector(sel);
+        return { sel, duration: el ? getComputedStyle(el).transitionDuration : null };
+      });
+    })()`);
+    for (const item of reducedDurations) {
+      assert.equal(item.duration, "0s", `reduced-motion 下 ${item.sel} 的 transitionDuration 必须为 0s，实际 ${item.duration}`);
+    }
+  } finally {
+    await browser.send("Emulation.setEmulatedMedia", { features: [] });
+  }
+
+  // 7e. Bug 1 回归：从首页进入 /notebook → 切到四格 → 点击顶栏「小本子」链接，URL 与右侧流必须同步回全部且左栏不重建
+  await browser.evaluate("window.__stopWatchTransitions = true");
+  await browser.goto(`${base}/`, 2500);
+  await browser.evaluate(`document.querySelector('.navigation-List a[href="/notebook"]').click()`);
+  await waitForUrl(browser, "() => location.pathname === '/notebook' && location.search === '' && !!document.querySelector('.notebook-aside')");
+  await sleep(350);
+  await browser.evaluate(`(() => { window.__asideFromHome = document.querySelector(".notebook-aside"); })()`);
+  await browser.evaluate(`document.querySelector('.notebook-view-btn[href*="view=comic"]').click()`);
+  await waitForUrl(browser, "() => location.search.includes('view=comic')");
+  await sleep(250);
+  assert.equal(await browser.evaluate(`document.querySelectorAll(".notebook-entry").length`), 2);
+  await browser.evaluate(`document.querySelector('.navigation-List a[href="/notebook"]').click()`);
+  await waitForUrl(browser, "() => location.pathname === '/notebook' && location.search === ''");
+  await sleep(300);
+  const afterTopNav = await browser.evaluate(`({
+    count: document.querySelectorAll(".notebook-entry").length,
+    allCurrent: document.querySelector('.notebook-view-btn[href="/notebook"]')?.getAttribute("aria-current"),
+    sameAside: document.querySelector(".notebook-aside") === window.__asideFromHome,
+  })`);
+  assert.equal(afterTopNav.count, 6, `从四格点顶栏「小本子」后右侧必须恢复全部 6 条，实际 ${afterTopNav.count}`);
+  assert.equal(afterTopNav.allCurrent, "page", "点顶栏「小本子」后左侧「全部」应恢复激活态");
+  assert.equal(afterTopNav.sameAside, true, "点顶栏「小本子」清空筛选时左侧栏 DOM 实例不应重建");
 
   // 8. 深色（显式校验 theme === "dark" + 三色板）与真实浅色重载 × 4 视口（1920×991 / 1024×768 / 402×874 / 375×812）
   const expectedWithProfileImgs = 19; // 1 左栏头像 + 6 卡片头像 + 12 配图

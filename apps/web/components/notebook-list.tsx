@@ -1,37 +1,44 @@
 import { Maximize2 } from "lucide-react";
+import type { ReactNode } from "react";
+import { headers } from "next/headers";
 import { notFound, unstable_rethrow } from "next/navigation";
 import { formatTime } from "../lib/date";
 import { htmlLang } from "../lib/i18n/config";
 import { getLocale, getT } from "../lib/i18n/server";
 import {
+  NOTEBOOK_PAGE_SIZE,
   collectNotebookTags,
   computeNotebookActivity,
   countNotebookViews,
   getNotebookErrorCode,
-  isNotebookId,
+  notebookHref,
   paginateNotebookEntries,
-  parseNotebookDay,
-  parseNotebookMediaView,
+  parseNotebookStrictQuery,
   toShanghaiDateKey,
   type NotebookEntry,
   type NotebookIndex,
   type NotebookMediaView,
   type NotebookProfile,
 } from "../lib/notebook";
-import { loadNotebookIndex } from "../lib/notebook-data";
+import {
+  NOTEBOOK_PROXY_FAILURE_HEADER,
+  loadNotebookIndex,
+  verifyNotebookProxyFailureToken,
+} from "../lib/notebook-data";
 import ImageLightbox from "./image-lightbox";
-import { ActiveFilter, Pagination, listHref } from "./list-filters";
 import LoadError from "./load-error";
 import Link from "./locale-provider";
-import NotebookAside from "./notebook-aside";
 import NotebookAvatar from "./notebook-avatar";
 import NotebookBody from "./notebook-body";
 import NotebookCopyLink from "./notebook-copy-link";
 import NotebookMedia, { NotebookEntryMediaScope, NotebookGalleryButton } from "./notebook-media";
+import NotebookWorkspace, { type NotebookClientEntry } from "./notebook-workspace";
 import "./details-sidebar.css";
 import "./notebook.css";
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE = NOTEBOOK_PAGE_SIZE;
+
+export { notebookHref };
 
 type SearchParams = Promise<{
   page?: string | string[];
@@ -41,28 +48,30 @@ type SearchParams = Promise<{
   day?: string | string[];
 }>;
 
-export function notebookHref({
-  tag,
-  view,
-  day,
-  id,
-  page = 1,
-}: {
-  tag?: string;
-  view?: NotebookMediaView;
-  day?: string;
-  id?: string;
-  page?: number;
-}) {
-  if (id) return `/notebook?id=${encodeURIComponent(id)}`;
-  const filter: Record<string, string> = {};
-  if (view && view !== "all") filter.view = view;
-  if (day) filter.day = day;
-  if (tag) filter.tag = tag;
-  return listHref("/notebook", filter, page);
+function formatEntryTimeMap(entries: readonly NotebookEntry[], lang: string, currentYear: string): Record<string, string> {
+  const sameYearDate = new Intl.DateTimeFormat(lang, {
+    month: "short",
+    day: "numeric",
+    timeZone: "Asia/Shanghai",
+  });
+  const fullDate = new Intl.DateTimeFormat(lang, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    timeZone: "Asia/Shanghai",
+  });
+  const times: Record<string, string> = {};
+  for (const entry of entries) {
+    const dayKey = toShanghaiDateKey(entry.publishedAt);
+    const entryYear = dayKey.slice(0, 4);
+    const date = new Date(entry.publishedAt);
+    const formattedDate = entryYear === currentYear ? sameYearDate.format(date) : fullDate.format(date);
+    times[entry.id] = `${formattedDate} ${formatTime(entry.publishedAt)}`;
+  }
+  return times;
 }
 
-// 供真实页面与 /debug 样本复用的方向 B 微流卡片时间线
+// 供 /debug 样本与单测复用的方向 B 微流卡片时间线
 export async function NotebookStream({
   entries,
   profile,
@@ -85,18 +94,7 @@ export async function NotebookStream({
   const [locale, { notebook: t }] = await Promise.all([getLocale(), getT()]);
   const lang = htmlLang(locale);
   const currentYear = referenceYear ?? (entries[0] ? toShanghaiDateKey(entries[0].publishedAt).slice(0, 4) : "");
-  const sameYearDate = new Intl.DateTimeFormat(lang, {
-    month: "short",
-    day: "numeric",
-    timeZone: "Asia/Shanghai",
-  });
-  const fullDate = new Intl.DateTimeFormat(lang, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    timeZone: "Asia/Shanghai",
-  });
-
+  const times = formatEntryTimeMap(entries, lang, currentYear);
   const hasAvatar = Boolean(profile?.avatar);
 
   return (
@@ -104,10 +102,6 @@ export async function NotebookStream({
       <ol className="notebook-stream">
         {entries.map((entry) => {
           const dayKey = toShanghaiDateKey(entry.publishedAt);
-          const entryYear = dayKey.slice(0, 4);
-          const date = new Date(entry.publishedAt);
-          const formattedDate = entryYear === currentYear ? sameYearDate.format(date) : fullDate.format(date);
-          const formattedTime = `${formattedDate} ${formatTime(entry.publishedAt)}`;
           const isSingle = singleId === entry.id;
 
           return (
@@ -135,7 +129,7 @@ export async function NotebookStream({
                         </>
                       )}
                       <Link href={`/notebook?id=${encodeURIComponent(entry.id)}`} className="notebook-time">
-                        <time dateTime={entry.publishedAt}>{formattedTime}</time>
+                        <time dateTime={entry.publishedAt}>{times[entry.id]}</time>
                       </Link>
                     </header>
 
@@ -196,46 +190,16 @@ export async function NotebookStream({
 }
 
 export default async function NotebookList({ searchParams }: { searchParams: SearchParams }) {
-  const [
-    { page: rawPage = "1", tag: rawTag, id: rawId, view: rawView, day: rawDay },
-    { notebook: t, list },
-  ] = await Promise.all([searchParams, getT()]);
+  const [rawSearch, reqHeaders, locale, { notebook: t }] = await Promise.all([
+    searchParams,
+    headers(),
+    getLocale(),
+    getT(),
+  ]);
+  const parsed = parseNotebookStrictQuery(rawSearch);
+  if (!parsed) notFound();
 
-  if (typeof rawPage !== "string" || !/^[1-9]\d*$/.test(rawPage)) notFound();
-  const page = Number(rawPage);
-  if (!Number.isSafeInteger(page)) notFound();
-
-  let entryId: string | undefined;
-  if (rawId !== undefined) {
-    if (typeof rawId !== "string" || !isNotebookId(rawId) || page !== 1) notFound();
-    entryId = rawId;
-  }
-
-  let activeView: NotebookMediaView = "all";
-  if (rawView !== undefined) {
-    if (typeof rawView !== "string" || !rawView) notFound();
-    const parsedView = parseNotebookMediaView(rawView);
-    if (!parsedView) notFound();
-    activeView = parsedView;
-  }
-
-  let activeDay: string | undefined;
-  if (rawDay !== undefined) {
-    if (typeof rawDay !== "string") notFound();
-    const parsedDay = parseNotebookDay(rawDay);
-    if (!parsedDay) notFound();
-    activeDay = parsedDay;
-  }
-
-  // 标签按原名匹配不做截断；显式出现空/纯空白或重复参数（数组）一律 404，不静默回落
-  let parsedTag: string | undefined;
-  if (rawTag !== undefined) {
-    if (typeof rawTag !== "string" || !rawTag.trim()) notFound();
-    parsedTag = rawTag.trim();
-  }
-  const activeTag = entryId ? undefined : parsedTag;
-  const effectiveView: NotebookMediaView = entryId ? "all" : activeView;
-  const effectiveDay = entryId ? undefined : activeDay;
+  const { page, id: entryId, view: effectiveView, day: effectiveDay, tag: activeTag } = parsed;
 
   const pageHref = (number: number) =>
     notebookHref({
@@ -248,6 +212,8 @@ export default async function NotebookList({ searchParams }: { searchParams: Sea
 
   let index: NotebookIndex;
   try {
+    const proxyFailure = verifyNotebookProxyFailureToken(reqHeaders.get(NOTEBOOK_PROXY_FAILURE_HEADER));
+    if (proxyFailure) throw proxyFailure;
     index = await loadNotebookIndex();
   } catch (error) {
     unstable_rethrow(error);
@@ -260,7 +226,7 @@ export default async function NotebookList({ searchParams }: { searchParams: Sea
   const allTags = collectNotebookTags(index.entries);
   const viewCounts = countNotebookViews(index.entries);
   const activity = computeNotebookActivity(index.entries, { days: 14, endDate: now });
-  const { data: entries, pagination } = paginateNotebookEntries(index.entries, {
+  const { data: initialEntries, pagination } = paginateNotebookEntries(index.entries, {
     page,
     size: PAGE_SIZE,
     tag: activeTag,
@@ -269,96 +235,39 @@ export default async function NotebookList({ searchParams }: { searchParams: Sea
     id: entryId,
   });
 
-  if (entryId && entries.length === 0) notFound();
+  if (entryId && initialEntries.length === 0) notFound();
   if (!entryId && page > pagination.totalPage) notFound();
 
-  const viewLabel = effectiveView === "media" ? t.viewMedia : effectiveView === "comic" ? t.viewComic : t.allEntries;
-  const activeFilterCount = Number(Boolean(effectiveDay)) + Number(Boolean(activeTag)) + Number(effectiveView !== "all");
-  const hasFilters = Boolean(entryId || activeFilterCount > 0);
+  const lang = htmlLang(locale);
+  const formattedTimes = formatEntryTimeMap(index.entries, lang, currentYear);
+  const renderedBodies: Record<string, ReactNode> = {};
+  const clientEntries: NotebookClientEntry[] = index.entries.map((entry) => {
+    renderedBodies[entry.id] = <NotebookBody content={entry.content} />;
+    return {
+      id: entry.id,
+      publishedAt: entry.publishedAt,
+      ...(entry.updatedAt ? { updatedAt: entry.updatedAt } : {}),
+      tags: entry.tags,
+      images: entry.images,
+    };
+  });
 
   return (
-    <div className="notebook-shell">
-      <NotebookAside
-        profile={index.profile}
-        allTags={allTags}
-        viewCounts={viewCounts}
-        activity={activity}
-        activeView={effectiveView}
-        activeTag={activeTag}
-        activeDay={effectiveDay}
-        entryId={entryId}
-        href={notebookHref}
-        t={t}
-        clearFilterTitle={list.clearFilter}
-      />
-
-      <div className="notebook-main">
-        <div className="notebook-topbar">
-          <h2 className="notebook-topbar-title">{entryId ? t.singleEntry : viewLabel}</h2>
-          <span className="notebook-topbar-count notebook-tnum">
-            {entryId ? t.singleEntry : t.showing(pagination.total, index.entries.length)}
-          </span>
-        </div>
-
-        {hasFilters && (
-          <div className="notebook-active-filters">
-            {entryId && <ActiveFilter label={t.singleEntry} clearHref="/notebook" />}
-            {!entryId && effectiveView !== "all" && (
-              <ActiveFilter
-                label={`${t.viewPrefix}${viewLabel}`}
-                clearHref={notebookHref({ tag: activeTag, day: effectiveDay, page: 1 })}
-              />
-            )}
-            {!entryId && effectiveDay && (
-              <ActiveFilter
-                label={`${t.dayPrefix}${effectiveDay}`}
-                clearHref={notebookHref({ view: effectiveView, tag: activeTag, page: 1 })}
-              />
-            )}
-            {!entryId && activeTag && (
-              <ActiveFilter
-                label={
-                  <>
-                    {t.tagPrefix}
-                    <span lang="zh-CN">{activeTag}</span>
-                  </>
-                }
-                clearHref={notebookHref({ view: effectiveView, day: effectiveDay, page: 1 })}
-              />
-            )}
-            {!entryId && activeFilterCount > 1 && (
-              <Link href="/notebook" className="notebook-clear-all">
-                {t.clearAll}
-              </Link>
-            )}
-          </div>
-        )}
-
-        {entries.length > 0 ? (
-          <NotebookStream
-            entries={entries}
-            profile={index.profile}
-            activeTag={activeTag}
-            activeView={effectiveView}
-            activeDay={effectiveDay}
-            singleId={entryId}
-            referenceYear={currentYear}
-          />
-        ) : (
-          <p className="post-empty">{activeFilterCount > 0 ? (activeTag && activeFilterCount === 1 ? t.tagEmpty : t.filterEmpty) : t.empty}</p>
-        )}
-
-        {!entryId && (
-          <Pagination
-            label={t.title}
-            page={page}
-            totalPage={pagination.totalPage}
-            href={pageHref}
-            prevText={t.newer}
-            nextText={t.older}
-          />
-        )}
-      </div>
-    </div>
+    <NotebookWorkspace
+      profile={index.profile}
+      allEntries={clientEntries}
+      renderedBodies={renderedBodies}
+      formattedTimes={formattedTimes}
+      allTags={allTags}
+      viewCounts={viewCounts}
+      activity={activity}
+      initialFilter={{
+        view: effectiveView,
+        ...(activeTag ? { tag: activeTag } : {}),
+        ...(effectiveDay ? { day: effectiveDay } : {}),
+        ...(entryId ? { id: entryId } : {}),
+        page,
+      }}
+    />
   );
 }
