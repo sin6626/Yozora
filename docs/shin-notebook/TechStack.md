@@ -151,7 +151,7 @@ export type NotebookIndex = {
    - 静态 `.png` / `.jpg` / `.jpeg` 拷贝入 `notebook/assets/<entryId>/` 时，默认用 `sharp` 按 EXIF 旋正并转为高画质 WebP（**宽上限 `1600px`，`withoutEnlargement: true`，`quality: 85`**），大幅压低四格漫画体积、减轻线上代理与带宽压力；
    - `.webp` / `.gif` / `.avif` 按原格式入库（动图不破帧）；
    - 如需留存无损原图，保留在 `KuonShin/art/` 私有区，**`notebook/assets/` 仅存放供小本子公开展示的成品图**；
-3. **索引原子重建**：扫描 `notebook/entries/*.md`，以文件名去 `.md` 作 `id`，仅收录 `status === "published"`，校验图片均在 `notebook/assets/` 且存在并计算宽高与 `sha256` 前 8 位，按 `publishedAt` 倒序写出 `notebook/index.json`。
+3. **索引原子重建**：扫描 `notebook/entries/*.md`，以文件名去 `.md` 作 `id`，仅收录 `status === "published"`，校验图片均在 `notebook/assets/` 且存在并计算 `sha256` 前 8 位（`new` / `add` 新导入图片自动写入 `width`/`height`，`check` / `build` 允许手工编辑的条目保留省略 `width`/`height`），按 `publishedAt` 倒序写出 `notebook/index.json`。
 
 ---
 
@@ -179,7 +179,7 @@ export type NotebookIndex = {
 - **v2 纯函数扩展（`apps/web/lib/notebook.ts`）**：
   - `compareNotebookTimestamps(a, b)`：将带时区 ISO 8601 时间戳解析为 `(epochSec, fracNs)` 纳秒级精度比较，用于索引倒序排序与同日最新条目选择，仅当精确纳秒相等时回退按 `id` 排序；
   - `toShanghaiDateKey(value)` & `computeNotebookActivity(entries, { days = 14, endDate })`：`endDate` 仅接受 `YYYY-MM-DD`（东八区自然日）、带时区 ISO 8601 字符串、`Date` 或 epoch 毫秒（拒绝依赖宿主时区的无时区日期时间字符串），纯 UTC+8 日历算术按东八区日期聚合近 `days` 日活跃度，输出每日 `{ date, count, hasMedia, hasComic, latestEntryId? }` 及窗口汇总 `activeDays` / `totalEntries`；
-  - `NotebookMediaView`（`"all" | "media" | "comic"`）、`isTallVerticalStrip()`、`parseNotebookMediaView()`、`isNotebookComicEntry()`、`matchesNotebookMediaView()`、`filterNotebookByView()`、`countNotebookViews()`：纯图片形态判定（`media`: `images.length > 0`；`comic`: 仅严格 4 张图四格或单张长竖条漫 `height / width > 2`，5 张及以上普通配图不计入 `comic`），并与 `paginateNotebookEntries({ page, size, tag, view, id })` 无缝协同。
+  - `NotebookMediaView`（`"all" | "media" | "comic"`）、`isTallVerticalStrip()`、`parseNotebookMediaView()`、`isNotebookComicEntry()`、`matchesNotebookMediaView()`、`filterNotebookByView()`、`countNotebookViews()`：纯图片形态判定（`media`: `images.length > 0`；`comic`: 仅严格 4 张图四格或 `index.json` 含 `width`/`height` 的单张长竖条漫 `height / width > 2`，5 张及以上普通配图不计入 `comic`；`KuonShin` CLI 通过 `new` / `add` 新导入图片路径自动写入 `width`/`height`，而 `check` / `build` 允许手工编辑的条目保留省略 `width`/`height`，此类省略宽高的单张图仅在客户端 `onLoad` 按自然比例自动切换竖条漫排版与灯箱纵向滑读，不计入服务端 `comic` 统计与筛选），并与 `paginateNotebookEntries({ page, size, tag, view, day, id })` 无缝协同。
 
 ### 4.2 严格白名单流式媒体代理（`apps/web/app/api/notebook/media/[...path]/route.ts`）
 

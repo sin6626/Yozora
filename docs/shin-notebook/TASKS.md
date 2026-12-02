@@ -133,7 +133,7 @@
   - **涉及文件**：`apps/web/components/notebook-*.tsx`、`apps/web/components/notebook.css`、`apps/web/components/image-lightbox.*`、`apps/web/lib/i18n/messages/zh.ts`、`apps/web/app/[locale]/notebook/page.tsx`、`apps/web/app/[locale]/debug/page.tsx`（按需）。
   - **完成判据**：严格遵守 Yozora 语义色令牌与 4px 网格，零硬编码色值与角色信息，`typecheck`、`lint`、`verify` 全绿。
 
-- [ ] **T08: v2 实机 UI/交互扫雷验证与纯净构建交付**
+- [x] **T08: v2 实机 UI/交互扫雷验证与纯净构建交付**
   - **目标**：在深/浅双主题与桌面 `1920×991` / 窄桌面 `1024×768` / 移动 `375×812` 三视口下完成实机渲染与交互扫雷（14 日星点跳转、全部/图文/四格切换、灯箱点空白关闭与左右切图、复制直链、单条直链、无 `profile` 降级），并错开 dev 跑通纯净 `pnpm build`。
   - **涉及文件**：`scripts/e2e/notebook.mjs` 及相关回归检查。
   - **完成判据**：全量 E2E、实机截图验收与纯净 `pnpm build` 通过，自启服务与无头浏览器彻底清理。

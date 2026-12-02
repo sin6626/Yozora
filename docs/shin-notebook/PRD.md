@@ -131,7 +131,7 @@
    - Yozora 代码绝不硬编码任何角色名、`@handle` 或本地头像图片；`index.json` 缺少 `profile` 或 `avatar`/`handle` 时优雅隐藏对应展示位；
    - 头像通过现有白名单媒体代理 `/api/notebook/media/<path>?v=<hash>` 下发，无缝复用 64 MiB 缓存账本、SHA-256 校验与 `immutable` 缓存。
 4. **媒体视图口径与灯箱体验**：
-   - 视图切换基于纯图片形态自动判定（零手动枚举、不硬编码中文标签）：`all`（全部）、`media`（`images.length > 0`）、`comic`（仅限单张长竖条漫 `height / width > 2` 或严格 4 张图四格；5 张及以上普通配图不归入 `comic`），可与 `?tag=` 组合筛选，`?id=` 单条直链优先精确展示；
+   - 视图切换基于纯图片形态自动判定（零手动枚举、不硬编码中文标签）：`all`（全部）、`media`（`images.length > 0`）、`comic`（仅限严格 4 张图四格或 `index.json` 带有 `width`/`height` 元数据的单张长竖条漫 `height / width > 2`；5 张及以上普通配图不归入 `comic`；`KuonShin` CLI 通过 `new` / `add` 新导入图片路径自动写入 `width`/`height`，而 `check` / `build` 允许手工编辑的条目保留省略 `width`/`height`，此类省略宽高的单张图仅在客户端 `onLoad` 自动切换竖条漫排版与灯箱纵向滑读，不计入服务端 `comic` 统计与筛选），可与 `?tag=` / `?day=` 组合筛选，`?id=` 单条直链优先精确展示；
    - 灯箱支持点击空白区域关闭、左右方向键/按钮切图与长竖图纵向滑读。
 
 ---

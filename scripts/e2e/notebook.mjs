@@ -1,25 +1,120 @@
-// 浏览器回归测试：真的小本子（/notebook、/notebook/feed.xml、/api/notebook/media 与 ImageLightbox 长竖图滑读）。
-// 用法（严格基于可复现夹具，任何必需元素缺失均直接断言失败，绝不静默跳过）：
-//   node scripts/e2e/notebook-fixture.mjs /tmp/notebook-e2e-fixture
-//   KUONSHIN_LOCAL_DIR=/tmp/notebook-e2e-fixture pnpm dev
-//   node scripts/e2e/notebook.mjs
-// 默认 WEB_URL=http://127.0.0.1:2323（可用环境变量覆盖）。
+// 浏览器回归测试：真的小本子 v2（方向 C 双栏 × 方向 B 头像微流、14 日星点、视图切换、多图/长图灯箱、双主题 × 4 视口含 1920×991、无 profile 降级与真实 HTTP 404）。
+// 严格基于可复现动态相对日期夹具，任何必需元素缺失均直接断言失败，绝不静默跳过：
+//   node scripts/e2e/notebook-fixture.mjs /tmp/notebook-e2e-v2
+//   KUONSHIN_LOCAL_DIR=/tmp/notebook-e2e-v2 pnpm dev
+//   NOTEBOOK_FIXTURE_DIR=/tmp/notebook-e2e-v2 node scripts/e2e/notebook.mjs
 import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { openBrowser, sleep } from "../headless-browser.mjs";
-import { FIXTURE_LONG_TAG, FIXTURE_ORPHAN_DRAFT_RELPATH } from "./notebook-fixture.mjs";
+import {
+  FIXTURE_LONG_TAG,
+  FIXTURE_ORPHAN_DRAFT_RELPATH,
+  FIXTURE_PROFILE_HANDLE,
+  FIXTURE_PROFILE_NAME,
+} from "./notebook-fixture.mjs";
 
 const base = process.env.WEB_URL ?? "http://127.0.0.1:2323";
+const fixtureDir = path.resolve(process.env.NOTEBOOK_FIXTURE_DIR ?? process.env.KUONSHIN_LOCAL_DIR ?? "/tmp/notebook-e2e-v2");
+const fixtureIndexPath = path.join(fixtureDir, "notebook", "index.json");
+assert.ok(existsSync(fixtureIndexPath), `找不到夹具索引 ${fixtureIndexPath}，请先运行 node scripts/e2e/notebook-fixture.mjs ${fixtureDir}`);
 
-// 1. 真实 HTTP 404 与安全响应头实测（发流前拦截，绝不是 200 + 404 UI）
-for (const path of [
+const originalIndexRaw = readFileSync(fixtureIndexPath, "utf8");
+const fixtureIndex = JSON.parse(originalIndexRaw);
+const entryDateById = (id) => {
+  const entry = fixtureIndex.entries.find((e) => e.id === id);
+  assert.ok(entry, `夹具缺少条目 ${id}`);
+  return entry.publishedAt.slice(0, 10);
+};
+const dayComic = entryDateById("fixture-comic-4");
+const dayFiveImgs = entryDateById("fixture-five-imgs");
+const prevYear = entryDateById("fixture-pure-image").slice(0, 4);
+
+async function dispatchClick(browser, x, y) {
+  await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  await browser.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+  await browser.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+}
+
+async function waitForUrl(browser, predicateJs, timeoutMs = 4000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await browser.evaluate(`(${predicateJs})()`)) return;
+    await sleep(100);
+  }
+  const actual = await browser.evaluate("location.href");
+  throw new Error(`等待路由跳转超时，当前地址：${actual}`);
+}
+
+async function waitAndInspectViewport(browser, viewportWidth) {
+  return browser.evaluate(`(async () => {
+    const imgs = [...document.querySelectorAll(".notebook-shell img")];
+    for (const img of imgs) {
+      if (!img.complete || img.naturalWidth === 0) {
+        img.scrollIntoView({ block: "center" });
+        await new Promise((r) => setTimeout(r, 40));
+      }
+    }
+    await Promise.all(imgs.map((img) => img.complete && img.naturalWidth > 0 ? Promise.resolve() : new Promise((resolve) => {
+      img.addEventListener("load", resolve, { once: true });
+      img.addEventListener("error", resolve, { once: true });
+      setTimeout(resolve, 4000);
+    })));
+    window.scrollTo(0, 0);
+    await new Promise((r) => setTimeout(r, 150));
+    const aside = document.querySelector(".notebook-aside")?.getBoundingClientRect();
+    const main = document.querySelector(".notebook-main")?.getBoundingClientRect();
+    const entries = [...document.querySelectorAll(".notebook-entry")];
+    const firstEntry = entries[0];
+    const firstRect = firstEntry?.getBoundingClientRect();
+    const firstStyle = firstEntry ? getComputedStyle(firstEntry) : null;
+    const currentImgs = [...document.querySelectorAll(".notebook-shell img")];
+    const scrollWidth = document.documentElement.scrollWidth;
+    const clientWidth = document.documentElement.clientWidth;
+    return {
+      theme: document.documentElement.dataset.theme,
+      scrollWidth,
+      clientWidth,
+      overflow: scrollWidth > ${viewportWidth} || clientWidth > ${viewportWidth},
+      twoCol: Boolean(aside && main && aside.right < main.left),
+      bg: getComputedStyle(document.body).backgroundColor,
+      fg: getComputedStyle(document.body).color,
+      entryCount: entries.length,
+      firstEntryVisible: Boolean(
+        firstRect &&
+        firstStyle &&
+        firstRect.width > 0 &&
+        firstRect.height > 0 &&
+        firstRect.right > 0 &&
+        firstRect.left < ${viewportWidth} &&
+        firstStyle.display !== "none" &&
+        firstStyle.visibility !== "hidden" &&
+        Number.parseFloat(firstStyle.opacity) > 0
+      ),
+      imgCount: currentImgs.length,
+      loadedImgCount: currentImgs.filter((img) => img.complete && img.naturalWidth > 0).length,
+      brokenImgCount: currentImgs.filter((img) => img.complete && img.naturalWidth === 0).length,
+      errorPlaceholders: document.querySelectorAll(".notebook-media-error, .notebook-avatar-fallback").length,
+    };
+  })()`);
+}
+
+// 1. 真实 HTTP 404（重复/空/非法参数发流前拦截）与安全响应头
+for (const p of [
   "/notebook?id=INVALID!",
   "/notebook?id=nonexistent-entry-999",
   "/notebook?page=abc",
   "/notebook?page=0",
   "/notebook?page=99",
+  "/notebook?tag=",
+  "/notebook?tag=a&tag=b",
+  "/notebook?day=2026-02-30",
+  "/notebook?day=bad",
+  "/notebook?view=bad",
+  "/notebook?view=",
 ]) {
-  const res = await fetch(`${base}${path}`, { redirect: "manual" });
-  assert.equal(res.status, 404, `${path} 应返回真实 HTTP 404，实际 ${res.status}`);
+  const res = await fetch(`${base}${p}`, { redirect: "manual" });
+  assert.equal(res.status, 404, `${p} 应返回真实 HTTP 404，实际 ${res.status}`);
 }
 
 const draftRes = await fetch(`${base}/api/notebook/media/${FIXTURE_ORPHAN_DRAFT_RELPATH}`);
@@ -49,38 +144,78 @@ assert.match(
 
 const browser = await openBrowser({ port: 9391 });
 try {
-  // 3. 桌面 1920×991 主页面、分组、Markdown、四格、显式/省略宽高长竖条与灯箱滑读
+  // 3. 桌面 1920×991（TASKS 规定主视口）方向 C 双栏骨架 × 方向 B 微流卡片
   await browser.setViewport(1920, 991);
   await browser.goto(`${base}/notebook`, 3500);
 
-  const pageInfo = await browser.evaluate(`(async () => {
-    const imgs = [...document.querySelectorAll(".notebook-image")];
-    await Promise.all(imgs.map((img) => img.complete ? Promise.resolve() : new Promise((resolve) => {
+  const info = await browser.evaluate(`(async () => {
+    const imgs = [...document.querySelectorAll(".notebook-shell img")];
+    for (const img of imgs) {
+      if (!img.complete || img.naturalWidth === 0) {
+        img.scrollIntoView({ block: "center" });
+        await new Promise((r) => setTimeout(r, 40));
+      }
+    }
+    await Promise.all(imgs.map((img) => img.complete && img.naturalWidth > 0 ? Promise.resolve() : new Promise((resolve) => {
       img.addEventListener("load", resolve, { once: true });
       img.addEventListener("error", resolve, { once: true });
       setTimeout(resolve, 4000);
     })));
+    window.scrollTo(0, 0);
     await new Promise((r) => setTimeout(r, 150));
+    const header = document.querySelector(".site-header")?.getBoundingClientRect();
+    const asideEl = document.querySelector(".notebook-aside");
+    const aside = asideEl?.getBoundingClientRect();
+    const main = document.querySelector(".notebook-main")?.getBoundingClientRect();
     const entries = [...document.querySelectorAll(".notebook-entry")];
+    const firstEntry = entries[0];
+    const firstRect = firstEntry?.getBoundingClientRect();
+    const firstStyle = firstEntry ? getComputedStyle(firstEntry) : null;
     const mediaGroups = [...document.querySelectorAll(".notebook-media")];
     const navLink = document.querySelector('.navigation-List a[href="/notebook"]');
+    const avatars = [...document.querySelectorAll(".notebook-aside-avatar, .notebook-row-avatar")];
+    const postImgs = [...document.querySelectorAll(".notebook-image")];
+    const scrollWidth = document.documentElement.scrollWidth;
+    const clientWidth = document.documentElement.clientWidth;
     return {
-      title: document.querySelector(".page-heading h1")?.textContent?.trim(),
+      theme: document.documentElement.dataset.theme,
+      h1Count: document.querySelectorAll("h1").length,
+      title: document.querySelector(".notebook-title")?.textContent?.trim(),
       navCurrent: navLink?.getAttribute("aria-current") === "page",
-      days: document.querySelectorAll(".notebook-day").length,
-      years: [...document.querySelectorAll(".notebook-year")].map((el) => el.textContent.trim()),
+      asidePosition: asideEl ? getComputedStyle(asideEl).position : null,
+      twoColumn: Boolean(aside && main && aside.right < main.left),
+      asideBelowHeader: Boolean(header && aside && aside.top >= header.bottom - 1),
+      profileName: document.querySelector(".notebook-profile-name")?.textContent?.trim(),
+      profileHandle: document.querySelector(".notebook-profile-handle")?.textContent?.trim(),
+      avatarsOk: avatars.length === 7 && avatars.every((img) => img.complete && img.naturalWidth > 0),
+      avatarSrc: avatars[0]?.getAttribute("src"),
+      errorPlaceholders: document.querySelectorAll(".notebook-media-error, .notebook-avatar-fallback").length,
+      stats: [...document.querySelectorAll(".notebook-stat dd")].map((el) => el.textContent?.trim()),
+      skyCells: document.querySelectorAll(".notebook-sky-cell").length,
+      litDays: [...document.querySelectorAll(".notebook-sky-cell[data-lit]")].map((a) => ({
+        href: a.getAttribute("href"),
+        comic: a.hasAttribute("data-comic"),
+      })),
       entryIds: entries.map((el) => el.id.replace(/^entry-/, "")),
-      overflow: document.documentElement.scrollWidth > window.innerWidth,
-      loadedImgs: imgs.map((img) => ({
+      times: entries.map((el) => el.querySelector(".notebook-time")?.textContent?.trim()),
+      scrollWidth,
+      clientWidth,
+      overflow: scrollWidth > 1920 || clientWidth > 1920,
+      firstEntryVisible: Boolean(
+        firstRect &&
+        firstStyle &&
+        firstRect.width > 0 &&
+        firstRect.height > 0 &&
+        firstRect.right > 0 &&
+        firstRect.left < 1920 &&
+        firstStyle.display !== "none" &&
+        firstStyle.visibility !== "hidden" &&
+        Number.parseFloat(firstStyle.opacity) > 0
+      ),
+      loadedImgs: postImgs.map((img) => ({
         entryId: img.closest(".notebook-entry")?.id.replace(/^entry-/, ""),
         src: img.getAttribute("src"),
         ok: img.complete && img.naturalWidth > 0,
-        nw: img.naturalWidth,
-        nh: img.naturalHeight,
-        w: Math.round(img.getBoundingClientRect().width),
-        h: Math.round(img.getBoundingClientRect().height),
-        tall: img.hasAttribute("data-tall"),
-        layout: img.closest(".notebook-media")?.getAttribute("data-layout"),
       })),
       layouts: mediaGroups.map((g) => ({
         entryId: g.closest(".notebook-entry")?.id.replace(/^entry-/, ""),
@@ -92,61 +227,127 @@ try {
       inlineBodyImgs: document.querySelectorAll(".notebook-body img").length,
       bodyScripts: document.querySelectorAll(".notebook-body script").length,
       hasRelativePostsLink: [...document.querySelectorAll(".notebook-body a")].some((a) => a.getAttribute("href") === "/posts"),
-      tags: [...document.querySelectorAll(".notebook-tags .notebook-tag-chip")].map((a) => ({
-        href: a.getAttribute("href"),
-        text: a.querySelector("span[lang]")?.textContent ?? a.textContent.trim(),
-      })),
       bodiesWithoutContent: [...document.querySelectorAll(".notebook-body")].filter((el) => !el.textContent.trim()).length,
     };
   })()`);
 
-  assert.equal(pageInfo.title, "真的小本子");
-  assert.equal(pageInfo.navCurrent, true, "导航栏“小本子”应标为当前页");
-  assert.equal(pageInfo.days, 3, `应按东八区日期分为 3 天：实际 ${pageInfo.days}`);
-  assert.ok(pageInfo.years.includes("2026") && pageInfo.years.includes("2025"), `应展示跨年年份：${JSON.stringify(pageInfo.years)}`);
-  assert.deepEqual(
-    pageInfo.entryIds,
-    ["fixture-comic-4", "fixture-strip-explicit", "fixture-strip-nodims", "fixture-pure-image"],
-    `条目顺序不符：${JSON.stringify(pageInfo.entryIds)}`,
-  );
-  assert.equal(pageInfo.overflow, false, "1920px 桌面不应横向溢出");
-  assert.equal(pageInfo.inlineBodyImgs, 0, "正文 Markdown 与原始 HTML 不应渲染内联 <img>");
-  assert.equal(pageInfo.bodyScripts, 0, "正文原始 HTML 不应执行或渲染 <script>");
-  assert.equal(pageInfo.hasRelativePostsLink, true, "正文 ./posts 相对站内链接应保留为 /posts");
-  assert.equal(pageInfo.bodiesWithoutContent, 0, "纯图条目不应留下空 .notebook-body");
-  assert.equal(pageInfo.loadedImgs.length, 7, `夹具 7 张已发布图片应全部渲染，实际 ${pageInfo.loadedImgs.length}`);
-  assert.ok(pageInfo.loadedImgs.every((img) => img.ok), `所有已发布配图应成功加载：${JSON.stringify(pageInfo.loadedImgs)}`);
+  assert.equal(info.theme, "dark", "默认应以深色主题渲染");
+  assert.equal(info.h1Count, 1, "页面必须仅有单一 <h1>");
+  assert.equal(info.title, "真的小本子");
+  assert.equal(info.navCurrent, true, "导航栏“小本子”应标为当前页");
+  assert.equal(info.asidePosition, "sticky", "桌面左栏应为 sticky");
+  assert.equal(info.twoColumn, true, "1920×991 桌面应呈现左栏+右列双栏");
+  assert.equal(info.asideBelowHeader, true, "左栏吸顶不应遮挡顶栏");
+  assert.equal(info.profileName, FIXTURE_PROFILE_NAME);
+  assert.equal(info.profileHandle, FIXTURE_PROFILE_HANDLE);
+  assert.equal(info.avatarsOk, true, "左栏与 6 张卡片头像应全部成功加载无裂图");
+  assert.equal(info.errorPlaceholders, 0, "1920×991 首屏不应存在任何图片或头像失败占位");
+  assert.match(info.avatarSrc, /^\/api\/notebook\/media\/profile\/avatar\.webp\?v=[a-f0-9]{8,16}$/);
+  assert.deepEqual(info.stats, ["6", "5", "2"], `统计概览应为 6/5/2（4 格 + 显式宽高长竖条共 2 条；5 图与省略宽高不计入服务端四格统计），实际 ${JSON.stringify(info.stats)}`);
+  assert.equal(info.skyCells, 14, "14 日星图应固定渲染 14 格");
+  assert.equal(info.litDays.length, 4, `14 日动态相对窗口应点亮 4 天：${JSON.stringify(info.litDays)}`);
+  const fiveDayCell = info.litDays.find((d) => d.href?.includes(`day=${dayFiveImgs}`));
+  const comicDayCell = info.litDays.find((d) => d.href?.includes(`day=${dayComic}`));
+  assert.ok(fiveDayCell && !fiveDayCell.comic, `仅含 5 张普通配图的 ${dayFiveImgs} 不应标记 data-comic`);
+  assert.ok(comicDayCell && comicDayCell.comic, `含四格/显式长竖条的 ${dayComic} 应标记 data-comic`);
+  assert.deepEqual(info.entryIds, [
+    "fixture-comic-4",
+    "fixture-strip-explicit",
+    "fixture-strip-nodims",
+    "fixture-five-imgs",
+    "fixture-text-only",
+    "fixture-pure-image",
+  ]);
+  assert.ok(info.times.at(-1)?.includes(prevYear), `跨年条目应展示年份 ${prevYear}：${info.times.at(-1)}`);
+  assert.equal(info.overflow, false, `1920×991 桌面不应横向溢出（scrollWidth=${info.scrollWidth}, clientWidth=${info.clientWidth}）`);
+  assert.equal(info.firstEntryVisible, true, "1920×991 首条动态必须真实可见");
+  assert.equal(info.inlineBodyImgs, 0);
+  assert.equal(info.bodyScripts, 0);
+  assert.equal(info.hasRelativePostsLink, true);
+  assert.equal(info.bodiesWithoutContent, 0);
+  assert.equal(info.loadedImgs.length, 12, `夹具 12 张已发布配图应全部渲染，实际 ${info.loadedImgs.length}`);
+  assert.ok(info.loadedImgs.every((img) => img.ok), "所有配图应成功加载");
 
-  // 验证合法代理图片的 GET / HEAD immutable 响应头
-  const firstImgSrc = pageInfo.loadedImgs[0].src;
-  assert.match(firstImgSrc, /^\/api\/notebook\/media\/.+\?v=[a-f0-9]{8,16}$/);
-  for (const method of ["GET", "HEAD"]) {
-    const imgRes = await fetch(`${base}${firstImgSrc}`, { method });
-    assert.equal(imgRes.status, 200, `${method} ${firstImgSrc} 应为 200`);
-    assert.equal(imgRes.headers.get("cache-control"), "public, max-age=31536000, immutable");
-    assert.equal(imgRes.headers.get("accept-ranges"), "none");
-    assert.equal(imgRes.headers.get("x-content-type-options"), "nosniff");
-    if (method === "GET") await imgRes.arrayBuffer();
+  // 验证头像与配图 GET/HEAD immutable 响应头
+  for (const mediaPath of [info.avatarSrc, info.loadedImgs[0].src]) {
+    for (const method of ["GET", "HEAD"]) {
+      const res = await fetch(`${base}${mediaPath}`, { method });
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("cache-control"), "public, max-age=31536000, immutable");
+      assert.equal(res.headers.get("accept-ranges"), "none");
+      assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+      if (method === "GET") await res.arrayBuffer();
+    }
   }
 
-  // 强制断言 2×2 四格与显式/省略宽高长竖条漫（零静默跳过）
-  const grid4 = pageInfo.layouts.find((l) => l.entryId === "fixture-comic-4");
-  assert.ok(grid4 && grid4.layout === "grid-4" && grid4.cols === 2 && grid4.count === 4, `四格漫画排版不符：${JSON.stringify(grid4)}`);
+  // 验证 2×2 四格与显式/省略宽高长竖条漫
+  const grid4 = info.layouts.find((l) => l.entryId === "fixture-comic-4");
+  assert.ok(grid4 && grid4.layout === "grid-4" && grid4.cols === 2 && grid4.count === 4);
+  for (const stripId of ["fixture-strip-explicit", "fixture-strip-nodims"]) {
+    const strip = info.layouts.find((l) => l.entryId === stripId);
+    assert.ok(strip && strip.layout === "strip" && strip.width <= 420, `${stripId} 长竖条排版异常：${JSON.stringify(strip)}`);
+  }
 
-  const stripExplicit = pageInfo.layouts.find((l) => l.entryId === "fixture-strip-explicit");
-  const stripNoDims = pageInfo.layouts.find((l) => l.entryId === "fixture-strip-nodims");
-  assert.ok(stripExplicit && stripExplicit.layout === "strip" && stripExplicit.width <= 420, `显式宽高长竖条不符：${JSON.stringify(stripExplicit)}`);
-  assert.ok(stripNoDims && stripNoDims.layout === "strip" && stripNoDims.width <= 420, `省略宽高长竖条加载后未自动切为 strip：${JSON.stringify(stripNoDims)}`);
+  // 4. 真实点击动态 14 日星点（dayFiveImgs）跳转 ?day= 并清除返回全部
+  await browser.evaluate(`document.querySelector('.notebook-sky-cell[href*="day=${dayFiveImgs}"]').click()`);
+  await waitForUrl(browser, `() => location.search.includes("day=${dayFiveImgs}")`);
+  await sleep(300);
+  assert.deepEqual(
+    await browser.evaluate(`({
+      ids: [...document.querySelectorAll(".notebook-entry")].map((e) => e.id),
+      hasFilter: !!document.querySelector(".active-filter"),
+    })`),
+    { ids: ["entry-fixture-five-imgs"], hasFilter: true },
+  );
+  await browser.evaluate(`document.querySelector(".active-filter a").click()`);
+  await waitForUrl(browser, "() => !location.search.includes('day=')");
+  await sleep(300);
+  assert.equal(await browser.evaluate(`document.querySelectorAll(".notebook-entry").length`), 6);
 
-  // 4. ImageLightbox 长竖图纵向滑读 + 点击图面不误关 + Escape 关闭（强制验证省略宽高长竖条也能触发灯箱纵向滑读）
-  for (const entryId of ["fixture-strip-explicit", "fixture-strip-nodims"]) {
-    await browser.evaluate(`document.querySelector('#entry-${entryId} .notebook-zoom').click()`);
+  // 5. 真实点击切换 全部 / 图文 / 四格（验证 5 图不入四格）
+  await browser.evaluate(`document.querySelector('.notebook-view-btn[href*="view=media"]').click()`);
+  await waitForUrl(browser, "() => location.search.includes('view=media')");
+  await sleep(300);
+  assert.equal(await browser.evaluate(`document.querySelectorAll(".notebook-entry").length`), 5);
+  assert.equal(await browser.evaluate(`!!document.querySelector("#entry-fixture-text-only")`), false);
+
+  await browser.evaluate(`document.querySelector('.notebook-view-btn[href*="view=comic"]').click()`);
+  await waitForUrl(browser, "() => location.search.includes('view=comic')");
+  await sleep(300);
+  assert.deepEqual(
+    await browser.evaluate(`[...document.querySelectorAll(".notebook-entry")].map((e) => e.id)`),
+    ["entry-fixture-comic-4", "entry-fixture-strip-explicit"],
+    "四格视图绝不可包含 5 张普通配图或纯文字条目",
+  );
+
+  await browser.evaluate(`document.querySelector('.notebook-view-btn[href="/notebook"]').click()`);
+  await waitForUrl(browser, "() => location.search === ''");
+  await sleep(300);
+  assert.equal(await browser.evaluate(`document.querySelectorAll(".notebook-entry").length`), 6);
+
+  // 6. 多图灯箱：底行「4 张图」按钮打开 → 按钮+键盘切图 → 真实点击空白遮罩关闭；长竖条漫纵向滑读 + 点图不误关 + 点空白与 Esc 关闭
+  await browser.evaluate(`document.querySelector('#entry-fixture-comic-4 [data-lightbox-open="0"]').click()`);
+  await sleep(350);
+  assert.equal(await browser.evaluate(`document.querySelector(".lightbox-count")?.textContent?.trim()`), "1 / 4");
+  await browser.evaluate(`document.querySelector(".lightbox-next").click()`);
+  await sleep(200);
+  assert.equal(await browser.evaluate(`document.querySelector(".lightbox-count")?.textContent?.trim()`), "2 / 4");
+  await browser.send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowLeft", code: "ArrowLeft" });
+  await browser.send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowLeft", code: "ArrowLeft" });
+  await sleep(200);
+  assert.equal(await browser.evaluate(`document.querySelector(".lightbox-count")?.textContent?.trim()`), "1 / 4");
+  await dispatchClick(browser, 90, 90);
+  await sleep(300);
+  assert.equal(await browser.evaluate(`!!document.querySelector(".lightbox")`), false, "点击灯箱空白遮罩应立刻关闭");
+
+  for (const [idx, stripId] of ["fixture-strip-explicit", "fixture-strip-nodims"].entries()) {
+    await browser.evaluate(`document.querySelector('#entry-${stripId} .notebook-zoom').click()`);
     await sleep(450);
     const lb = await browser.evaluate(`(() => {
       const popup = document.querySelector(".lightbox");
       const img = popup?.querySelector(".lightbox-image");
       if (!popup || !img) return null;
-      popup.scrollTop = 200;
+      popup.scrollTop = 220;
       return {
         tall: popup.hasAttribute("data-tall"),
         overflowY: getComputedStyle(popup).overflowY,
@@ -155,90 +356,97 @@ try {
         scrolled: popup.scrollTop,
       };
     })()`);
-    assert.ok(lb && lb.tall, `${entryId} 长竖图灯箱应带 data-tall：${JSON.stringify(lb)}`);
-    assert.equal(lb.overflowY, "auto", `${entryId} 长竖图灯箱应启用 overflow-y: auto`);
-    assert.ok(lb.scrollHeight > lb.clientHeight && lb.scrolled > 0, `${entryId} 长竖图灯箱应支持纵向滚动：${JSON.stringify(lb)}`);
+    assert.ok(lb && lb.tall && lb.overflowY === "auto" && lb.scrollHeight > lb.clientHeight && lb.scrolled > 0, `${stripId} 长竖图灯箱纵向滚动异常：${JSON.stringify(lb)}`);
     await browser.evaluate(`document.querySelector(".lightbox .lightbox-image").click()`);
     await sleep(250);
-    assert.equal(await browser.evaluate(`!!document.querySelector(".lightbox")`), true, `${entryId} 长竖图灯箱点击图面不应误关闭`);
-    await browser.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
-    await browser.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
+    assert.equal(await browser.evaluate(`!!document.querySelector(".lightbox")`), true, `${stripId} 长竖图点击图面不应误关闭`);
+    if (idx === 0) {
+      await dispatchClick(browser, 90, 90);
+    } else {
+      await browser.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+      await browser.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
+    }
     await sleep(300);
-    assert.equal(await browser.evaluate(`!!document.querySelector(".lightbox")`), false, `${entryId} 按 Esc 应关闭灯箱`);
+    assert.equal(await browser.evaluate(`!!document.querySelector(".lightbox")`), false, `${stripId} 灯箱应正常关闭`);
   }
 
-  // 5. 四格多图灯箱键盘左右切换与页码计数
-  await browser.evaluate(`document.querySelector('#entry-fixture-comic-4 .notebook-zoom').click()`);
-  await sleep(400);
-  assert.equal(await browser.evaluate(`document.querySelector(".lightbox-count")?.textContent?.trim()`), "1 / 4");
-  await browser.send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight", code: "ArrowRight" });
-  await browser.send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowRight", code: "ArrowRight" });
+  // 7. 真实点击标签（含 101 字长标签）、单条直链与复制直链瞬态反馈
+  await browser.evaluate(`(() => {
+    window.__copiedNotebookUrl = null;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text) => { window.__copiedNotebookUrl = text; } },
+    });
+    document.querySelector("#entry-fixture-comic-4 .notebook-copy-btn").click();
+  })()`);
   await sleep(250);
-  assert.equal(await browser.evaluate(`document.querySelector(".lightbox-count")?.textContent?.trim()`), "2 / 4");
-  await browser.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
-  await browser.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
-  await sleep(250);
-
-  // 6. 普通标签、101 字长标签筛选与 ?id= 单条永久直链
-  const normalTagChip = pageInfo.tags.find((t) => t.text === "竖条漫");
-  const longTagChip = pageInfo.tags.find((t) => t.text === FIXTURE_LONG_TAG);
-  assert.ok(normalTagChip && normalTagChip.href?.includes("?tag="), "应渲染普通标签筛选链接");
-  assert.ok(longTagChip && longTagChip.href?.includes("?tag="), "应渲染 101 字长标签筛选链接");
-
-  await browser.goto(`${base}${normalTagChip.href}`, 2500);
-  const normalFiltered = await browser.evaluate(`({
-    hasActiveFilter: !!document.querySelector(".active-filter"),
-    clearHref: document.querySelector(".active-filter a")?.getAttribute("href"),
-    count: document.querySelectorAll(".notebook-entry").length,
+  const copyState = await browser.evaluate(`({
+    copiedUrl: window.__copiedNotebookUrl,
+    status: document.querySelector("#entry-fixture-comic-4 .notebook-copy-btn")?.getAttribute("data-status"),
+    text: document.querySelector("#entry-fixture-comic-4 .notebook-copy-text")?.textContent?.trim(),
   })`);
-  assert.deepEqual(normalFiltered, { hasActiveFilter: true, clearHref: "/notebook", count: 2 });
+  assert.ok(copyState.copiedUrl?.endsWith("/notebook?id=fixture-comic-4"), `复制直链地址不符：${copyState.copiedUrl}`);
+  assert.equal(copyState.status, "copied");
+  assert.equal(copyState.text, "已复制");
 
-  await browser.goto(`${base}${longTagChip.href}`, 2500);
-  const longFiltered = await browser.evaluate(`({
-    hasActiveFilter: !!document.querySelector(".active-filter"),
-    clearHref: document.querySelector(".active-filter a")?.getAttribute("href"),
-    count: document.querySelectorAll(".notebook-entry").length,
-    id: document.querySelector(".notebook-entry")?.id,
-  })`);
-  assert.deepEqual(longFiltered, { hasActiveFilter: true, clearHref: "/notebook", count: 1, id: "entry-fixture-comic-4" });
+  await browser.evaluate(`document.querySelector('#entry-fixture-comic-4 .notebook-entry-actions a[href*="id=fixture-comic-4"]').click()`);
+  await waitForUrl(browser, "() => location.search === '?id=fixture-comic-4'");
+  await sleep(300);
+  assert.equal(await browser.evaluate(`document.querySelectorAll(".notebook-entry").length`), 1);
+  await browser.evaluate(`document.querySelector(".active-filter a").click()`);
+  await waitForUrl(browser, "() => location.search === ''");
+  await sleep(300);
 
-  await browser.goto(`${base}/notebook?id=fixture-comic-4`, 2500);
-  const single = await browser.evaluate(`({
-    count: document.querySelectorAll(".notebook-entry").length,
-    id: document.querySelector(".notebook-entry")?.id,
-    clearHref: document.querySelector(".active-filter a")?.getAttribute("href"),
-  })`);
-  assert.deepEqual(single, { count: 1, id: "entry-fixture-comic-4", clearHref: "/notebook" });
+  await browser.evaluate(`(() => {
+    const target = [...document.querySelectorAll(".notebook-tags .notebook-tag-chip")].find((a) => a.textContent.includes(${JSON.stringify(FIXTURE_LONG_TAG)}));
+    target.click();
+  })()`);
+  await waitForUrl(browser, "() => location.search.includes('tag=')");
+  await sleep(300);
+  assert.deepEqual(
+    await browser.evaluate(`[...document.querySelectorAll(".notebook-entry")].map((e) => e.id)`),
+    ["entry-fixture-comic-4"],
+  );
 
-  // 7. 窄桌面 1024×768、移动 375×812 与三套配色暗色零溢出
-  for (const [w, h, query] of [
-    [1024, 768, "?palette=galaxy"],
-    [375, 812, "?palette=ink"],
-    [1280, 800, "?palette=night"],
+  // 8. 深色（显式校验 theme === "dark" + 三色板）与真实浅色重载 × 4 视口（1920×991 / 1024×768 / 402×874 / 375×812）
+  const expectedWithProfileImgs = 19; // 1 左栏头像 + 6 卡片头像 + 12 配图
+  for (const [w, h, query, expectTwoCol] of [
+    [1920, 991, "?palette=night", true],
+    [1024, 768, "?palette=galaxy", true],
+    [402, 874, "?palette=ink", false],
+    [375, 812, "?palette=night", false],
   ]) {
     await browser.setViewport(w, h);
     await browser.goto(`${base}/notebook${query}`, 2500);
-    assert.equal(await browser.evaluate(`document.documentElement.scrollWidth > window.innerWidth`), false, `${w}×${h} (${query}) 不应有横向溢出`);
+    const vp = await waitAndInspectViewport(browser, w);
+    assert.equal(vp.theme, "dark", `${w}×${h} (${query}) 应显式以暗色主题渲染`);
+    assert.equal(vp.overflow, false, `${w}×${h} (${query}) 暗色不应横向溢出（scrollWidth=${vp.scrollWidth}, clientWidth=${vp.clientWidth}）`);
+    assert.equal(vp.twoCol, expectTwoCol, `${w}×${h} 双栏/单列断点不符`);
+    assert.equal(vp.entryCount, 6, `${w}×${h} 暗色必须真实渲染 6 条动态`);
+    assert.equal(vp.firstEntryVisible, true, `${w}×${h} 暗色条目必须真实可见`);
+    assert.equal(vp.errorPlaceholders, 0, `${w}×${h} 暗色不应存在图片/头像失败占位`);
+    assert.equal(vp.loadedImgCount, expectedWithProfileImgs, `${w}×${h} 暗色应全部加载 ${expectedWithProfileImgs} 张图，实际 ${vp.loadedImgCount}`);
+    assert.equal(vp.brokenImgCount, 0);
   }
 
-  // 8. 真实浅色主题加载验收（页面加载前写入 localStorage theme="light"，验证真实首屏浅色渲染、无溢出、零报错）
   const lightScriptReply = await browser.send("Page.addScriptToEvaluateOnNewDocument", {
     source: `try { localStorage.setItem("theme", "light"); } catch {}`,
   });
   const lightScriptId = (lightScriptReply.result ?? lightScriptReply).identifier;
   try {
-    for (const [w, h] of [[1280, 800], [375, 812]]) {
+    for (const [w, h, expectTwoCol] of [[1920, 991, true], [1024, 768, true], [402, 874, false], [375, 812, false]]) {
       await browser.setViewport(w, h);
       await browser.goto(`${base}/notebook`, 2500);
-      const light = await browser.evaluate(`({
-        theme: document.documentElement.dataset.theme,
-        overflow: document.documentElement.scrollWidth > window.innerWidth,
-        bg: getComputedStyle(document.body).backgroundColor,
-        fg: getComputedStyle(document.body).color,
-      })`);
+      const light = await waitAndInspectViewport(browser, w);
       assert.equal(light.theme, "light", `${w}×${h} 应真实以浅色主题加载`);
-      assert.equal(light.overflow, false, `${w}×${h} 浅色主题不应有横向溢出`);
-      assert.notEqual(light.bg, light.fg, "浅色主题背景与前景文字应有清晰区分");
+      assert.equal(light.overflow, false, `${w}×${h} 浅色主题不应有横向溢出（scrollWidth=${light.scrollWidth}, clientWidth=${light.clientWidth}）`);
+      assert.equal(light.twoCol, expectTwoCol, `${w}×${h} 浅色双栏/单列断点不符`);
+      assert.equal(light.entryCount, 6, `${w}×${h} 浅色必须真实渲染 6 条动态`);
+      assert.equal(light.firstEntryVisible, true, `${w}×${h} 浅色条目必须真实可见`);
+      assert.equal(light.errorPlaceholders, 0, `${w}×${h} 浅色不应存在图片/头像失败占位`);
+      assert.equal(light.loadedImgCount, expectedWithProfileImgs, `${w}×${h} 浅色应全部加载 ${expectedWithProfileImgs} 张图`);
+      assert.equal(light.brokenImgCount, 0);
+      assert.notEqual(light.bg, light.fg);
     }
   } finally {
     if (lightScriptId) {
@@ -246,22 +454,99 @@ try {
     }
   }
 
-  // 9. 英文路由 /en/notebook：UI 壳译文 + 中文正文与标签全部带 lang="zh-CN"
+  // 9. 无 profile 真机优雅降级验证（临时移除夹具 index.json 的 profile 字段，验证零头像/无空占位/零硬编码人设，finally 还原）
+  try {
+    const noProfileDoc = { ...fixtureIndex };
+    delete noProfileDoc.profile;
+    writeFileSync(fixtureIndexPath, JSON.stringify(noProfileDoc, null, 2));
+
+    for (const [w, h, expectTwoCol] of [[1920, 991, true], [375, 812, false]]) {
+      await browser.setViewport(w, h);
+      await browser.goto(`${base}/notebook`, 2500);
+      const degraded = await browser.evaluate(`(async () => {
+        const imgs = [...document.querySelectorAll(".notebook-shell img")];
+        for (const img of imgs) {
+          if (!img.complete || img.naturalWidth === 0) {
+            img.scrollIntoView({ block: "center" });
+            await new Promise((r) => setTimeout(r, 40));
+          }
+        }
+        await Promise.all(imgs.map((img) => img.complete && img.naturalWidth > 0 ? Promise.resolve() : new Promise((resolve) => {
+          img.addEventListener("load", resolve, { once: true });
+          img.addEventListener("error", resolve, { once: true });
+          setTimeout(resolve, 4000);
+        })));
+        window.scrollTo(0, 0);
+        await new Promise((r) => setTimeout(r, 120));
+        const aside = document.querySelector(".notebook-aside")?.getBoundingClientRect();
+        const main = document.querySelector(".notebook-main")?.getBoundingClientRect();
+        const entries = [...document.querySelectorAll(".notebook-entry")];
+        const firstEntry = entries[0];
+        const firstRect = firstEntry?.getBoundingClientRect();
+        const firstStyle = firstEntry ? getComputedStyle(firstEntry) : null;
+        const currentImgs = [...document.querySelectorAll(".notebook-shell img")];
+        const scrollWidth = document.documentElement.scrollWidth;
+        const clientWidth = document.documentElement.clientWidth;
+        return {
+          title: document.querySelector(".notebook-title")?.textContent?.trim(),
+          scrollWidth,
+          clientWidth,
+          overflow: scrollWidth > ${w} || clientWidth > ${w},
+          twoCol: Boolean(aside && main && aside.right < main.left),
+          avatarEls: document.querySelectorAll(".notebook-aside-avatar, .notebook-row-avatar, .notebook-avatar-fallback").length,
+          profileMetaEls: document.querySelectorAll(".notebook-profile-name, .notebook-profile-handle, .notebook-author, .notebook-handle").length,
+          hasAvatarAttr: entries.filter((e) => e.hasAttribute("data-has-avatar")).length,
+          entryCount: entries.length,
+          firstEntryVisible: Boolean(
+            firstRect &&
+            firstStyle &&
+            firstRect.width > 0 &&
+            firstRect.height > 0 &&
+            firstRect.right > 0 &&
+            firstRect.left < ${w} &&
+            firstStyle.display !== "none" &&
+            firstStyle.visibility !== "hidden" &&
+            Number.parseFloat(firstStyle.opacity) > 0
+          ),
+          loadedImgCount: currentImgs.filter((img) => img.complete && img.naturalWidth > 0).length,
+          errorPlaceholders: document.querySelectorAll(".notebook-media-error, .notebook-avatar-fallback").length,
+          bodyText: document.querySelector(".notebook-shell")?.textContent ?? "",
+        };
+      })()`);
+      assert.equal(degraded.title, "真的小本子");
+      assert.equal(degraded.overflow, false, `无 profile ${w}×${h} 不应横向溢出（scrollWidth=${degraded.scrollWidth}, clientWidth=${degraded.clientWidth}）`);
+      assert.equal(degraded.twoCol, expectTwoCol, `无 profile ${w}×${h} 布局断点不符`);
+      assert.equal(degraded.avatarEls, 0, "无 profile 时不得渲染任何头像或头像占位");
+      assert.equal(degraded.profileMetaEls, 0, "无 profile 时不得渲染作者名或 handle");
+      assert.equal(degraded.hasAvatarAttr, 0, "无 profile 时卡片不应保留左头像列");
+      assert.equal(degraded.entryCount, 6);
+      assert.equal(degraded.firstEntryVisible, true, `无 profile ${w}×${h} 首条动态必须真实可见`);
+      assert.equal(degraded.loadedImgCount, 12, "无 profile 时 12 张配图应全部加载成功");
+      assert.equal(degraded.errorPlaceholders, 0);
+      assert.ok(!/久遠\s*真|@kuonshin/i.test(degraded.bodyText), "无 profile 时不得泄露任何硬编码角色名或 handle");
+    }
+  } finally {
+    writeFileSync(fixtureIndexPath, originalIndexRaw);
+  }
+
+  // 10. 英文路由 /en/notebook：UI 壳英文零汉字 + 中文正文/作者/标签全标 lang="zh-CN"
   await browser.setViewport(1280, 800);
   await browser.goto(`${base}/en/notebook`, 3000);
   const enCheck = await browser.evaluate(`({
-    heading: document.querySelector(".page-heading h1")?.textContent?.trim(),
+    heading: document.querySelector(".notebook-title")?.textContent?.trim(),
     bodiesCount: document.querySelectorAll(".notebook-body").length,
     bodiesMarked: [...document.querySelectorAll(".notebook-body")].every((el) => el.getAttribute("lang") === "zh-CN"),
     tagsCount: document.querySelectorAll(".notebook-entry-tag").length,
     tagsMarked: [...document.querySelectorAll(".notebook-entry-tag")].every((el) => el.getAttribute("lang") === "zh-CN"),
+    authorsMarked: [...document.querySelectorAll(".notebook-author, .notebook-profile-name, .notebook-profile-bio")].every((el) => el.getAttribute("lang") === "zh-CN"),
   })`);
   assert.ok(enCheck.heading && !/\p{Script=Han}/u.test(enCheck.heading), `/en/notebook 标题应为英文译文：${enCheck.heading}`);
-  assert.ok(enCheck.bodiesCount === 3 && enCheck.bodiesMarked, "/en/notebook 3 条正文应全部标 lang=zh-CN");
-  assert.ok(enCheck.tagsCount >= 5 && enCheck.tagsMarked, "/en/notebook 条目标签应全部标 lang=zh-CN");
+  assert.ok(enCheck.bodiesCount === 5 && enCheck.bodiesMarked, "/en/notebook 5 条正文应全部标 lang=zh-CN");
+  assert.ok(enCheck.tagsCount >= 7 && enCheck.tagsMarked, "/en/notebook 条目标签应全部标 lang=zh-CN");
+  assert.equal(enCheck.authorsMarked, true, "/en/notebook 作者名与简介应标 lang=zh-CN");
 
   assert.deepEqual(browser.errors, [], `页面控制台报错：${browser.errors.join("\n")}`);
-  console.log("PASS /notebook E2E（真实 HTTP 404 ×5、草稿图 404/no-store、HEAD/GET RSS 2.0 含绝对地址媒体、2×2 四格与显式/省略宽高长竖条灯箱滑读、101 字标签与 ?id= 直链、浅色/深色与多端零溢出、/en/notebook i18n）");
+  console.log("PASS /notebook v2 E2E（动态相对日期、1920×991/1024/402/375 双主题显式 dark/light、全图数量与零占位断言、无 profile 真机降级、真实 HTTP 404 ×11、灯箱与 /en/notebook i18n）");
 } finally {
   await browser.close();
 }
