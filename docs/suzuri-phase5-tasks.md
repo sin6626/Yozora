@@ -17,7 +17,7 @@
     - Node one-liner asserting `getSchemaIdentity().fingerprint === 'fnv1a64:75d7419e75152a18'` in `apps/{web,core,admin}/node_modules/@suzuri/editor/dist/schema/index.js`
     - `pnpm build:sdk`
 
-- [ ] **T02 · Phase 1a: Core FM-1 Public Text/Guest `authorNote` Sanitization & Media Guard**
+- [x] **T02 · Phase 1a: Core FM-1 Public Text/Guest `authorNote` Sanitization & Media Guard**
   - **Files**: `apps/core/src/utils/plate-content.util.ts`, `apps/core/src/utils/content.util.ts`, `apps/core/src/modules/post/post.controller.ts`, `apps/core/src/modules/note/note.controller.ts`, `apps/core/src/modules/page/page.controller.ts`, `apps/core/src/modules/ai/ai-translation/ai-translation.controller.ts`, `apps/core/src/modules/aggregate/aggregate.service.ts`, `apps/core/src/processors/gateway/web/visitor-event-dispatch.service.ts`, `apps/core/test/editor/plate-content.spec.ts`, `apps/core/test/modules/ai/plate-translation.strategy.spec.ts`.
   - **Invariants**:
     - `projectPlateContent` clones document, removes all `authorNote` nodes, and masks `spoiler` text (`■■■`) before `toMarkdown()` so `doc.text` never leaks private notes or spoilers (FM-1).

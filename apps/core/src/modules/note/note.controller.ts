@@ -28,8 +28,16 @@ import {
   TranslationService,
 } from '~/processors/helper/helper.translation.service'
 import { MongoIdDto } from '~/shared/dto/id.dto'
+import { ContentFormat } from '~/shared/types/content-format.type'
 import { addYearCondition } from '~/transformers/db-query.transformer'
 import { applyContentPreference } from '~/utils/content.util'
+import {
+  augmentSelectForGuestSanitization,
+  sanitizePlateDocForGuest,
+  sanitizePlatePublicText,
+  stripAddedGuestSelectFields,
+  stripLegacyPlateTagsFromText,
+} from '~/utils/plate-content.util'
 
 import { DEFAULT_SUMMARY_LANG } from '../ai/ai.constants'
 import { AiSummaryService } from '../ai/ai-summary/ai-summary.service'
@@ -108,19 +116,22 @@ export class NoteController {
       },
     })
 
-    const currentData = {
-      ...current,
-      title: translationResult.title,
-      text: translationResult.text,
-      ...(translationResult.content && {
-        content: translationResult.content,
-        contentFormat: translationResult.contentFormat,
-      }),
-      isTranslated: translationResult.isTranslated,
-      translationMeta: translationResult.translationMeta,
-      availableTranslations: translationResult.availableTranslations,
-      liked,
-    }
+    const currentData = sanitizePlateDocForGuest(
+      {
+        ...current,
+        title: translationResult.title,
+        text: translationResult.text,
+        ...(translationResult.content && {
+          content: translationResult.content,
+          contentFormat: translationResult.contentFormat,
+        }),
+        isTranslated: translationResult.isTranslated,
+        translationMeta: translationResult.translationMeta,
+        availableTranslations: translationResult.availableTranslations,
+        liked,
+      },
+      isAuthenticated,
+    )
 
     if (isSingle) {
       return applyContentPreference(currentData, prefer)
@@ -174,9 +185,21 @@ export class NoteController {
     @Query() query: NoteQueryDto,
     @Lang() lang?: string,
   ) {
-    const result = await this.findNotes(isAuthenticated, query, lang)
-    // 访客：带密码的只留标题等，放在最后做，摘要、译文都不会漏出来
-    if (!isAuthenticated && result.docs?.length) result.docs = await this.noteService.redactLockedNotes(result.docs)
+    const { result, addedFields } = await this.findNotes(
+      isAuthenticated,
+      query,
+      lang,
+    )
+    // 访客：带密码的只留标题等，放在最后做，摘要、译文都不会漏出来；同时剥离 Plate 私密注记
+    if (!isAuthenticated && result.docs?.length) {
+      result.docs = (await this.noteService.redactLockedNotes(result.docs)).map(
+        (doc) =>
+          stripAddedGuestSelectFields(
+            sanitizePlateDocForGuest(doc, isAuthenticated),
+            addedFields,
+          ),
+      )
+    }
     return result
   }
 
@@ -199,35 +222,48 @@ export class NoteController {
       Object.assign(condition, listedNoteCondition())
     }
 
-    // When withSummary, ensure text is fetched for translation + fallback, will be stripped later
+    // When withSummary, ensure text (and for guests, content + contentFormat) is fetched cleanly
+    // without mixing positive & negative MongoDB projections; stripped back out after enrichment.
     let paginateSelect = isAuthenticated
       ? select
       : select?.replaceAll(/[+-]?(coordinates|location|password)/g, '')
-    if (withSummary && paginateSelect && !paginateSelect.includes('text')) {
-      paginateSelect = `${paginateSelect} text`
+    if (withSummary && paginateSelect && isAuthenticated) {
+      const tokens = paginateSelect.trim().split(/\s+/).filter(Boolean)
+      const isExclusion =
+        tokens.length > 0 && tokens.every((token) => token.startsWith('-'))
+      if (isExclusion) {
+        const next = tokens.filter((token) => token !== '-text')
+        paginateSelect = next.length ? next.join(' ') : undefined
+      } else if (!tokens.some((token) => token.replace(/^\+/, '') === 'text')) {
+        paginateSelect = `${paginateSelect} text`
+      }
     }
+    const { select: effectiveSelect, addedFields } =
+      augmentSelectForGuestSanitization(paginateSelect, isAuthenticated, {
+        forceText: Boolean(withSummary),
+      })
 
     const result = await this.noteService.model.paginate(
       db_query ?? condition,
       {
         limit: size,
         page,
-        select: paginateSelect,
+        select: effectiveSelect,
         sort: sortBy ? { [sortBy]: sortOrder || -1 } : { created: -1 },
       },
     )
 
     if (!result.docs.length) {
-      return result
+      return { result, addedFields }
     }
 
     if (withSummary && !lang) {
       await this.enrichDocsWithSummary(result)
-      return result
+      return { result, addedFields }
     }
 
     if (!lang) {
-      return result
+      return { result, addedFields }
     }
 
     const translationInputs: ArticleTranslationInput[] = []
@@ -254,7 +290,7 @@ export class NoteController {
       if (withSummary) {
         await this.enrichDocsWithSummary(result, lang)
       }
-      return result
+      return { result, addedFields }
     }
 
     const translationResults =
@@ -287,7 +323,7 @@ export class NoteController {
       await this.enrichDocsWithSummary(result, lang)
     }
 
-    return result
+    return { result, addedFields }
   }
 
   private async enrichDocsWithSummary(
@@ -300,20 +336,106 @@ export class NoteController {
     lang?: string,
   ) {
     const ids = result.docs.map((d) => d.id || d._id!.toString())
-    const summaryMap = await this.aiSummaryService.batchGetSummariesByRefIds(
-      ids,
-      lang || DEFAULT_SUMMARY_LANG,
-    )
+    const summaryEntries: Map<string, { summary: string; hash?: string }> =
+      typeof this.aiSummaryService.batchGetSummaryEntriesByRefIds === 'function'
+        ? await this.aiSummaryService.batchGetSummaryEntriesByRefIds(
+            ids,
+            lang || DEFAULT_SUMMARY_LANG,
+          )
+        : new Map(
+            Array.from(
+              (
+                await this.aiSummaryService.batchGetSummariesByRefIds(
+                  ids,
+                  lang || DEFAULT_SUMMARY_LANG,
+                )
+              ).entries(),
+            ).map(([refId, summary]) => [refId, { summary }]),
+          )
 
-    const enriched = result.docs.map((doc) => {
-      const plain = (
-        typeof doc.toObject === 'function' ? doc.toObject() : doc
-      ) as Record<string, unknown>
+    const plains = result.docs.map(
+      (doc) =>
+        (typeof doc.toObject === 'function' ? doc.toObject() : doc) as Record<
+          string,
+          unknown
+        >,
+    )
+    const missingMetaIds = plains
+      .filter(
+        (plain) =>
+          plain.contentFormat === undefined ||
+          plain.text === undefined ||
+          (plain.contentFormat === ContentFormat.Plate &&
+            plain.content === undefined),
+      )
+      .map(
+        (plain) =>
+          (plain.id as string) ||
+          (plain._id as { toString: () => string })?.toString(),
+      )
+      .filter(Boolean)
+
+    const hydratedMeta = new Map<
+      string,
+      { text?: string; content?: string; contentFormat?: string }
+    >()
+    if (
+      missingMetaIds.length &&
+      typeof this.noteService.model.find === 'function'
+    ) {
+      const rows = await this.noteService.model
+        .find({ _id: { $in: missingMetaIds } })
+        .select('_id text content contentFormat')
+        .lean()
+      for (const row of rows as unknown as Array<Record<string, unknown>>) {
+        const rowId =
+          (row.id as string) ||
+          (row._id as { toString: () => string })?.toString()
+        if (rowId) {
+          hydratedMeta.set(rowId, {
+            text: row.text as string | undefined,
+            content: row.content as string | undefined,
+            contentFormat: row.contentFormat as string | undefined,
+          })
+        }
+      }
+    }
+
+    const enriched = plains.map((plain) => {
       const docId =
         (plain.id as string) ||
         (plain._id as { toString: () => string })?.toString()
-      plain.summary =
-        summaryMap.get(docId) ?? (plain.text as string)?.slice(0, 150) ?? ''
+      const meta = hydratedMeta.get(docId)
+      const sourceFormat =
+        (plain.contentFormat as string | undefined) ?? meta?.contentFormat
+      const sourceContent =
+        (plain.content as string | undefined) ?? meta?.content
+      const sourceText = (plain.text as string | undefined) ?? meta?.text
+      const fallbackText =
+        typeof sourceText === 'string'
+          ? (sanitizePlatePublicText(
+              sourceText,
+              sourceContent,
+              sourceFormat,
+            ) ?? '')
+          : ''
+      const entry = summaryEntries.get(docId)
+      const isPlateDoc = sourceFormat === ContentFormat.Plate
+      let matchedSummary: string | undefined
+      if (entry?.summary) {
+        if (isPlateDoc) {
+          const expectedHash =
+            typeof this.aiSummaryService.computeContentHash === 'function'
+              ? this.aiSummaryService.computeContentHash(fallbackText)
+              : undefined
+          if (expectedHash && entry.hash === expectedHash) {
+            matchedSummary = stripLegacyPlateTagsFromText(entry.summary)
+          }
+        } else if (sourceFormat !== undefined || hydratedMeta.has(docId)) {
+          matchedSummary = stripLegacyPlateTagsFromText(entry.summary)
+        }
+      }
+      plain.summary = matchedSummary ?? fallbackText.slice(0, 150)
       delete plain.text
       delete plain.content
       return plain
@@ -352,7 +474,7 @@ export class NoteController {
       throw new BizException(ErrorCodeEnum.NoteForbidden)
     }
     const { password: _password, ...visible } = current
-    return visible
+    return sanitizePlateDocForGuest(visible, false)
   }
 
   @Get('/:year/:month/:day/:slug')
@@ -553,18 +675,21 @@ export class NoteController {
     })
 
     return {
-      data: {
-        ...latest,
-        title: translationResult.title,
-        text: translationResult.text,
-        ...(translationResult.content && {
-          content: translationResult.content,
-          contentFormat: translationResult.contentFormat,
-        }),
-        isTranslated: translationResult.isTranslated,
-        translationMeta: translationResult.translationMeta,
-        availableTranslations: translationResult.availableTranslations,
-      },
+      data: sanitizePlateDocForGuest(
+        {
+          ...latest,
+          title: translationResult.title,
+          text: translationResult.text,
+          ...(translationResult.content && {
+            content: translationResult.content,
+            contentFormat: translationResult.contentFormat,
+          }),
+          isTranslated: translationResult.isTranslated,
+          translationMeta: translationResult.translationMeta,
+          availableTranslations: translationResult.availableTranslations,
+        },
+        isAuthenticated,
+      ),
       next,
     }
   }
@@ -634,6 +759,8 @@ export class NoteController {
       sortBy,
       sortOrder,
     } = query
+    const { select: effectiveSelect, addedFields } =
+      augmentSelectForGuestSanitization(select, isAuthenticated)
     const condition: QueryFilter<NoteModel> = isAuthenticated
       ? {}
       : listedNoteCondition()
@@ -643,7 +770,7 @@ export class NoteController {
       {
         page,
         limit: size,
-        select,
+        select: effectiveSelect,
         sort: sortBy ? { [sortBy]: sortOrder } : undefined,
       },
       { ...condition },
@@ -671,8 +798,16 @@ export class NoteController {
       },
     })
     result.docs = translatedDocs as typeof result.docs
-    // 访客：带密码的只留标题等，访客用 select 多要正文也拿不到
-    if (!isAuthenticated) result.docs = await this.noteService.redactLockedNotes(result.docs)
+    // 访客：带密码的只留标题等，访客用 select 多要正文也拿不到；同时剥离 Plate 私密注记
+    if (!isAuthenticated) {
+      result.docs = (await this.noteService.redactLockedNotes(result.docs)).map(
+        (doc) =>
+          stripAddedGuestSelectFields(
+            sanitizePlateDocForGuest(doc, isAuthenticated),
+            addedFields,
+          ),
+      )
+    }
 
     return result
   }

@@ -21,6 +21,10 @@ import { WebEventsGateway } from '~/processors/gateway/web/events.gateway'
 import { UrlBuilderService } from '~/processors/helper/helper.url-builder.service'
 import { RedisService } from '~/processors/redis/redis.service'
 import { addYearCondition } from '~/transformers/db-query.transformer'
+import {
+  sanitizePlatePublicText,
+  stripAuthorNotesFromPlateContent,
+} from '~/utils/plate-content.util'
 import { getRedisKey } from '~/utils/redis.util'
 import { getShortDate } from '~/utils/time.util'
 
@@ -392,26 +396,42 @@ export class AggregateService {
       return {
         id: post.id,
         title: post.title,
-        text: post.text,
+        text:
+          sanitizePlatePublicText(
+            post.text,
+            post.content,
+            post.contentFormat,
+          ) ?? '',
         created: post.created!,
         modified: post.modified,
         link: baseURL + this.urlService.build(post),
         images: post.images || [],
         contentFormat: post.contentFormat,
-        content: post.content,
+        content: stripAuthorNotesFromPlateContent(
+          post.content,
+          post.contentFormat,
+        ),
       }
     })
     const notesRss: RSSProps['data'] = notes.map((note) => {
       return {
         id: note.id,
         title: note.title,
-        text: note.text,
+        text:
+          sanitizePlatePublicText(
+            note.text,
+            note.content,
+            note.contentFormat,
+          ) ?? '',
         created: note.created!,
         modified: note.modified,
         link: baseURL + this.urlService.build(note),
         images: note.images || [],
         contentFormat: note.contentFormat,
-        content: note.content,
+        content: stripAuthorNotesFromPlateContent(
+          note.content,
+          note.contentFormat,
+        ),
       }
     })
 

@@ -13,6 +13,7 @@ import { ApiController } from '~/common/decorators/api-controller.decorator'
 import { Auth } from '~/common/decorators/auth.decorator'
 import { HTTPDecorators, Paginator } from '~/common/decorators/http.decorator'
 import { Lang } from '~/common/decorators/lang.decorator'
+import { IsAuthenticated } from '~/common/decorators/role.decorator'
 import { BizException } from '~/common/exceptions/biz.exception'
 import { CannotFindException } from '~/common/exceptions/cant-find.exception'
 import { ErrorCodeEnum } from '~/constants/error-code.constant'
@@ -23,6 +24,11 @@ import {
 import { MongoIdDto } from '~/shared/dto/id.dto'
 import { PagerDto } from '~/shared/dto/pager.dto'
 import { applyContentPreference } from '~/utils/content.util'
+import {
+  augmentSelectForGuestSanitization,
+  sanitizePlateDocForGuest,
+  stripAddedGuestSelectFields,
+} from '~/utils/plate-content.util'
 
 import { PageModel } from './page.model'
 import {
@@ -42,20 +48,34 @@ export class PageController {
 
   @Get('/')
   @Paginator
-  async getPagesSummary(@Query() query: PagerDto, @Lang() lang?: string) {
+  async getPagesSummary(
+    @Query() query: PagerDto,
+    @IsAuthenticated() isAuthenticated: boolean,
+    @Lang() lang?: string,
+  ) {
     const { size, select, page, sortBy, sortOrder } = query
+    const { select: effectiveSelect, addedFields } =
+      augmentSelectForGuestSanitization(select, isAuthenticated)
 
     const result = await this.pageService.model.paginate(
       {},
       {
         limit: size,
         page,
-        select,
+        select: effectiveSelect,
         sort: sortBy ? { [sortBy]: sortOrder || -1 } : { order: -1 },
       },
     )
 
     if (!lang || !result.docs.length) {
+      if (!isAuthenticated && result.docs.length) {
+        result.docs = result.docs.map((doc) =>
+          stripAddedGuestSelectFields(
+            sanitizePlateDocForGuest(doc, isAuthenticated),
+            addedFields,
+          ),
+        )
+      }
       return result
     }
 
@@ -104,6 +124,15 @@ export class PageController {
       })
     }
 
+    if (!isAuthenticated && result.docs.length) {
+      result.docs = result.docs.map((doc) =>
+        stripAddedGuestSelectFields(
+          sanitizePlateDocForGuest(doc, isAuthenticated),
+          addedFields,
+        ),
+      )
+    }
+
     return result
   }
 
@@ -123,6 +152,7 @@ export class PageController {
   async getPageBySlug(
     @Param('slug') slug: string,
     @Query() query: PageDetailQueryDto,
+    @IsAuthenticated() isAuthenticated: boolean,
     @Lang() lang?: string,
   ) {
     if (typeof slug !== 'string') {
@@ -149,19 +179,22 @@ export class PageController {
     })
 
     return applyContentPreference(
-      {
-        ...page,
-        title: translationResult.title,
-        text: translationResult.text,
-        subtitle: translationResult.subtitle,
-        ...(translationResult.content && {
-          content: translationResult.content,
-          contentFormat: translationResult.contentFormat,
-        }),
-        isTranslated: translationResult.isTranslated,
-        translationMeta: translationResult.translationMeta,
-        availableTranslations: translationResult.availableTranslations,
-      },
+      sanitizePlateDocForGuest(
+        {
+          ...page,
+          title: translationResult.title,
+          text: translationResult.text,
+          subtitle: translationResult.subtitle,
+          ...(translationResult.content && {
+            content: translationResult.content,
+            contentFormat: translationResult.contentFormat,
+          }),
+          isTranslated: translationResult.isTranslated,
+          translationMeta: translationResult.translationMeta,
+          availableTranslations: translationResult.availableTranslations,
+        },
+        isAuthenticated,
+      ),
       query.prefer,
     )
   }

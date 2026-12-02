@@ -12,6 +12,11 @@ import { POST_SERVICE_TOKEN } from '~/constants/injection.constant'
 import type { SearchDto } from '~/modules/search/search.schema'
 import { DatabaseService } from '~/processors/database/database.service'
 import type { Pagination } from '~/shared/interface/paginator.interface'
+import { ContentFormat } from '~/shared/types/content-format.type'
+import {
+  sanitizePlatePublicText,
+  stripLegacyPlateTagsFromText,
+} from '~/utils/plate-content.util'
 import { algoliasearch } from 'algoliasearch'
 import { omit } from 'es-toolkit/compat'
 import removeMdCodeblock from 'remove-md-codeblock'
@@ -140,30 +145,51 @@ export class SearchService {
         facets: ['*'],
       },
     })
+    const hydrated = await Promise.all(
+      search.hits.map(async (hit) => {
+        const { type, objectID } = hit
+        const model = this.databaseService.getModelByRefType(type as 'post')
+        if (!model) return null
+        const visibilityFilter =
+          type === 'post'
+            ? { isPublished: true }
+            : type === 'note'
+              ? (this.noteService.publicNoteQueryCondition ?? {
+                  isPublished: true,
+                })
+              : {}
+        const sourceDoc = await model
+          .findOne({ _id: objectID, ...visibilityFilter })
+          .select(
+            '_id title created modified categoryId slug nid text content contentFormat',
+          )
+          .lean({
+            getters: true,
+            autopopulate: true,
+          })
+        // Drop stale/deleted/unpublished/hidden Algolia hits whose backing DB record is not publicly visible.
+        if (!sourceDoc) return null
+        const sanitizedHit = this.sanitizeAlgoliaHit(hit, sourceDoc as any)
+        const listDoc = {
+          ...omit(sourceDoc as unknown as Record<string, unknown>, [
+            'text',
+            'content',
+            'contentFormat',
+          ]),
+          type,
+        }
+        return { sanitizedHit, listDoc }
+      }),
+    )
+
+    const live = hydrated.filter(
+      (item): item is NonNullable<typeof item> => item !== null,
+    )
+    search.hits = live.map((item) => item.sanitizedHit)
     if (searchOption.rawAlgolia) {
       return search
     }
-    const data: any[] = []
-    const tasks = search.hits.map(async (hit) => {
-      const { type, objectID } = hit
-
-      const model = this.databaseService.getModelByRefType(type as 'post')
-      if (!model) {
-        return
-      }
-      const doc = await model
-        .findById(objectID)
-        .select('_id title created modified categoryId slug nid')
-        .lean({
-          getters: true,
-          autopopulate: true,
-        })
-      if (doc) {
-        Reflect.set(doc, 'type', type)
-        data.push(doc)
-      }
-    })
-    await Promise.all(tasks)
+    const data = live.map((item) => item.listDoc)
     return {
       data,
       raw: search,
@@ -221,30 +247,41 @@ export class SearchService {
     const combineDocuments = await Promise.all([
       this.postService.model
         .find()
-        .select('title text categoryId category slug')
+        .select('title text content contentFormat categoryId category slug')
         .populate('category', 'name slug')
         .lean()
 
         .then((list) => {
           return list.map((data) => {
-            Reflect.set(data, 'objectID', data._id)
-            Reflect.deleteProperty(data, '_id')
+            const safeText =
+              sanitizePlatePublicText(
+                data.text,
+                data.content,
+                data.contentFormat,
+              ) ?? ''
             return {
-              ...data,
-              text: removeMdCodeblock(data.text),
+              ...omit(data, ['_id', 'content', 'contentFormat']),
+              objectID: data._id,
+              text: removeMdCodeblock(safeText),
               type: 'post',
             }
           })
         }),
       this.pageService.model
-        .find({}, 'title text slug subtitle')
+        .find({}, 'title text content contentFormat slug subtitle')
         .lean()
         .then((list) => {
           return list.map((data) => {
-            Reflect.set(data, 'objectID', data._id)
-            Reflect.deleteProperty(data, '_id')
+            const safeText =
+              sanitizePlatePublicText(
+                data.text,
+                data.content,
+                data.contentFormat,
+              ) ?? ''
             return {
-              ...data,
+              ...omit(data, ['_id', 'content', 'contentFormat']),
+              objectID: data._id,
+              text: safeText,
               type: 'page',
             }
           })
@@ -259,17 +296,22 @@ export class SearchService {
               { password: { $exists: false } },
             ],
           },
-          'title text nid',
+          'title text content contentFormat nid',
         )
         .lean()
         .then((list) => {
           return list.map((data) => {
             const id = data.nid.toString()
-            Reflect.set(data, 'objectID', data._id)
-            Reflect.deleteProperty(data, '_id')
-            Reflect.deleteProperty(data, 'nid')
+            const safeText =
+              sanitizePlatePublicText(
+                data.text,
+                data.content,
+                data.contentFormat,
+              ) ?? ''
             return {
-              ...data,
+              ...omit(data, ['_id', 'nid', 'content', 'contentFormat']),
+              objectID: data._id,
+              text: safeText,
               type: 'note',
               id,
             }
@@ -300,11 +342,18 @@ export class SearchService {
         this.logger.log(
           `detect post created or update, save to algolia, data id:${data.id}`,
         )
+        const safeText =
+          sanitizePlatePublicText(
+            data.text,
+            data.content,
+            data.contentFormat,
+          ) ?? ''
         await client.saveObject({
           indexName,
           body: adjustObjectSizeEfficiently(
             {
-              ...omit(data, '_id'),
+              ...omit(data, ['_id', 'content', 'contentFormat']),
+              text: safeText,
               objectID: data.id,
               id: data.id,
               type: 'post',
@@ -330,12 +379,19 @@ export class SearchService {
           `detect post created or update, save to algolia, data id:${data.id}`,
         )
         const { algoliaSearchOptions } = await this.configs.waitForConfigReady()
+        const safeText =
+          sanitizePlatePublicText(
+            data.text,
+            data.content,
+            data.contentFormat,
+          ) ?? ''
 
         await client.saveObject({
           indexName,
           body: adjustObjectSizeEfficiently(
             {
-              ...omit(data, '_id'),
+              ...omit(data, ['_id', 'content', 'contentFormat']),
+              text: safeText,
               objectID: data.id,
               id: data.id,
               type: 'note',
@@ -369,6 +425,83 @@ export class SearchService {
     }
     const { client, indexName } = await this.getAlgoliaSearchClient()
     return caller({ client, indexName })
+  }
+
+  private sanitizeAlgoliaResultTree(
+    node: unknown,
+    safeText: string,
+  ): unknown {
+    if (!node || typeof node !== 'object') return node
+    if (Array.isArray(node)) {
+      return node.map((item) => this.sanitizeAlgoliaResultTree(item, safeText))
+    }
+    const record = node as Record<string, unknown>
+    const copy: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(record)) {
+      if (key === 'content' || key === 'contentFormat') continue
+      if (key === 'text' && value && typeof value === 'object') {
+        copy[key] = {
+          ...(value as Record<string, unknown>),
+          value: safeText,
+          matchLevel: 'none',
+          matchedWords: [],
+        }
+        continue
+      }
+      if (key === 'value' && typeof value === 'string') {
+        const cleaned = stripLegacyPlateTagsFromText(value)
+        copy[key] = cleaned
+        if (cleaned !== value && Array.isArray(record.matchedWords)) {
+          copy.matchedWords = []
+        }
+      } else if (key === 'matchedWords' && 'matchedWords' in copy) {
+        continue
+      } else {
+        copy[key] = this.sanitizeAlgoliaResultTree(value, safeText)
+      }
+    }
+    return copy
+  }
+
+  private sanitizeAlgoliaHit<T extends Record<string, any>>(
+    hit: T,
+    sourceDoc: {
+      text?: string
+      content?: string
+      contentFormat?: string
+    },
+  ): T {
+    if (!hit || typeof hit !== 'object') return hit
+    const copy: Record<string, any> = { ...hit }
+    const rawContent =
+      typeof sourceDoc.content === 'string' ? sourceDoc.content : undefined
+    const rawFormat =
+      typeof sourceDoc.contentFormat === 'string'
+        ? sourceDoc.contentFormat
+        : undefined
+    const sourceText = typeof sourceDoc.text === 'string' ? sourceDoc.text : ''
+
+    delete copy.content
+    delete copy.contentFormat
+
+    // Always project text from the live DB record so format switches or stale Algolia entries cannot leak.
+    const safeText =
+      sanitizePlatePublicText(sourceText, rawContent, rawFormat) ?? ''
+    copy.text = safeText
+
+    if (copy._highlightResult) {
+      copy._highlightResult = this.sanitizeAlgoliaResultTree(
+        copy._highlightResult,
+        safeText,
+      )
+    }
+    if (copy._snippetResult) {
+      copy._snippetResult = this.sanitizeAlgoliaResultTree(
+        copy._snippetResult,
+        safeText,
+      )
+    }
+    return copy as T
   }
 
   private buildSearchKeywordRegexes(keyword: string) {

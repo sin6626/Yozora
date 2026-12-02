@@ -17,6 +17,7 @@ import { PostModel } from '~/modules/post/post.model'
 import { EventManagerService } from '~/processors/helper/helper.event.service'
 import { EventPayloadEnricherService } from '~/processors/helper/helper.event-payload.service'
 import { TranslationService } from '~/processors/helper/helper.translation.service'
+import { sanitizePlateDocForGuest } from '~/utils/plate-content.util'
 
 import { GatewayService } from '../gateway.service'
 import { WebEventsGateway } from './events.gateway'
@@ -80,7 +81,10 @@ export class VisitorEventDispatchService implements OnModuleInit {
     )
     if (!doc || doc === payload) return
     if (doc.isPublished === false) return
-    this.webGateway.broadcast(BusinessEvents.POST_CREATE, doc)
+    this.webGateway.broadcast(
+      BusinessEvents.POST_CREATE,
+      sanitizePlateDocForGuest(doc, false),
+    )
   }
 
   @OnVisitorEvent(BusinessEvents.POST_UPDATE)
@@ -119,7 +123,10 @@ export class VisitorEventDispatchService implements OnModuleInit {
       return
     }
 
-    this.webGateway.broadcast(BusinessEvents.NOTE_CREATE, doc)
+    this.webGateway.broadcast(
+      BusinessEvents.NOTE_CREATE,
+      sanitizePlateDocForGuest(doc, false),
+    )
   }
 
   @OnVisitorEvent(BusinessEvents.NOTE_UPDATE)
@@ -157,7 +164,10 @@ export class VisitorEventDispatchService implements OnModuleInit {
       payload,
     )
     if (!doc || doc === payload) return
-    this.webGateway.broadcast(BusinessEvents.PAGE_CREATE, doc)
+    this.webGateway.broadcast(
+      BusinessEvents.PAGE_CREATE,
+      sanitizePlateDocForGuest(doc, false),
+    )
   }
 
   @OnVisitorEvent(BusinessEvents.PAGE_UPDATE)
@@ -289,7 +299,7 @@ export class VisitorEventDispatchService implements OnModuleInit {
     if (!(await this.enricher.isVisibleToVisitors(data.refType, data.refId))) {
       return
     }
-    this.webGateway.broadcast(event, data, {
+    this.webGateway.broadcast(event, sanitizePlateDocForGuest(data, false), {
       rooms: [buildArticleRoomName(data.refId)],
     })
   }
@@ -331,20 +341,23 @@ export class VisitorEventDispatchService implements OnModuleInit {
         originalData,
       })
 
-      const data = {
-        ...doc,
-        title: result.title,
-        text: result.text,
-        summary: result.summary,
-        tags: result.tags,
-        ...(result.content != null && { content: result.content }),
-        ...(result.contentFormat != null && {
-          contentFormat: result.contentFormat,
-        }),
-        isTranslated: result.isTranslated,
-        translationMeta: result.translationMeta,
-        availableTranslations: result.availableTranslations,
-      }
+      const data = sanitizePlateDocForGuest(
+        {
+          ...doc,
+          title: result.title,
+          text: result.text,
+          summary: result.summary,
+          tags: result.tags,
+          ...(result.content != null && { content: result.content }),
+          ...(result.contentFormat != null && {
+            contentFormat: result.contentFormat,
+          }),
+          isTranslated: result.isTranslated,
+          translationMeta: result.translationMeta,
+          availableTranslations: result.availableTranslations,
+        },
+        false,
+      )
 
       // socket ID 即 socket.io 自动加入的 room，可直接定向
       this.webGateway.broadcast(event, data, { rooms: socketIds })

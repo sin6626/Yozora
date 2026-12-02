@@ -27,6 +27,14 @@ import {
 import { MongoIdDto } from '~/shared/dto/id.dto'
 import { addYearCondition } from '~/transformers/db-query.transformer'
 import { applyContentPreference } from '~/utils/content.util'
+import {
+  augmentSelectForGuestSanitization,
+  sanitizePlateDocForGuest,
+  sanitizePlatePublicText,
+  stripAddedGuestSelectFields,
+  stripAuthorNotesFromPlateContent,
+  stripLegacyPlateTagsFromText,
+} from '~/utils/plate-content.util'
 
 import type { CategoryModel } from '../category/category.model'
 import { PostModel, relatedPostsPopulate } from './post.model'
@@ -70,6 +78,8 @@ export class PostController {
       truncate,
       categoryIds,
     } = query
+    const { select: effectiveSelect, addedFields } =
+      augmentSelectForGuestSanitization(select, isAuthenticated)
 
     return this.postService.model
       .aggregatePaginate(
@@ -123,9 +133,9 @@ export class PostController {
                 sortField: 0, // remove "sort" field if needed
               },
             },
-            select && {
+            effectiveSelect && {
               $project: {
-                ...select
+                ...effectiveSelect
                   .split(' ')
                   .map((s) => s.trim())
                   .filter(Boolean)
@@ -182,7 +192,18 @@ export class PostController {
             })
           }
 
-          doc.text = truncate ? doc.text.slice(0, truncate) : doc.text
+          const safeText =
+            !isAuthenticated && typeof doc.text === 'string'
+              ? (sanitizePlatePublicText(
+                  doc.text,
+                  doc.content,
+                  doc.contentFormat,
+                ) ?? doc.text)
+              : doc.text
+          doc.text =
+            truncate && typeof safeText === 'string'
+              ? safeText.slice(0, truncate)
+              : safeText
         }
 
         if (lang && translationInputs.length) {
@@ -199,15 +220,61 @@ export class PostController {
               return doc
             }
 
+            const translatedFormat =
+              translation.contentFormat ?? doc.contentFormat
+            let translatedText = translation.text
+            if (!isAuthenticated && typeof translatedText === 'string') {
+              translatedText =
+                typeof translation.content === 'string'
+                  ? (sanitizePlatePublicText(
+                      translatedText,
+                      translation.content,
+                      translatedFormat,
+                    ) ?? '')
+                  : stripLegacyPlateTagsFromText(translatedText)
+            }
+            if (truncate && typeof translatedText === 'string') {
+              translatedText = translatedText.slice(0, truncate)
+            }
+
             return {
               ...doc,
               title: translation.title,
-              text: translation.text,
+              text: translatedText,
               summary: translation.summary,
               tags: translation.tags,
+              ...(translation.content && {
+                content: translation.content,
+                contentFormat: translatedFormat,
+              }),
               isTranslated: translation.isTranslated,
               translationMeta: translation.translationMeta,
             }
+          })
+        }
+
+        if (!isAuthenticated && res.docs.length) {
+          res.docs = res.docs.map((doc) => {
+            let nextDoc = doc
+            if (typeof doc.content === 'string') {
+              const safeContent = stripAuthorNotesFromPlateContent(
+                doc.content,
+                doc.contentFormat,
+              )
+              if (safeContent !== doc.content) {
+                const plain =
+                  typeof (doc as { toObject?: () => Record<string, unknown> })
+                    .toObject === 'function'
+                    ? (
+                        doc as { toObject: () => Record<string, unknown> }
+                      ).toObject()
+                    : { ...doc }
+                if (safeContent === undefined) delete plain.content
+                else plain.content = safeContent
+                nextDoc = plain as typeof doc
+              }
+            }
+            return stripAddedGuestSelectFields(nextDoc, addedFields)
           })
         }
 
@@ -254,7 +321,7 @@ export class PostController {
       throw new CannotFindException()
     }
 
-    return doc
+    return sanitizePlateDocForGuest(doc, isAuthenticated)
   }
 
   @Get('/latest')
@@ -341,21 +408,24 @@ export class PostController {
     })
 
     return applyContentPreference(
-      {
-        ...baseData,
-        title: translationResult.title,
-        text: translationResult.text,
-        summary: translationResult.summary,
-        tags: translationResult.tags,
-        ...(translationResult.content && {
-          content: translationResult.content,
-          contentFormat: translationResult.contentFormat,
-        }),
-        isTranslated: translationResult.isTranslated,
-        translationMeta: translationResult.translationMeta,
-        availableTranslations: translationResult.availableTranslations,
-        liked,
-      },
+      sanitizePlateDocForGuest(
+        {
+          ...baseData,
+          title: translationResult.title,
+          text: translationResult.text,
+          summary: translationResult.summary,
+          tags: translationResult.tags,
+          ...(translationResult.content && {
+            content: translationResult.content,
+            contentFormat: translationResult.contentFormat,
+          }),
+          isTranslated: translationResult.isTranslated,
+          translationMeta: translationResult.translationMeta,
+          availableTranslations: translationResult.availableTranslations,
+          liked,
+        },
+        isAuthenticated,
+      ),
       query.prefer,
     )
   }

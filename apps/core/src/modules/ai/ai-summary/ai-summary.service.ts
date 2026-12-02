@@ -17,6 +17,10 @@ import type { PagerDto } from '~/shared/dto/pager.dto'
 import { InjectModel } from '~/transformers/model.transformer'
 import { transformDataToPaginate } from '~/transformers/paginate.transformer'
 import { createAbortError } from '~/utils/abort.util'
+import {
+  sanitizePlateDocForGuest,
+  stripLegacyPlateTagsFromText,
+} from '~/utils/plate-content.util'
 import { md5 } from '~/utils/tool.util'
 
 import { ConfigsService } from '../../configs/configs.service'
@@ -154,7 +158,7 @@ export class AiSummaryService implements OnModuleInit {
   }
 
   private serializeText(text: string) {
-    return removeMdCodeblock(text)
+    return removeMdCodeblock(stripLegacyPlateTagsFromText(text))
   }
 
   private buildSummaryKey(articleId: string, lang: string, text: string) {
@@ -171,7 +175,7 @@ export class AiSummaryService implements OnModuleInit {
   /**
    * 计算内容 hash，用于检测内容是否变更
    */
-  private computeContentHash(text: string): string {
+  public computeContentHash(text: string): string {
     return md5(this.serializeText(text))
   }
 
@@ -208,8 +212,13 @@ export class AiSummaryService implements OnModuleInit {
       throw new BizException(ErrorCodeEnum.ContentNotFoundCantProcess)
     }
 
+    const safeDocument = sanitizePlateDocForGuest(
+      article.document as typeof article.document,
+      false,
+    )
+
     return {
-      document: article.document,
+      document: safeDocument,
       type: article.type,
     }
   }
@@ -387,10 +396,10 @@ export class AiSummaryService implements OnModuleInit {
     }
   }
 
-  async batchGetSummariesByRefIds(
+  async batchGetSummaryEntriesByRefIds(
     refIds: string[],
     lang = DEFAULT_SUMMARY_LANG,
-  ): Promise<Map<string, string>> {
+  ): Promise<Map<string, { summary: string; hash?: string }>> {
     if (!refIds.length) return new Map()
 
     const summaries = await this.aiSummaryModel
@@ -401,11 +410,23 @@ export class AiSummaryService implements OnModuleInit {
       .sort({ created: -1 })
       .lean()
 
-    const map = new Map<string, string>()
+    const map = new Map<string, { summary: string; hash?: string }>()
     for (const s of summaries) {
       if (!map.has(s.refId)) {
-        map.set(s.refId, s.summary)
+        map.set(s.refId, { summary: s.summary, hash: s.hash })
       }
+    }
+    return map
+  }
+
+  async batchGetSummariesByRefIds(
+    refIds: string[],
+    lang = DEFAULT_SUMMARY_LANG,
+  ): Promise<Map<string, string>> {
+    const entries = await this.batchGetSummaryEntriesByRefIds(refIds, lang)
+    const map = new Map<string, string>()
+    for (const [refId, entry] of entries) {
+      map.set(refId, entry.summary)
     }
     return map
   }

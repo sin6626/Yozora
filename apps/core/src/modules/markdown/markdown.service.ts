@@ -10,6 +10,7 @@ import { ErrorCodeEnum } from '~/constants/error-code.constant'
 import { DatabaseService } from '~/processors/database/database.service'
 import { AssetService } from '~/processors/helper/helper.asset.service'
 import { InjectModel } from '~/transformers/model.transformer'
+import { sanitizePlateDocForGuest } from '~/utils/plate-content.util'
 import { omit } from 'es-toolkit/compat'
 import { dump } from 'js-yaml'
 import JSZip from 'jszip'
@@ -213,16 +214,21 @@ ${text.trim()}
    * @param id
    * @returns
    */
-  async renderArticle(id: string) {
+  async renderArticle(id: string, isAuthenticated = false) {
     const result = await this.databaseService.findGlobalById(id)
 
     if (!result || result.type === CollectionRefTypes.Recently)
       throw new BizException(ErrorCodeEnum.DocumentNotFound)
 
+    const document = sanitizePlateDocForGuest(
+      result.document as typeof result.document,
+      isAuthenticated,
+    )
+
     return {
-      html: this.renderMarkdownContent(result.document.text),
+      html: this.renderMarkdownContent(document.text),
       ...result,
-      document: result.document,
+      document,
     }
   }
 

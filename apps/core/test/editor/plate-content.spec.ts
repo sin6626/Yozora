@@ -1,4 +1,9 @@
-import { createEnvelope, SUZURI_SAMPLE_DOCUMENT } from '@suzuri/editor/schema'
+import {
+  createEnvelope,
+  getSchemaIdentity,
+  SUZURI_SAMPLE_DOCUMENT,
+  validateDocument,
+} from '@suzuri/editor/schema'
 import { BadRequestException } from '@nestjs/common'
 import { describe, expect, it } from 'vitest'
 
@@ -16,6 +21,10 @@ import {
 import {
   canonicalizePlateContentForHash,
   projectPlateContent,
+  sanitizePlateDocForGuest,
+  sanitizePlatePublicText,
+  stripAuthorNotesFromPlateContent,
+  stripLegacyPlateTagsFromText,
 } from '~/utils/plate-content.util'
 
 const service = new LexicalService()
@@ -103,30 +112,154 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
       expect(doc.content).toBe(content)
     })
 
-    it('rejects temporary media on publish and retains it in editable drafts', () => {
-      for (const [url, temporary] of [
-        [image, 'data:image/png;base64,AA=='],
-        [cover, 'blob:https://blog.example/cover'],
-        [clip, 'data:video/mp4;base64,AA=='],
+    it('rejects temporary media on publish across all media nodes and retains it in editable drafts', () => {
+      const gallery = envelopeOf([
+        {
+          type: 'gallery',
+          layout: 'grid',
+          columns: 2,
+          items: [{ url: image, alt: 'g' }],
+          children: [{ text: '' }],
+        },
+      ])
+      const linkCard = envelopeOf([
+        {
+          type: 'linkCard',
+          url: 'https://example.com',
+          title: 'Ex',
+          image,
+          children: [{ text: '' }],
+        },
+      ])
+      const video = envelopeOf([
+        { type: 'video', url: clip, children: [{ text: '' }] },
+      ])
+      const audio = envelopeOf([
+        {
+          type: 'audio',
+          url: 'https://blog.example/objects/file/a.mp3',
+          children: [{ text: '' }],
+        },
+      ])
+
+      for (const badContent of [
+        mediaDoc.replace(image, 'data:image/png;base64,AA=='),
+        mediaDoc.replace(cover, 'blob:https://blog.example/cover'),
+        mediaDoc.replace(clip, 'data:video/mp4;base64,AA=='),
+        mediaDoc.replace(clip, 'blob:https://blog.example/clip'),
+        gallery.replace(image, 'data:image/png;base64,AA=='),
+        gallery.replace(image, 'blob:https://blog.example/g1'),
+        linkCard.replace(image, 'data:image/png;base64,AA=='),
+        linkCard.replace(image, 'blob:https://blog.example/lc'),
+        video.replace(clip, 'blob:https://blog.example/v'),
+        video.replace(clip, 'data:video/mp4;base64,AA=='),
+        audio.replace('https://blog.example/objects/file/a.mp3', 'blob:https://blog.example/a'),
+        audio.replace('https://blog.example/objects/file/a.mp3', 'data:audio/mpeg;base64,AA=='),
       ]) {
-        const doc = { contentFormat: ContentFormat.Plate, content: mediaDoc.replace(url, temporary) }
+        const doc = { contentFormat: ContentFormat.Plate, content: badContent }
         expect(() => service.populateText(doc)).toThrow(BadRequestException)
         expect(service.populateDraftText(doc)).toBe(true)
       }
-      expect(() => service.populateText({ contentFormat: ContentFormat.Plate,
-        content: withLink('blob:https://blog.example/link') })).toThrow(BadRequestException)
-      expect(projectPlateContent(mediaDoc.replace(clip, '/objects/file/clip.mp4')).text).toContain('/objects/file/')
+      expect(() =>
+        service.populateText({
+          contentFormat: ContentFormat.Plate,
+          content: withLink('blob:https://blog.example/link'),
+        }),
+      ).toThrow(BadRequestException)
+      expect(
+        projectPlateContent(mediaDoc.replace(clip, '/objects/file/clip.mp4'))
+          .text,
+      ).toContain('/objects/file/')
     })
 
-    it('projects the full sample, including the live photo', () => {
+    it('projects the full sample cleanly without leaking authorNote, spoiler, or raw MDX tags', () => {
+      const original = JSON.stringify(createEnvelope(SUZURI_SAMPLE_DOCUMENT))
       const doc = {
         contentFormat: ContentFormat.Plate,
-        content: JSON.stringify(createEnvelope(SUZURI_SAMPLE_DOCUMENT)),
+        content: original,
         text: '',
       }
       service.populateText(doc)
+      expect(doc.content).toBe(original)
       expect(doc.text).toContain('[Live Photo](')
       expect(doc.text).toContain('```')
+      expect(doc.text).toContain('■■■')
+      expect(doc.text).toContain('#design-system')
+      expect(doc.text).toContain('2026-11-29')
+      expect(doc.text).not.toContain('Verify dark-mode contrast before publishing')
+      expect(doc.text).not.toContain('pure-CSS spoiler note')
+      for (const tag of [
+        '<authorNote',
+        '<spoiler',
+        '<callout',
+        '<columnGroup',
+        '<column',
+        '<details',
+        '<summary',
+        '<span style=',
+        '<ruby',
+        '<tag',
+        '<date',
+        '<toc',
+        '<video',
+        '<audio',
+        '<mediaEmbed',
+      ]) {
+        expect(doc.text).not.toContain(tag)
+      }
+    })
+
+    it('preserves literal tags inside code blocks while stripping authorNote and masking spoilers in prose, inline code, and code blocks', () => {
+      const content = envelopeOf([
+        paragraph(
+          { text: 'Intro ' },
+          { type: 'authorNote', content: 'PRIVATE_TODO_XYZ', children: [{ text: '' }] },
+          { text: 'answer: ' },
+          { text: 'Darth ', spoiler: true },
+          { text: 'Vader', spoiler: true },
+          { text: ' token: ' },
+          { text: 'SECRET_INLINE_CODE', spoiler: true, code: true },
+          { text: ' end' },
+        ),
+        {
+          type: 'codeBlock',
+          language: 'html',
+          children: [
+            { text: '<authorNote content="literal" /> <spoiler>ok</spoiler>' },
+          ],
+        },
+        {
+          type: 'codeBlock',
+          language: 'ts',
+          children: [{ text: 'SECRET_CODEBLOCK_SPOILER', spoiler: true }],
+        },
+      ])
+      const projected = projectPlateContent(content)
+      expect(projected.text).toContain('Intro answer: ■■■ token: ■■■ end')
+      expect(projected.text).not.toContain('PRIVATE_TODO_XYZ')
+      expect(projected.text).not.toContain('Darth')
+      expect(projected.text).not.toContain('Vader')
+      expect(projected.text).not.toContain('SECRET_INLINE_CODE')
+      expect(projected.text).not.toContain('SECRET_CODEBLOCK_SPOILER')
+      expect(projected.text).toContain('```ts\n■■■\n```')
+      expect(projected.text).toContain(
+        '<authorNote content="literal" /> <spoiler>ok</spoiler>',
+      )
+      expect(projected.content).toContain('PRIVATE_TODO_XYZ')
+    })
+
+    it('restamps legacy 0.1.0 fingerprint fnv1a64:d20854bfc9b6f1ca to current 919381b fingerprint', () => {
+      const current = envelopeOf([paragraph({ text: 'upgraded' })])
+      const legacy = JSON.parse(current)
+      legacy.schema.fingerprint = 'fnv1a64:d20854bfc9b6f1ca'
+      const projected = projectPlateContent(JSON.stringify(legacy))
+      expect(JSON.parse(projected.content).schema.fingerprint).toBe(
+        getSchemaIdentity().fingerprint,
+      )
+      expect(JSON.parse(projected.content).schema.fingerprint).toBe(
+        'fnv1a64:75d7419e75152a18',
+      )
+      expect(projected.text).toBe('upgraded')
     })
 
     it('rejects unknown nodes, unsafe links, bare documents and broken JSON with 400', () => {
@@ -309,6 +442,182 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
     it('projectPlateContent returns the stored string untouched when nothing drifted', () => {
       const content = envelopeOf([paragraph({ text: 'x' })])
       expect(projectPlateContent(content).content).toBe(content)
+    })
+
+    it('strips authorNote from guest Plate content across nested blocks without mutating source', () => {
+      const content = envelopeOf([
+        paragraph(
+          { text: 'Public ' },
+          { type: 'authorNote', content: 'TOP_SECRET', children: [{ text: '' }] },
+        ),
+        paragraph({
+          type: 'authorNote',
+          content: 'ONLY_NOTE_IN_PARA',
+          children: [{ text: '' }],
+        }),
+        {
+          type: 'callout',
+          variant: 'tip',
+          icon: '💡',
+          children: [
+            paragraph(
+              { text: 'Inside callout' },
+              { type: 'authorNote', content: 'NESTED_SECRET', children: [{ text: '' }] },
+            ),
+          ],
+        },
+      ])
+
+      const stripped = stripAuthorNotesFromPlateContent(content, ContentFormat.Plate)!
+      expect(stripped).not.toContain('TOP_SECRET')
+      expect(stripped).not.toContain('ONLY_NOTE_IN_PARA')
+      expect(stripped).not.toContain('NESTED_SECRET')
+      expect(stripped).not.toContain('"authorNote"')
+      expect(stripped).toContain('Public ')
+      expect(stripped).toContain('Inside callout')
+      expect(validateDocument(stripped, { requireEnvelope: true }).ok).toBe(true)
+
+      // Unicode-escaped authorNote and missing contentFormat (?select=content) still stripped
+      const escaped = content.replaceAll('"authorNote"', '"\\u0061uthorNote"')
+      const guestSelectOnly = sanitizePlateDocForGuest({ content: escaped }, false)
+      expect(guestSelectOnly.content).not.toContain('TOP_SECRET')
+
+      // Authenticated read preserves authorNote
+      const authDoc = { contentFormat: ContentFormat.Plate, content }
+      expect(sanitizePlateDocForGuest(authDoc, true).content).toContain('TOP_SECRET')
+
+      // Mongoose-like doc with toObject() is not mutated and serializes cleanly
+      const mongooseLike = {
+        id: 'p1',
+        contentFormat: ContentFormat.Plate,
+        content,
+        $__: { internal: true },
+        toObject() {
+          return { id: this.id, contentFormat: this.contentFormat, content: this.content }
+        },
+      }
+      const sanitized = sanitizePlateDocForGuest(mongooseLike, false)
+      expect(sanitized.content).not.toContain('TOP_SECRET')
+      expect(sanitized).not.toHaveProperty('$__')
+      expect(mongooseLike.content).toContain('TOP_SECRET')
+    })
+
+    it('fails closed on corrupt/unparseable Plate JSON for guests, preserves genuine Lexical, and sanitizes legacy pre-T02 doc.text', () => {
+      const corrupt = '{"document":{"children":[{"type":"authorNote","content":"CORRUPT_SECRET"'
+      const missingSchema = JSON.stringify({
+        document: {
+          children: [
+            paragraph({
+              type: 'authorNote',
+              content: 'NO_SCHEMA_SECRET',
+              children: [{ text: '' }],
+            }),
+          ],
+        },
+      })
+      const invalidSuzuri = envelopeOf([paragraph({ text: 'ok' })]).replace(
+        '"paragraph"',
+        '"banner"',
+      )
+      const genuineLexical = JSON.stringify({
+        root: { type: 'root', children: [] },
+      })
+      const decoyLexical = JSON.stringify({
+        root: { type: 'root', children: [] },
+        document: { children: [] },
+      })
+
+      expect(stripAuthorNotesFromPlateContent(corrupt, ContentFormat.Plate)).toBeUndefined()
+      expect(stripAuthorNotesFromPlateContent(corrupt, undefined)).toBeUndefined()
+      expect(stripAuthorNotesFromPlateContent(missingSchema, undefined)).toBeUndefined()
+      expect(stripAuthorNotesFromPlateContent(invalidSuzuri, ContentFormat.Plate)).toBeUndefined()
+      expect(stripAuthorNotesFromPlateContent(invalidSuzuri, undefined)).toBeUndefined()
+      expect(stripAuthorNotesFromPlateContent('{"notAnEnvelope":true}', ContentFormat.Plate)).toBeUndefined()
+      expect(stripAuthorNotesFromPlateContent(decoyLexical, undefined)).toBeUndefined()
+      expect(stripAuthorNotesFromPlateContent(genuineLexical, undefined)).toBe(genuineLexical)
+
+      const guestCorrupt = sanitizePlateDocForGuest(
+        {
+          contentFormat: ContentFormat.Plate,
+          content: corrupt,
+          text: '```ts\nTAGLESS_CORRUPT_SECRET\n```',
+        },
+        false,
+      )
+      expect(guestCorrupt.content).toBeUndefined()
+      expect(guestCorrupt.text).toBe('')
+      const authCorrupt = sanitizePlateDocForGuest(
+        {
+          contentFormat: ContentFormat.Plate,
+          content: corrupt,
+          text: '```ts\nTAGLESS_CORRUPT_SECRET\n```',
+        },
+        true,
+      )
+      expect(authCorrupt.content).toBe(corrupt)
+      expect(authCorrupt.text).toContain('TAGLESS_CORRUPT_SECRET')
+
+      // Old fingerprint without authorNote still returns restamped current fingerprint
+      const oldNoNote = JSON.parse(envelopeOf([paragraph({ text: 'clean' })]))
+      oldNoNote.schema.fingerprint = 'fnv1a64:d20854bfc9b6f1ca'
+      const restampedGuest = stripAuthorNotesFromPlateContent(
+        JSON.stringify(oldNoNote),
+        ContentFormat.Plate,
+      )
+      expect(JSON.parse(restampedGuest!).schema.fingerprint).toBe(
+        'fnv1a64:75d7419e75152a18',
+      )
+
+      // Tagless legacy codeblock spoiler in doc.text is masked by re-projecting from content
+      const codeSpoilerContent = envelopeOf([
+        {
+          type: 'codeBlock',
+          language: 'ts',
+          children: [{ text: 'TAGLESS_CODE_SPOILER', spoiler: true }],
+        },
+      ])
+      const taglessLegacyText = '```ts\nTAGLESS_CODE_SPOILER\n```'
+      const reprojected = sanitizePlatePublicText(
+        taglessLegacyText,
+        codeSpoilerContent,
+        ContentFormat.Plate,
+      )
+      expect(reprojected).not.toContain('TAGLESS_CODE_SPOILER')
+      expect(reprojected).toContain('```ts\n■■■\n```')
+
+      // Missing/empty/whitespace content on Plate fails closed for guests (never leaks legacy text)
+      const emptyPlateGuest = sanitizePlateDocForGuest(
+        {
+          contentFormat: ContentFormat.Plate,
+          content: '   ',
+          text: '```ts\nTAGLESS_EMPTY_SECRET\n```',
+        },
+        false,
+      )
+      expect(emptyPlateGuest.content).toBeUndefined()
+      expect(emptyPlateGuest.text).toBe('')
+      expect(
+        sanitizePlatePublicText('```ts\nTAGLESS_EMPTY_SECRET\n```', undefined, ContentFormat.Plate),
+      ).toBe('')
+      expect(
+        sanitizePlateDocForGuest(
+          { contentFormat: ContentFormat.Plate, content: '', text: 'admin-kept' },
+          true,
+        ).text,
+      ).toBe('admin-kept')
+
+      // Fallback tag stripper (unknown format): inline backticks do NOT exempt spoilers, matched fenced blocks DO
+      const legacyText =
+        'Before <authorNote content="LEGACY_NOTE" /> mid <spoiler>`INLINE_ANS`</spoiler> `<spoiler>BACKTICK_BYPASS</spoiler>`\n```html\n<authorNote content="keep-code" />\n```'
+      const cleanedNoContent = stripLegacyPlateTagsFromText(legacyText)
+      expect(cleanedNoContent).not.toContain('LEGACY_NOTE')
+      expect(cleanedNoContent).not.toContain('INLINE_ANS')
+      expect(cleanedNoContent).not.toContain('BACKTICK_BYPASS')
+      expect(cleanedNoContent).toContain('■■■')
+      expect(cleanedNoContent).toContain('<authorNote content="keep-code" />')
+      expect(sanitizePlatePublicText(legacyText, undefined, undefined)).toBe(
+        cleanedNoContent,
+      )
     })
   })
 })

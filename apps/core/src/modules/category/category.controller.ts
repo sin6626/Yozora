@@ -24,6 +24,7 @@ import { ErrorCodeEnum } from '~/constants/error-code.constant'
 import { POST_SERVICE_TOKEN } from '~/constants/injection.constant'
 import { TranslationService } from '~/processors/helper/helper.translation.service'
 import { MongoIdDto } from '~/shared/dto/id.dto'
+import { sanitizePlateDocForGuest } from '~/utils/plate-content.util'
 
 import type { PostService } from '../post/post.service'
 import { CategoryType } from './category.model'
@@ -73,6 +74,11 @@ export class CategoryController {
           if (lang && posts.length) {
             posts = await this.translatePostTitles(posts, lang)
           }
+          if (!isAuthenticated && posts.length) {
+            posts = posts.map((post) =>
+              sanitizePlateDocForGuest(post, isAuthenticated),
+            )
+          }
 
           if (joint) {
             map[id] = posts
@@ -111,6 +117,11 @@ export class CategoryController {
       if (lang && data?.length) {
         data = await this.translatePostTitles(data, lang)
       }
+      if (!isAuthenticated && data?.length) {
+        data = data.map((post) =>
+          sanitizePlateDocForGuest(post, isAuthenticated),
+        )
+      }
       return { tag: query, data }
     }
 
@@ -137,6 +148,11 @@ export class CategoryController {
 
     if (lang && children.length) {
       children = await this.translatePostTitles(children, lang)
+    }
+    if (!isAuthenticated && children.length) {
+      children = children.map((post) =>
+        sanitizePlateDocForGuest(post, isAuthenticated),
+      )
     }
 
     return { data: { ...res, children } }

@@ -54,7 +54,7 @@ export class RenderEjsController {
       },
       { name: username },
     ] = await Promise.all([
-      this.service.renderArticle(id),
+      this.service.renderArticle(id, isAuthenticated),
       this.configs.waitForConfigReady(),
       this.ownerService.getOwner(),
     ])

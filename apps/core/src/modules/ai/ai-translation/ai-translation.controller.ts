@@ -12,6 +12,7 @@ import type { FastifyReply } from 'fastify'
 
 import { ApiController } from '~/common/decorators/api-controller.decorator'
 import { Auth } from '~/common/decorators/auth.decorator'
+import { IsAuthenticated } from '~/common/decorators/role.decorator'
 import {
   CreateTranslationAllTaskDto,
   CreateTranslationBatchTaskDto,
@@ -19,6 +20,7 @@ import {
 } from '~/modules/ai/ai-task/ai-task.dto'
 import { AiTaskService } from '~/modules/ai/ai-task/ai-task.service'
 import { MongoIdDto } from '~/shared/dto/id.dto'
+import { sanitizePlateDocForGuest } from '~/utils/plate-content.util'
 import { endSse, initSse, sendSseEvent } from '~/utils/sse.util'
 
 import {
@@ -87,8 +89,13 @@ export class AiTranslationController {
   async getArticleTranslation(
     @Param() params: MongoIdDto,
     @Query() query: GetTranslationQueryDto,
+    @IsAuthenticated() isAuthenticated: boolean,
   ) {
-    return this.service.getTranslationForArticle(params.id, query.lang)
+    const translation = await this.service.getTranslationForArticle(
+      params.id,
+      query.lang,
+    )
+    return sanitizePlateDocForGuest(translation, isAuthenticated)
   }
 
   @Get('/article/:id/languages')
@@ -100,6 +107,7 @@ export class AiTranslationController {
   async streamArticleTranslation(
     @Param() params: MongoIdDto,
     @Query() query: GetTranslationStreamQueryDto,
+    @IsAuthenticated() isAuthenticated: boolean,
     @Res() reply: FastifyReply,
   ) {
     initSse(reply)
@@ -119,14 +127,22 @@ export class AiTranslationController {
       for await (const event of events) {
         if (closed) break
         if (event.type === 'token') {
-          sendSseEvent(reply, 'token', event.data)
+          sendSseEvent(
+            reply,
+            'token',
+            sanitizePlateDocForGuest(event.data as any, isAuthenticated),
+          )
           sentToken = true
         } else if (event.type === 'done') {
           if (!sentToken) {
             const doc = await this.service.getTranslationById(
               event.data.resultId,
             )
-            sendSseEvent(reply, 'token', doc)
+            sendSseEvent(
+              reply,
+              'token',
+              sanitizePlateDocForGuest(doc, isAuthenticated),
+            )
           }
           sendSseEvent(reply, 'done', undefined)
         } else {
