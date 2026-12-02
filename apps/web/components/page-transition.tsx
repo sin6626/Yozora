@@ -20,6 +20,7 @@ function sameNotebookRoute(prevUrl: string, nextUrl: string): boolean {
 }
 
 function onUpdate() {
+  document.documentElement.removeAttribute("data-notebook-shallow");
   const page = pageOf();
   if (page !== shown) {
     const skipNotebookFilter = sameNotebookRoute(shown, page);

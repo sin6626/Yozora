@@ -50,17 +50,10 @@ export async function proxy(request: NextRequest) {
   if (staticFile.test(pathname)) return NextResponse.next();
   const locales = await enabledLocales();
   const { locale, path } = splitLocale(pathname, locales);
-  // 中文只有不带前缀的地址：外面直接访问 /zh/… 时跳回去。下面改写成 /zh/… 的请求会再经过这里一次，带着标记，放行
-  if (locale === defaultLocale) {
-    if (!request.headers.get(rewriteMark)) {
-      return NextResponse.redirect(new URL(`${path}${search}`, request.url), 308);
-    }
-    if (isNotebookPath(path)) {
-      const requestHeaders = new Headers(request.headers);
-      requestHeaders.delete(notebookFailureHeader);
-      return NextResponse.next({ request: { headers: requestHeaders } });
-    }
-    return NextResponse.next();
+  // 中文只有不带前缀的地址：外面直接访问 /zh/… 时跳回去；带改写标记的 /zh/… 放行。
+  // 标记只是普通请求头、外部能伪造，所以放行后仍和外文一样走下面的小本子 404 预检，不能靠它跳过
+  if (locale === defaultLocale && !request.headers.get(rewriteMark)) {
+    return NextResponse.redirect(new URL(`${path}${search}`, request.url), 308);
   }
   if (locale) {
     if (isNotebookPath(path)) {

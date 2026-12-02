@@ -34,6 +34,12 @@
     opacity 150ms ease;
 }
 
+/* 小本子同路由换筛选（notebook-workspace.tsx 的 markShallowNavigation）：整页过渡不播动画，只换右侧内容 */
+html[data-notebook-shallow]::view-transition-old(.page-switch),
+html[data-notebook-shallow]::view-transition-new(.page-switch) {
+  animation: none;
+}
+
 /* 选中背板在页面打开时直接落位（接替服务端渲染的选中样式），不淡入 */
 .notebook-view-active:not([data-gliding]),
 .notebook-sky-active:not([data-gliding]),

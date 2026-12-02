@@ -648,6 +648,17 @@ try {
   assert.equal((allFailHtml.match(/class="notebook-zoom"/g) ?? []).length, 0, "total failure must render 0 zoomable buttons");
   assert.ok(!allFailHtml.includes('data-lightbox-open="0"'), "total failure must hide gallery button instead of rendering inert trigger");
 
+  // i18n: every notebook.* key must be read by a notebook component (orphans would be pushed to Core as junk entries)
+  const zhSrc = readFileSync(new URL("../apps/web/lib/i18n/messages/zh.ts", import.meta.url), "utf8");
+  const nbBlock = zhSrc.slice(zhSrc.indexOf("  notebook: {"), zhSrc.indexOf("\n  },", zhSrc.indexOf("  notebook: {")));
+  const nbKeys = [...nbBlock.matchAll(/^    (\w+):/gm)].map((m) => m[1]);
+  const nbConsumers = ["notebook-aside.tsx", "notebook-workspace.tsx", "notebook-media.tsx", "notebook-copy-link.tsx", "notebook-list.tsx"]
+    .map((f) => readFileSync(new URL(`../apps/web/components/${f}`, import.meta.url), "utf8"))
+    .concat(readFileSync(new URL("../apps/web/app/[locale]/notebook/page.tsx", import.meta.url), "utf8"))
+    .join("\n");
+  const nbOrphans = nbKeys.filter((key) => !new RegExp(`\\bt\\.${key}\\b`).test(nbConsumers));
+  assert.ok(nbKeys.length > 20 && nbOrphans.length === 0, `zh.ts notebook.* has unused keys: ${nbOrphans.join(", ")}`);
+
   // CSS guards: 4px grid (no 2px gap), zero box-in-box slop, unified starlight hue, GPU gliding layers, long-tag overflow protection
   const nbCss = readFileSync(new URL("../apps/web/components/notebook.css", import.meta.url), "utf8");
   const asideCss = readFileSync(new URL("../apps/web/components/notebook-aside.css", import.meta.url), "utf8");
@@ -934,6 +945,18 @@ try {
       assert.equal(res.headers.get("x-middleware-request-x-keep-test"), "1", `${label} [${tokenLabel}]: unrelated headers must remain intact`);
     }
   }
+  // A forged x-locale-rewrite header on an external /zh/notebook request must not skip the strict 404 precheck
+  for (const [label, reqUrl, expectNotFound] of [
+    ["forged zh missing id", "http://127.0.0.1:2323/zh/notebook?id=definitely-missing", true],
+    ["forged zh bad view", "http://127.0.0.1:2323/zh/notebook?view=bad", true],
+    ["forged zh valid id", "http://127.0.0.1:2323/zh/notebook?id=new-2", false],
+  ]) {
+    const res = await proxyMod.proxy(new nextServer.NextRequest(reqUrl, { headers: { "x-locale-rewrite": "1" } }));
+    const rewrite = res.headers.get("x-middleware-rewrite") ?? "";
+    assert.equal(rewrite.endsWith("/zh/notebook/__not-found"), expectNotFound, `${label}: forged x-locale-rewrite must not bypass the 404 precheck (${rewrite})`);
+  }
+  assert.equal((await proxyMod.proxy(new nextServer.NextRequest("http://127.0.0.1:2323/zh/notebook?view=bad"))).status, 308, "external /zh/ without mark still redirects");
+
   // Only when THIS proxy() invocation itself hits a remote failure does it mint & forward a fresh token
   webhookData.invalidateNotebookCache();
   globalThis.fetch = async (url) => {

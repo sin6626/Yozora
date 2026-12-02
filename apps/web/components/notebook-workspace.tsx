@@ -30,6 +30,16 @@ function sameFilter(a: NotebookFilterState, b: NotebookFilterState): boolean {
   return a.view === b.view && a.tag === b.tag && a.day === b.day && a.id === b.id && a.page === b.page;
 }
 
+// 同路由换筛选时 Next 会在过渡里同步地址，React 随之起一次整页视图过渡（页面内容其实没变）。
+// 先在 <html> 上做标记：notebook.css 让这次过渡不播 page-leave / page-enter，page-transition.tsx 在过渡就绪时跳过并清掉标记。
+// 万一这次没有起过渡，1 秒后自己清掉，不影响之后真正的换页。
+let shallowTimer: ReturnType<typeof setTimeout> | undefined;
+function markShallowNavigation() {
+  document.documentElement.setAttribute("data-notebook-shallow", "");
+  clearTimeout(shallowTimer);
+  shallowTimer = setTimeout(() => document.documentElement.removeAttribute("data-notebook-shallow"), 1000);
+}
+
 function filterKeyOf(filter: NotebookFilterState): string {
   return filter.id ? `id:${filter.id}` : `v:${filter.view}|d:${filter.day ?? ""}|t:${filter.tag ?? ""}|p:${filter.page}`;
 }
@@ -138,15 +148,16 @@ export default function NotebookWorkspace({
   const switchSeq = switchState.seq;
 
   useEffect(() => {
-    const syncFromLocation = () => {
+    const syncFromLocation = (event?: PopStateEvent) => {
       if (!/(?:^|\/)notebook$/.test(window.location.pathname)) return;
+      if (event?.type === "popstate") markShallowNavigation();
       const next = parseNotebookSearch(window.location.search, validIds);
       setFilter((current) => (sameFilter(current, next) ? current : next));
     };
 
     const scheduleExternalSync = () => {
       if (internalPushRef.current) return;
-      queueMicrotask(syncFromLocation);
+      queueMicrotask(() => syncFromLocation());
     };
 
     // 监听浏览器前进/后退以及 Next App Router 顶栏 <Link href="/notebook"> 触发的 history.pushState/replaceState
@@ -224,10 +235,13 @@ export default function NotebookWorkspace({
       const targetPath = localizeHref(notebookHref(next), locale);
       const currentPath = `${window.location.pathname}${window.location.search}`;
       if (targetPath !== currentPath) {
-        // 保留 Next.js 现有 history.state（含 __NA），避免触发 App Router startTransition / 整页 ViewTransition 闪烁
+        // Next 官方浅路由：state 传 null，由 App Router 的 pushState 补丁复制 __NA 并同步内部 canonicalUrl。
+        // 若把带 __NA 的 history.state 原样传回，Next 会当成自己的跳转直接放行、不更新 canonicalUrl，
+        // 之后任何 router.refresh() 都会把地址改回旧筛选。整页过渡由 page-transition.tsx 的同路由旁路跳过。
         internalPushRef.current = true;
+        markShallowNavigation();
         try {
-          window.history.pushState(window.history.state, "", targetPath);
+          window.history.pushState(null, "", targetPath);
         } finally {
           internalPushRef.current = false;
         }
