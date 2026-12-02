@@ -64,7 +64,7 @@
     - `node scripts/verify-migrate-lexical-to-plate.mjs && node scripts/verify-rollback-plate-migration.mjs`
     - `pnpm verify`
 
-- [ ] **T06 · Phase 3b: Isolated Cloned-DB Rehearsal, Visual Diff Proof & Human Gate #1 Package**
+- [x] **T06 · Phase 3b: Isolated Cloned-DB Rehearsal, Visual Diff Proof & Human Gate #1 Package**
   - **Files**: `docs/suzuri-rehearsal-report.md` (new rehearsal report + evidence index), `AGENTS.md` (append concise Phase 0–3 status & rehearsal findings).
   - **Invariants**:
     - Read-only `mongodump` from `shrio-import-20261014` → `mongorestore` into isolated `sinpersonalspace-verify` (`27029`); daily DB untouched (`0` writes, doc counts/hashes unchanged).
