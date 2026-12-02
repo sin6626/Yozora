@@ -1,5 +1,7 @@
-import { Get, Param, Post, Query, Res } from '@nestjs/common'
+import { Body, Get, Param, Post, Query, Res } from '@nestjs/common'
 import { ModuleRef } from '@nestjs/core'
+import { createZodDto } from 'nestjs-zod'
+import { z } from 'zod'
 import type { FastifyReply } from 'fastify'
 
 import { ApiController } from '~/common/decorators/api-controller.decorator'
@@ -17,12 +19,20 @@ import { AsyncQueue } from '~/utils/queue.util'
 import { NoteService } from '../note/note.service'
 import { PageService } from '../page/page.service'
 import { PostService } from '../post/post.service'
+import { LinkMetaService } from './link-meta.service'
+
+const LinkMetaBodySchema = z.object({
+  url: z.string().trim().min(1).max(2048),
+})
+
+class LinkMetaBodyDto extends createZodDto(LinkMetaBodySchema) {}
 
 @ApiController('helper')
 export class HelperController {
   constructor(
     private readonly urlBulderService: UrlBuilderService,
     private readonly databaseService: DatabaseService,
+    private readonly linkMetaService: LinkMetaService,
 
     private readonly moduleRef: ModuleRef,
   ) {}
@@ -83,5 +93,11 @@ export class HelperController {
             ),
         ),
     )
+  }
+
+  @Post('/link-meta')
+  @Auth()
+  async linkMeta(@Body() body: LinkMetaBodyDto) {
+    return this.linkMetaService.fetchLinkMeta(body.url)
   }
 }

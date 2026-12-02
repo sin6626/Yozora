@@ -119,6 +119,24 @@ function plainInlineText(nodes: PlateNode[]): string {
     .trim()
 }
 
+function isFullySpoilerLink(node: PlateNode): boolean {
+  if (node.type !== 'link' || !Array.isArray(node.children)) return false
+  let hasNonBlankLeaf = false
+  const check = (item: unknown): boolean => {
+    if (!item || typeof item !== 'object') return true
+    const child = item as PlateNode
+    if (typeof child.text === 'string') {
+      if (child.text.trim() !== '') {
+        hasNonBlankLeaf = true
+        return Boolean(child.spoiler)
+      }
+      return true
+    }
+    return Array.isArray(child.children) ? child.children.every(check) : false
+  }
+  return node.children.every(check) && hasNonBlankLeaf
+}
+
 function sanitizeInlineChildrenForText(children: unknown[]): PlateNode[] {
   const out: PlateNode[] = []
   let prevMaskedSpoiler = false
@@ -145,6 +163,14 @@ function sanitizeInlineChildrenForText(children: unknown[]): PlateNode[] {
         ...rest
       } = node
       out.push(rest)
+      continue
+    }
+
+    if (isFullySpoilerLink(node)) {
+      if (!prevMaskedSpoiler) {
+        out.push({ text: SPOILER_MASK })
+        prevMaskedSpoiler = true
+      }
       continue
     }
 

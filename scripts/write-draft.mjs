@@ -1,5 +1,6 @@
-// 本地写文章/手记，直接存进后台草稿箱（富文本格式），在后台打开草稿确认后由站长自己发布。脚本不提供发布。
-// 用法：pnpm draft <文章.md> [--prod] [--dry-run]
+// 本地写文章/手记，直接存进后台草稿箱（默认 Plate 富文本格式，保留 --legacy-lexical 兼容选项），
+// 在后台打开草稿确认后由站长自己发布。脚本不提供发布。
+// 用法：pnpm draft <文章.md> [--prod] [--dry-run] [--force] [--legacy-lexical]
 //   默认写本地 Core；--prod 才写线上；--dry-run 只转换、检查并打印结果，不上传图片、不写草稿。
 // 文件格式、令牌配置见 docs/writing-drafts.md。
 import { coreUrl } from "./lib/core-url.mjs";
@@ -10,6 +11,7 @@ import yaml from "js-yaml";
 import sharp from "sharp";
 import { rgbaToThumbHash } from "thumbhash";
 import { collectImageUrls, collectLinkCardUrls, lexicalToMarkdown, markdownToLexical } from "./lib/markdown-to-lexical.mjs";
+import { extractHtmlLinkMeta, markdownToPlate, plateToPublicMarkdown } from "./lib/markdown-to-plate.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const configPath = join(root, ".local/publish.json");
@@ -21,7 +23,8 @@ const file = args.find((arg) => !arg.startsWith("--"));
 const target = args.includes("--prod") ? "prod" : "local";
 const dryRun = args.includes("--dry-run");
 const force = args.includes("--force");
-if (!file) fail("用法：pnpm draft <文章.md> [--prod] [--dry-run] [--force]");
+const legacyLexical = args.includes("--legacy-lexical");
+if (!file) fail("用法：pnpm draft <文章.md> [--prod] [--dry-run] [--force] [--legacy-lexical]");
 
 function fail(message) {
   console.error(`✗ ${message}`);
@@ -129,7 +132,10 @@ async function prepareImage(url) {
   if (/\.(heic|heif)$/i.test(path)) fail(`浏览器显示不了 HEIC：${path}，先导出成 JPG/PNG`);
   const buffer = readFileSync(path);
   const meta = await imageMeta(buffer);
-  if (dryRun) return { src: url, ...meta };
+  if (dryRun) {
+    const previewSrc = legacyLexical ? url : `https://dry-run.local/${encodeURIComponent(basename(path))}`;
+    return { src: previewSrc, ...meta };
+  }
   const key = `${target}:${createHash("sha256").update(buffer).digest("hex")}`;
   if (cache[key] && (await stillThere(cache[key].src))) return cache[key];
   const form = new FormData();
@@ -144,22 +150,12 @@ const images = new Map();
 for (const url of collectImageUrls(body)) images.set(url, await prepareImage(url));
 
 // 链接卡片的标题与描述：取网页的 og:title / <title> 和 og:description / description；抓不到就只显示网址
-const decodeHtml = (value) => value.replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[name]);
-function metaContent(html, ...names) {
-  for (const name of names) {
-    const tag = html.match(new RegExp(`<meta[^>]+(?:property|name)=["']${name}["'][^>]*>`, "i"))?.[0];
-    const content = tag?.match(/content=["']([^"']*)["']/i)?.[1];
-    if (content) return decodeHtml(content.trim());
-  }
-}
 async function prepareLink(url) {
   const key = `link:${url}`;
   if (cache[key]) return cache[key];
   try {
     const html = await (await fetch(url, { signal: AbortSignal.timeout(8000), headers: { "user-agent": "Mozilla/5.0 (pnpm draft link card)" } })).text();
-    const title = metaContent(html, "og:title", "twitter:title") ?? decodeHtml(html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim() ?? "");
-    const description = metaContent(html, "og:description", "description");
-    return (fresh[key] = { ...(title ? { title } : {}), ...(description ? { description } : {}) });
+    return (fresh[key] = extractHtmlLinkMeta(html, url));
   } catch {
     console.error(`! 抓不到链接卡片信息，只显示网址：${url}`);
     return {};
@@ -171,17 +167,40 @@ for (const url of collectLinkCardUrls(body)) links.set(url, await prepareLink(ur
 
 const galleryLayout = front.gallery ?? "grid";
 if (!["grid", "masonry", "carousel"].includes(galleryLayout)) fail("gallery 只能是 grid / masonry / carousel");
-const state = markdownToLexical(body, { images, links, galleryLayout });
-const text = lexicalToMarkdown(state);
+
+const contentFormat = legacyLexical ? "lexical" : "plate";
+const payload = legacyLexical
+  ? markdownToLexical(body, { images, links, galleryLayout })
+  : markdownToPlate(body, { images, links, galleryLayout });
+const text = legacyLexical ? lexicalToMarkdown(payload) : plateToPublicMarkdown(payload);
 
 if (dryRun) {
   const count = {};
   const walk = (node) => {
-    count[node.type] = (count[node.type] ?? 0) + 1;
+    if (!node || typeof node !== "object") return;
+    if (node.type) count[node.type] = (count[node.type] ?? 0) + 1;
     node.children?.forEach(walk);
   };
-  walk(state.root);
-  console.log(JSON.stringify({ target, type: front.type, title: front.title, nodes: count, images: [...images.values()] }, null, 2));
+  if (legacyLexical) {
+    walk(payload.root);
+  } else {
+    payload.document.children.forEach(walk);
+  }
+  console.log(
+    JSON.stringify(
+      {
+        target,
+        type: front.type,
+        title: front.title,
+        contentFormat,
+        ...(legacyLexical ? {} : { fingerprint: payload.schema.fingerprint }),
+        nodes: count,
+        images: [...images.values()],
+      },
+      null,
+      2,
+    ),
+  );
   console.log(`\n--- 纯文本预览 ---\n${text.slice(0, 800)}`);
   process.exit(0);
 }
@@ -190,8 +209,8 @@ const draft = {
   refType: kind.refType,
   title: front.title,
   text,
-  contentFormat: "lexical",
-  content: JSON.stringify(state),
+  contentFormat,
+  content: JSON.stringify(payload),
   typeSpecificData: await kind.specific(),
 };
 
@@ -223,5 +242,5 @@ if (Object.keys(fresh).length) {
   mkdirSync(dirname(cachePath), { recursive: true });
   writeFileSync(cachePath, JSON.stringify({ ...cache, ...fresh }, null, 2));
 }
-console.log(`✓ 已存进${target === "prod" ? "线上" : "本地"}草稿箱：${front.title}`);
+console.log(`✓ 已存进${target === "prod" ? "线上" : "本地"}草稿箱（${contentFormat}）：${front.title}`);
 console.log(`  ${server.admin}/#/${kind.editPath}?draftId=${id}`);

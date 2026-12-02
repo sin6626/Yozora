@@ -40,7 +40,7 @@
     - `pnpm typecheck && pnpm lint`
     - Isolated stack `node scripts/dev.mjs --test` (`2523/2533/27029`): run `pnpm e2e:plate` + `ego-browser` (`Sin (Chrome)` `Profile 6`, `1920×991` & `390×844`, Light & Dark, `0` console/page/hydration errors), assert `.suzuri-root` present & no `.article-body` fallback, then `task.finish({ keep: [] })` & stop test stack.
 
-- [ ] **T04 · Phase 2: Admin 16px PostCSS, Card Toolbar/Uploads, SSRF-Guarded `/helper/link-meta`, Lazy Excalidraw & `pnpm draft`**
+- [x] **T04 · Phase 2: Admin 16px PostCSS, Card Toolbar/Uploads, SSRF-Guarded `/helper/link-meta`, Lazy Excalidraw & `pnpm draft`**
   - **Files**: `apps/admin/package.json` (`mermaid: "11.12.3"`), `apps/admin/postcss.config.js`, `apps/admin/src/components/editor/plate/{PlateEditor.tsx,plate-editor.css,uploads.ts,ExcalidrawModal.tsx}`, `apps/admin/src/components/editor/write-editor/{PlateWriteEditor.tsx,WriteEditorBase.tsx,index.css}`, `apps/admin/src/views/ai/components/translation-detail-panel.tsx`, `apps/core/src/modules/helper/{helper.controller.ts,link-meta.service.ts,helper.module.ts}`, `apps/core/test/modules/helper/link-meta.spec.ts`, `scripts/write-draft.mjs`, `scripts/verify-admin-plate.mjs`.
   - **Invariants**:
     - `suzuri-playground-units` scales `@suzuri/editor/dist/style.css` `rem` by `16px`; `.suzuri-root` computes `16px`; `!important` note serif overrides preserved (FM-5).

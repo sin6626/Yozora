@@ -45,6 +45,12 @@ const plateEnvelope = createEnvelope({
         { text: '着色字', color: '#4b85e8' },
         { text: ' 与 ' },
         { text: 'RSS_SECRET_SPOILER', spoiler: true },
+        { text: ' ' },
+        {
+          type: 'link',
+          url: 'https://secret-rss-link.example/hidden?token=1',
+          children: [{ text: 'RSS_HIDDEN_LINK_LABEL', spoiler: true }],
+        },
         { type: 'authorNote', content: 'RSS_PRIVATE_AUTHOR_NOTE', children: [{ text: '' }] },
         { text: ' ' },
         { type: 'link', url: '/notes/42?a=1&b=2', children: [{ text: '手记链接' }] },
@@ -76,6 +82,8 @@ const plateHtml = await feedItemToHtml(
 assert.ok(plateHtml.includes('Plate 章节') && plateHtml.includes('公开内容') && plateHtml.includes('提示框里的文字'))
 assert.equal(plateHtml.includes('RSS_PRIVATE_AUTHOR_NOTE'), false, 'Plate RSS 不得泄露 authorNote')
 assert.equal(plateHtml.includes('RSS_SECRET_SPOILER'), false, 'Plate RSS 不得泄露 spoiler 明文')
+assert.equal(plateHtml.includes('RSS_HIDDEN_LINK_LABEL'), false, 'Plate RSS 不得泄露全剧透链接文本')
+assert.equal(plateHtml.includes('secret-rss-link.example'), false, 'Plate RSS 不得泄露全剧透链接的隐藏 URL')
 assert.ok(plateHtml.includes('■■■'), 'Plate RSS 的 spoiler 应被遮罩')
 assert.doesNotMatch(plateHtml, /<(?:authorNote|spoiler|callout)\b|<span\s+style=/i, `Plate RSS 不得出现原始 MDX/内联样式标签：${plateHtml}`)
 assert.ok(plateHtml.includes('src="https://example.test/media/plate-cover.jpg?a=1&amp;b=2"'), `Plate RSS 单图相对地址补全且 query 仅转义一次：${plateHtml}`)

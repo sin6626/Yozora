@@ -1,6 +1,13 @@
 import type {
+  SuzuriAudioUploadHandler,
+  SuzuriExcalidrawEditorRenderer,
+  SuzuriExcalidrawSaveHandler,
+  SuzuriLinkCardResolver,
+  SuzuriLivePhotoDownloadHandler,
   SuzuriLivePhotoUploadHandler,
+  SuzuriToolbarVariant,
   SuzuriUploadHandler,
+  SuzuriVideoUploadHandler,
 } from '@suzuri/editor/react'
 import type { SuzuriDocumentInput, SuzuriEnvelope } from '@suzuri/editor/schema'
 import type { PropType } from 'vue'
@@ -8,7 +15,7 @@ import type { Root } from 'react-dom/client'
 
 import { SuzuriEditor } from '@suzuri/editor/react'
 import { toMarkdown } from '@suzuri/editor/schema'
-import { createElement } from 'react'
+import { createElement, lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { defineComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
@@ -17,9 +24,31 @@ import type { PlateInitialValue } from './initial-value'
 import { prepareInitialValue } from './initial-value'
 
 import '@fontsource-variable/noto-serif-sc'
-import '@suzuri/editor/style.css'
-import 'katex/dist/katex.min.css'
 import './plate-editor.css'
+
+const LazyExcalidrawModal = lazy(() => import('./ExcalidrawModal'))
+
+const defaultExcalidrawRenderer: SuzuriExcalidrawEditorRenderer = (ctx) =>
+  createElement(
+    Suspense,
+    {
+      fallback: createElement(
+        'div',
+        {
+          style: {
+            display: 'flex',
+            height: '420px',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: '14px',
+            opacity: 0.7,
+          },
+        },
+        '正在加载白板画布…',
+      ),
+    },
+    createElement(LazyExcalidrawModal, ctx),
+  )
 
 // Vue 挂 React 的 Suzuri（Plate 54）编辑器，仿 rich/RichEditor.tsx：props 变了重新 render，
 // 内容变化回传带 schema 身份的信封和它的 Markdown 投影（Core 保存时会按同样规则重新生成 text）。
@@ -34,9 +63,27 @@ export const PlateEditor = defineComponent({
       type: String as PropType<'article' | 'note'>,
       default: 'article',
     },
+    surface: {
+      type: String as PropType<'solid' | 'transparent'>,
+      default: 'transparent',
+    },
+    stickyToolbar: {
+      type: Boolean,
+      default: false,
+    },
+    toolbarVariant: {
+      type: String as PropType<SuzuriToolbarVariant>,
+      default: 'card',
+    },
     readOnly: Boolean,
     onUploadImage: Function as PropType<SuzuriUploadHandler>,
     onUploadLivePhoto: Function as PropType<SuzuriLivePhotoUploadHandler>,
+    onDownloadLivePhoto: Function as PropType<SuzuriLivePhotoDownloadHandler>,
+    onUploadVideo: Function as PropType<SuzuriVideoUploadHandler>,
+    onUploadAudio: Function as PropType<SuzuriAudioUploadHandler>,
+    onSaveExcalidraw: Function as PropType<SuzuriExcalidrawSaveHandler>,
+    onResolveLinkCard: Function as PropType<SuzuriLinkCardResolver>,
+    renderExcalidrawEditor: Function as PropType<SuzuriExcalidrawEditorRenderer>,
   },
   emits: {
     change: (_envelope: SuzuriEnvelope) => true,
@@ -63,10 +110,20 @@ export const PlateEditor = defineComponent({
           documentKey: props.documentKey,
           placeholder: props.placeholder,
           font: props.variant === 'note' ? 'serif' : 'sans',
-          variant: 'fullWidth',
+          variant: 'default',
+          surface: props.surface,
+          stickyToolbar: props.stickyToolbar,
+          toolbarVariant: props.toolbarVariant,
           readOnly: props.readOnly,
           onUploadImage: props.onUploadImage,
           onUploadLivePhoto: props.onUploadLivePhoto,
+          onDownloadLivePhoto: props.onDownloadLivePhoto,
+          onUploadVideo: props.onUploadVideo,
+          onUploadAudio: props.onUploadAudio,
+          onSaveExcalidraw: props.onSaveExcalidraw,
+          onResolveLinkCard: props.onResolveLinkCard,
+          renderExcalidrawEditor:
+            props.renderExcalidrawEditor ?? defaultExcalidrawRenderer,
           onChange: ({ envelope }) => {
             if (unmounting) return
             emit('change', envelope)
@@ -85,9 +142,18 @@ export const PlateEditor = defineComponent({
           props.documentKey,
           props.placeholder,
           props.variant,
+          props.surface,
+          props.stickyToolbar,
+          props.toolbarVariant,
           props.readOnly,
           props.onUploadImage,
           props.onUploadLivePhoto,
+          props.onDownloadLivePhoto,
+          props.onUploadVideo,
+          props.onUploadAudio,
+          props.onSaveExcalidraw,
+          props.onResolveLinkCard,
+          props.renderExcalidrawEditor,
         ],
         render,
       )

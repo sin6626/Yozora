@@ -637,8 +637,15 @@ const TranslationEditPanel = defineComponent({
               class="h-full min-h-[400px] w-full"
               documentKey={`${props.translation.id}-${editorKey.value}`}
               initialValue={props.translation.content}
+              surface="transparent"
+              toolbarVariant="card"
               onUploadImage={plateUploads.uploadImage}
               onUploadLivePhoto={plateUploads.uploadLivePhoto}
+              onDownloadLivePhoto={plateUploads.downloadLivePhoto}
+              onUploadVideo={plateUploads.uploadVideo}
+              onUploadAudio={plateUploads.uploadAudio}
+              onResolveLinkCard={plateUploads.resolveLinkCard}
+              onSaveExcalidraw={plateUploads.saveExcalidraw}
               onChange={(envelope: SuzuriEnvelope) => {
                 plateContentRef.value = JSON.stringify(envelope)
               }}

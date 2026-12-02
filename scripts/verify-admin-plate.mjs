@@ -107,9 +107,10 @@ assert.equal(prepareInitialValue('{oops').status, 'invalid')
 // 写作页和译文编辑共用持久上传（usePlateUploads）：只把 Core 返回的 http(s) 地址写进正文
 const vue = adminRequire('vue')
 const uploaded = []
-const fakeFiles = { filesApi: { upload: async (file, type) => { uploaded.push(type); return { url: file.name === 'local' ? 'data:image/png;base64,AA' : `https://img.example/${file.name}` } } } }
+const fakeFiles = { filesApi: { upload: async (file, type) => { uploaded.push(type); return { url: file.name === 'local' ? 'data:image/png;base64,AA' : file.name === 'blob.mp4' ? 'blob:https://admin.test/1' : `https://img.example/${file.name}` } } } }
 const fakeMedia = { prepareCover: async (file) => ({ file, width: 3, height: 4 }), prepareClip: async (file) => file }
-const loadUploads = () => load('components/editor/plate/uploads.ts', { vue, '~/api/files': fakeFiles, '../live-photo-media': fakeMedia, '@suzuri/editor/schema': schema })
+const fakeHelper = { helperApi: { linkMeta: async (url) => ({ title: `Meta for ${url}`, description: 'desc' }) } }
+const loadUploads = () => load('components/editor/plate/uploads.ts', { vue, '~/api/files': fakeFiles, '~/api/helper': fakeHelper, '../live-photo-media': fakeMedia, '@suzuri/editor/schema': schema })
 const { usePlateUploads } = loadUploads()
 const uploads = usePlateUploads()
 const job = uploads.uploadImage({ name: 'a.png' })
@@ -119,7 +120,11 @@ assert.equal(uploads.pending.value, 0)
 await assert.rejects(uploads.uploadImage({ name: 'local' }), /地址无效/, 'data: 地址不写进正文')
 assert.equal((await uploads.uploadLivePhoto({ file: { name: 'c.jpg' }, kind: 'cover' })).naturalWidth, 3)
 assert.equal((await uploads.uploadLivePhoto({ file: { name: 'c.mp4' }, kind: 'video' })).url, 'https://img.example/c.mp4')
-assert.deepEqual(uploaded, ['image', 'image', 'image', 'file'], '封面传图床、短片传附件')
+assert.equal((await uploads.uploadVideo({ name: 'clip.mp4' })).url, 'https://img.example/clip.mp4')
+assert.equal((await uploads.uploadAudio({ name: 'voice.mp3' })).url, 'https://img.example/voice.mp3')
+await assert.rejects(uploads.uploadVideo({ name: 'blob.mp4' }), /地址无效/, 'blob: 视频地址不写进正文')
+assert.deepEqual(await uploads.resolveLinkCard('https://example.com'), { title: 'Meta for https://example.com', description: 'desc' })
+assert.deepEqual(uploaded, ['image', 'image', 'image', 'file', 'file', 'file', 'file'], '封面传图床、短片/视频/音频传附件')
 // 上传没完成时不许发布（那张图还没插进正文）；换文档、卸载时取消，取消的结果不插进正文
 {
   let release
@@ -128,7 +133,7 @@ assert.deepEqual(uploaded, ['image', 'image', 'image', 'file'], '封面传图床
     release = () => resolve({ url: `https://img.example/${file.name}` })
     signal?.addEventListener('abort', () => reject(signal.reason))
   }) } }
-  const { usePlateUploads: useSlow, pendingUploadsError } = load('components/editor/plate/uploads.ts', { vue, '~/api/files': slowFiles, '../live-photo-media': fakeMedia, '@suzuri/editor/schema': schema })
+  const { usePlateUploads: useSlow, pendingUploadsError } = load('components/editor/plate/uploads.ts', { vue, '~/api/files': slowFiles, '~/api/helper': fakeHelper, '../live-photo-media': fakeMedia, '@suzuri/editor/schema': schema })
   const slow = useSlow()
   assert.equal(pendingUploadsError(), null)
   const first = slow.uploadImage({ name: 'slow.png' })
@@ -198,7 +203,227 @@ const usages = sources.flatMap((file) => {
 })
 assert.ok(usages.length >= 2, `找到写作页和译文编辑两处 PlateEditor（现在 ${usages.length} 处）`)
 for (const [file, tag] of usages) {
-  assert.ok(/onUploadImage=\{[^}]*uploadImage\}/.test(tag) && /onUploadLivePhoto=\{[^}]*uploadLivePhoto\}/.test(tag), `${file} 的 PlateEditor 要传持久上传处理器`)
+  assert.ok(
+    /onUploadImage=\{[^}]*uploadImage\}/.test(tag) &&
+      /onUploadLivePhoto=\{[^}]*uploadLivePhoto\}/.test(tag) &&
+      /onDownloadLivePhoto=\{[^}]*downloadLivePhoto\}/.test(tag) &&
+      /onUploadVideo=\{[^}]*uploadVideo\}/.test(tag) &&
+      /onUploadAudio=\{[^}]*uploadAudio\}/.test(tag) &&
+      /onResolveLinkCard=\{[^}]*resolveLinkCard\}/.test(tag),
+    `${file} 的 PlateEditor 要传全套持久上传、下载与 LinkCard 解析处理器`,
+  )
+}
+
+// 后台 PostCSS 16px 换算插件：只转换 @suzuri/editor/dist/style.css 里的 rem，不污染普通样式表
+{
+  const postcssConfig = adminRequire('./postcss.config.js')
+  const unitPlugin = postcssConfig.plugins.find((p) => p?.postcssPlugin === 'suzuri-playground-units')
+  assert.ok(unitPlugin, 'postcss.config.js 必须注册 suzuri-playground-units 插件')
+  const suzuriDecl = {
+    value: '0.5rem 1rem -0.25rem',
+    source: { input: { file: '/repo/node_modules/@suzuri/editor/dist/style.css' } },
+  }
+  unitPlugin.Declaration(suzuriDecl)
+  assert.equal(suzuriDecl.value, '8px 16px -4px', 'Suzuri 样式表 rem 按 16px 换算')
+  const otherDecl = {
+    value: '1rem',
+    source: { input: { file: '/repo/apps/admin/src/index.css' } },
+  }
+  unitPlugin.Declaration(otherDecl)
+  assert.equal(otherDecl.value, '1rem', '非 Suzuri 样式表保持 rem 不变')
+}
+
+// PlateEditor 使用 React.lazy 懒加载 ExcalidrawModal，避免把 Excalidraw 打进后台主包
+{
+  const plateEditorSrc = readFileSync(new URL('src/components/editor/plate/PlateEditor.tsx', admin), 'utf8')
+  assert.match(plateEditorSrc, /lazy\(\(\) => import\('\.\/ExcalidrawModal'\)\)/, 'PlateEditor 必须懒加载 ExcalidrawModal')
+  assert.match(plateEditorSrc, /renderExcalidrawEditor/, 'PlateEditor 必须透传 renderExcalidrawEditor')
+}
+
+// pnpm draft 默认输出 Plate 信封（严格匹配当前 fingerprint 且脱敏公开 text）
+{
+  const { extractHtmlLinkMeta, markdownToPlate, plateToPublicMarkdown } = await import('./lib/markdown-to-plate.mjs')
+  const env = markdownToPlate(
+    [
+      '## 标题',
+      '',
+      '正文 ++下划线++ ==高亮== ||秘密剧透||。',
+      '',
+      '![封面](./cover.png)',
+      '',
+      'https://example.com/article',
+      '',
+      '::: tip',
+      '提示内容',
+      ':::',
+      '',
+      '::: details 展开看详情',
+      '折叠内容',
+      ':::',
+    ].join('\n'),
+    {
+      images: new Map([['./cover.png', { src: 'https://img.example/cover.png', width: 800, height: 600, thumbhash: 'THASH' }]]),
+      links: new Map([['https://example.com/article', { title: 'Example Article', description: 'Summary' }]]),
+    },
+  )
+  assert.equal(env.schema.fingerprint, schema.getSchemaIdentity().fingerprint, 'markdownToPlate 输出当前 schema fingerprint')
+  assert.equal(schema.validateDocument(env, { requireEnvelope: true }).ok, true, 'markdownToPlate 通过严格校验')
+  const types = env.document.children.map((n) => n.type)
+  assert.ok(types.includes('image') && types.includes('linkCard') && types.includes('callout') && types.includes('details'), `应包含 image/linkCard/callout/details：${types.join(',')}`)
+  const img = env.document.children.find((n) => n.type === 'image')
+  assert.equal(img.naturalWidth, 800)
+  assert.equal(img.thumbhash, 'THASH')
+  const card = env.document.children.find((n) => n.type === 'linkCard')
+  assert.equal(card.title, 'Example Article')
+  const publicText = plateToPublicMarkdown(env)
+  assert.equal(publicText.includes('秘密剧透'), false, 'Plate 公开投影不得泄露 spoiler 明文')
+  assert.ok(publicText.includes('■■■'), 'Plate 公开投影应遮罩 spoiler')
+
+  // 回归 1：裸 URL 未抓取到 title（或返回空对象）时，linkCard 使用 hostname 回退标题且通过严格校验
+  const bareNoMeta = markdownToPlate('https://offline.example.test/path/to/doc', { links: new Map() })
+  assert.equal(schema.validateDocument(bareNoMeta, { requireEnvelope: true }).ok, true, '无远端标题的裸 URL 不得导致草稿校验失败')
+  const fallbackCard = bareNoMeta.document.children.find((n) => n.type === 'linkCard')
+  assert.ok(fallbackCard, '无标题裸 URL 仍生成合法 linkCard')
+  assert.equal(fallbackCard.title, 'offline.example.test', '回退标题应为 hostname')
+
+  // 回归 2：spoiler 包裹链接（外层 ||[...]||、内层 [||...||] 与 <spoiler>[...]</spoiler>）转成合法节点且公开 text 无明文/原始标签泄露
+  const spoilerLinksEnv = markdownToPlate(
+    '前 ||[外层秘密链接](https://secret-outer.example/a)|| 中 [||内层秘密链接||](https://secret-inner.example/b) 与 <spoiler>[标签秘密链接](https://secret-tag.example/c)</spoiler> 后',
+  )
+  assert.equal(schema.validateDocument(spoilerLinksEnv, { requireEnvelope: true }).ok, true, 'spoiler 包裹链接必须通过严格校验')
+  const paraChildren = spoilerLinksEnv.document.children[0].children
+  const linkNodes = paraChildren.filter((n) => n.type === 'link')
+  assert.equal(linkNodes.length, 3, '三种 spoiler 链接写法均应保留为合法 Plate link 节点')
+  for (const linkNode of linkNodes) {
+    assert.ok(linkNode.children.every((leaf) => leaf.spoiler === true), 'spoiler 包裹链接内部文字节点必须带 spoiler: true')
+  }
+  const spoilerLinksPublicText = plateToPublicMarkdown(spoilerLinksEnv)
+  for (const forbidden of ['外层秘密链接', '内层秘密链接', '标签秘密链接', 'secret-outer.example', 'secret-inner.example', 'secret-tag.example', '<spoiler', '</spoiler>', '||']) {
+    assert.equal(spoilerLinksPublicText.includes(forbidden), false, `spoiler 链接公开投影不得泄露 ${forbidden}：${spoilerLinksPublicText}`)
+  }
+  assert.ok(spoilerLinksPublicText.includes('■■■'), 'spoiler 链接公开投影应包含遮罩')
+
+  // 回归 3：4 反引号与波浪线围栏里的 ::: note 示例不得被当成真实容器解析
+  const fencedContainerMd = [
+    '````markdown',
+    '```js',
+    'const inner = 1',
+    '```',
+    '::: note',
+    '这是 4 反引号代码块里的容器示例',
+    ':::',
+    '````',
+    '',
+    '~~~markdown',
+    '```',
+    '::: tip',
+    '这是波浪线围栏里的容器示例',
+    ':::',
+    '~~~',
+  ].join('\n')
+  const fencedEnv = markdownToPlate(fencedContainerMd)
+  assert.equal(schema.validateDocument(fencedEnv, { requireEnvelope: true }).ok, true, '含容器示例的 4 反引号与波浪线代码块必须通过严格校验')
+  const codeBlocks = fencedEnv.document.children.filter((n) => n.type === 'codeBlock')
+  assert.equal(codeBlocks.length, 2, '应解析出 2 个完整 codeBlock，不得被内部 ::: note 切碎')
+  assert.equal(fencedEnv.document.children.some((n) => n.type === 'callout'), false, '围栏代码块内部的 ::: note / ::: tip 不得变成 callout 节点')
+  assert.ok(codeBlocks[0].children.map((c) => c.text).join('').includes('::: note'), '4 反引号代码块应原样保留 ::: note 示例')
+  assert.ok(codeBlocks[1].children.map((c) => c.text).join('').includes('::: tip'), '波浪线代码块应原样保留 ::: tip 示例')
+
+  // 回归 4：列表项内缩进围栏代码块里的 ::: note 不得拆断列表/代码，列表内围栏（含紧跟列表标记的 - ```js）必须保留为真实 codeBlock，且外部 ::: note 转为 callout
+  const listFenceAndContainerMd = [
+    '- 列表条目',
+    '',
+    '  ```markdown',
+    '  ::: note',
+    '  列表内围栏代码块里的容器示例',
+    '  :::',
+    '  ```',
+    '',
+    '- ```js',
+    '  const directListCode = 1',
+    '  ```',
+    '',
+    '1. ```ts',
+    '   const orderedListCode: number = 2',
+    '   ```',
+    '',
+    '::: note',
+    '列表外面的真实提示框',
+    ':::',
+  ].join('\n')
+  const listFenceEnv = markdownToPlate(listFenceAndContainerMd)
+  assert.equal(schema.validateDocument(listFenceEnv, { requireEnvelope: true }).ok, true, '列表内围栏加外部容器必须通过严格校验')
+  const callouts = listFenceEnv.document.children.filter((n) => n.type === 'callout')
+  assert.equal(callouts.length, 1, '只应把列表外面的真实 ::: note 解析成 1 个 callout')
+  assert.ok(JSON.stringify(callouts[0]).includes('列表外面的真实提示框'), '外部 callout 内容完整')
+  const listCodeBlocks = listFenceEnv.document.children.filter((n) => n.type === 'codeBlock')
+  assert.equal(listCodeBlocks.length, 3, '列表项内的 3 个围栏代码块都必须保留为真实的 codeBlock 节点')
+  assert.equal(listCodeBlocks[0].language, 'markdown')
+  assert.ok(listCodeBlocks[0].children[0].text.includes('列表内围栏代码块里的容器示例'), '列表内围栏代码原样保留')
+  assert.equal(listCodeBlocks[1].language, 'js')
+  assert.equal(listCodeBlocks[1].children[0].text, 'const directListCode = 1')
+  assert.equal(listCodeBlocks[2].language, 'ts')
+  assert.equal(listCodeBlocks[2].children[0].text, 'const orderedListCode: number = 2')
+
+  // 回归 4b：列表项围栏代码块后紧跟同项文字（无空行），不得把内部占位符写进正文也不得丢失代码块或后续文字
+  const tightListFollowUpMd = [
+    '- ```ts',
+    '  const x = 1',
+    '  ```',
+    '  follow-up **note**',
+    '',
+    '> - ```js',
+    '>   const quoted = 2',
+    '>   ```',
+    '>   quoted follow-up',
+  ].join('\n')
+  const tightFollowUpEnv = markdownToPlate(tightListFollowUpMd)
+  assert.equal(schema.validateDocument(tightFollowUpEnv, { requireEnvelope: true }).ok, true, '无空行续行的列表围栏必须通过严格校验')
+  const tightJson = JSON.stringify(tightFollowUpEnv)
+  assert.equal(tightJson.includes('SUZURILISTCODEBLOCK'), false, '输出中绝不得残留任何内部占位符 token')
+  const topTightCode = tightFollowUpEnv.document.children.find((n) => n.type === 'codeBlock')
+  assert.ok(topTightCode && topTightCode.language === 'ts' && topTightCode.children[0].text === 'const x = 1', '紧跟续行的列表围栏应还原为真实 codeBlock')
+  assert.ok(tightJson.includes('follow-up ') && tightJson.includes('"bold":true') && tightJson.includes('note'), '围栏后面的续行富文本应完整保留')
+  const quotedBlock = tightFollowUpEnv.document.children.find((n) => n.type === 'blockquote')
+  assert.ok(quotedBlock && quotedBlock.children.some((n) => n.type === 'codeBlock' && n.language === 'js'), '引用内紧跟续行的列表围栏也应还原为真实 codeBlock')
+  assert.ok(JSON.stringify(quotedBlock).includes('quoted follow-up'), '引用内续行文字应完整保留')
+
+  // 回归 4c：有序列表某项仅含围栏代码块时，后续有序列表项必须保留原序号（3. 仍是 3.），Markdown 投影与 renderSuzuriHtml 均一致
+  const orderedWithCodeItemMd = [
+    '1. first',
+    '2. ```ts',
+    '   const x = 1',
+    '   ```',
+    '3. third',
+    '4. fourth',
+  ].join('\n')
+  const orderedEnv = markdownToPlate(orderedWithCodeItemMd)
+  assert.equal(schema.validateDocument(orderedEnv, { requireEnvelope: true }).ok, true, '含纯代码块项的有序列表必须通过严格校验')
+  const orderedMd = plateToPublicMarkdown(orderedEnv)
+  assert.ok(orderedMd.includes('1. first') && orderedMd.includes('3. third') && orderedMd.includes('4. fourth'), `有序列表后续序号不得被重置为 2.：\n${orderedMd}`)
+  const { renderSuzuriHtml } = await import(new URL('node_modules/@suzuri/editor/dist/static/index.js', admin))
+  const orderedHtml = await renderSuzuriHtml(orderedEnv)
+  const olStarts = [...orderedHtml.matchAll(/<ol[^>]*start="(\d+)"/g)].map((m) => m[1])
+  assert.deepEqual(olStarts, ['1', '3', '4'], `renderSuzuriHtml 的有序列表 start 必须保持 1/3/4：${JSON.stringify(olStarts)}`)
+
+  // 回归 5：write-draft 的 extractHtmlLinkMeta 支持 \s*=\s*、引号内 '>' 且严格按 OG 优先级取值（与标签顺序无关）
+  const htmlMeta = extractHtmlLinkMeta(
+    [
+      '<html><head>',
+      '<meta name="description" content="Plain Desc" />',
+      '<meta property = "og:title" content = "Spaced > Title" />',
+      '<meta property="og:description" content="OG > Desc" />',
+      '<meta name="twitter:image" content="/tw.png" />',
+      '<meta property = "og:image" content = "/og.png?a=1&amp;b=2" />',
+      '</head></html>',
+    ].join('\n'),
+    'https://example.test/p/1',
+  )
+  assert.deepEqual(htmlMeta, {
+    title: 'Spaced > Title',
+    description: 'OG > Desc',
+    image: 'https://example.test/og.png?a=1&b=2',
+  })
 }
 
 // 迁移后的 Plate 文章还带着旧的 Lexical 草稿：恢复弹窗不能拿 Plate 信封喂给 Lexical 对比器（@haklex/rich-diff 会抛错）

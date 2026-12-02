@@ -55,6 +55,11 @@ export const PlateWriteEditor = defineComponent({
       pending: pendingUploads,
       uploadImage,
       uploadLivePhoto,
+      downloadLivePhoto,
+      uploadVideo,
+      uploadAudio,
+      resolveLinkCard,
+      saveExcalidraw,
       cancel: cancelUploads,
     } = usePlateUploads()
 
@@ -97,13 +102,21 @@ export const PlateWriteEditor = defineComponent({
       >
         <PlateEditor
           ref={editorRef}
-          class="mt-8 h-full w-full"
+          class="h-full w-full"
           documentKey={String(documentKey.value)}
           initialValue={props.richContent}
           placeholder="输入 / 打开命令菜单…"
           variant={props.variant === 'note' ? 'note' : 'article'}
+          surface="transparent"
+          toolbarVariant="card"
+          stickyToolbar
           onUploadImage={uploadImage}
           onUploadLivePhoto={uploadLivePhoto}
+          onDownloadLivePhoto={downloadLivePhoto}
+          onUploadVideo={uploadVideo}
+          onUploadAudio={uploadAudio}
+          onResolveLinkCard={resolveLinkCard}
+          onSaveExcalidraw={saveExcalidraw}
           onChange={(envelope: SuzuriEnvelope) => {
             lastEmittedJson = JSON.stringify(envelope)
             props.onRichContentChange?.(envelope)

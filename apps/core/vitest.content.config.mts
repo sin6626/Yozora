@@ -23,6 +23,7 @@ export default defineConfig({
       'test/src/modules/ai/translation-consistency.service.spec.ts',
       'test/src/modules/ai/ai-translation.service.spec.ts',
       'test/src/processors/helper/helper.translation.service.spec.ts',
+      'test/modules/helper/link-meta.spec.ts',
     ],
     globals: true,
     environment: 'node',

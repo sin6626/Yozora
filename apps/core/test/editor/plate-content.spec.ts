@@ -112,6 +112,41 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
       expect(doc.content).toBe(content)
     })
 
+    it('collapses fully-spoilered links to ■■■ in projected text without leaking hidden URLs', () => {
+      const content = envelopeOf([
+        paragraph(
+          { text: '前 ' },
+          {
+            type: 'link',
+            url: 'https://secret-only.example/hidden',
+            children: [{ text: '秘密链接', spoiler: true }],
+          },
+          { text: ' 中 ' },
+          { text: '紧邻剧透', spoiler: true },
+          {
+            type: 'link',
+            url: 'https://secret-adjacent.example/hidden',
+            children: [{ text: '相邻秘密链接', spoiler: true }],
+          },
+          { text: ' 后 ' },
+          {
+            type: 'link',
+            url: 'https://public-partial.example/ok',
+            children: [{ text: '公开 ' }, { text: '局部剧透', spoiler: true }],
+          },
+        ),
+      ])
+      const { text } = projectPlateContent(content)
+      expect(text).toContain('■■■')
+      expect(text).not.toContain('secret-only.example')
+      expect(text).not.toContain('secret-adjacent.example')
+      expect(text).not.toContain('秘密链接')
+      expect(text).not.toContain('相邻秘密链接')
+      expect(text).not.toContain('局部剧透')
+      expect(text).not.toContain('■■■■■■')
+      expect(text).toContain('[公开 ■■■](https://public-partial.example/ok)')
+    })
+
     it('rejects temporary media on publish across all media nodes and retains it in editable drafts', () => {
       const gallery = envelopeOf([
         {
