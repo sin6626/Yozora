@@ -15,6 +15,11 @@
 → `T04`（顶部一级星座导航 + 移动端菜单 + `⌘K` 搜索 + Core i18n 译文核验与 7 项导航回归脚本同步）  
 → `T05`（全量浏览器 E2E 渲染验收 + 错开 dev 执行 `pnpm build` + 清理资源与交付核对）
 
+**v2 增量迭代（方向 C 双栏骨架 × 方向 B 微流卡片）**：  
+`T06`（可选 `profile` Schema + 头像入白名单 + 14 日东八区星点活跃度与媒体视图过滤纯函数 + `verify-notebook.mjs` 断言）  
+→ `T07`（1:1 对照 Ryugi `dir-c` + `dir-b` 与拍板截图重构 `/notebook` UI / `notebook.css` 与灯箱交互）  
+→ `T08`（深/浅双主题、三视口、星点跳转、全部/图文/四格、灯箱与直链实机扫雷验证 + 纯净 `pnpm build`）
+
 ---
 
 ## 任务明细
@@ -101,3 +106,34 @@
        - `pnpm typecheck && pnpm lint && pnpm verify && pnpm build`；
     3. **全部通过后立即关闭所有自启服务**，检查端口确认无残留进程，核对 `git status` 确认零 `apps/core` / `apps/admin` / `packages/api-client` 改动。
   - **完成判据**：所有 E2E、单测门禁、实机渲染截图核验与纯净无 `KUONSHIN_*` 环境下的 `pnpm build` 一次性通过，无残留后台进程与无头浏览器。
+
+---
+
+## v2 UI & 交互重构增量任务（方向 C 双栏骨架 × 方向 B 微流卡片）
+
+- [x] **T06: 扩展 `profile` 数据契约、头像已发布白名单、14 日星点活跃度与媒体视图过滤纯函数**
+  - **目标**：在不触碰 UI 组件与 `blog-data.ts` 的前提下，为 v2 双栏与微流卡片打牢唯一真相源数据层与确定性纯函数，并补齐自动化单测门禁。
+  - **涉及文件**：
+    - `docs/shin-notebook/{PRD,TechStack,TASKS}.md`（补充 v2 视觉方向、`profile` Schema 契约与 `T06`–`T08` 增量拆解）
+    - `apps/web/lib/notebook.ts`（扩展可选顶层 `profile: { name, handle?, bio?, avatar?: { path, hash, width?, height? } }` Schema 与同路径哈希冲突校验；新增东八区 14 日星点活跃度聚合纯函数与 `all` / `media` / `comic` 媒体视图过滤纯函数，扩展 `paginateNotebookEntries` 支持 `view`）
+    - `apps/web/lib/notebook-data.ts`（将 `profile.avatar` 纳入 `loadPublishedMediaMap()` O(1) 已发布媒体白名单，使 `/api/notebook/media/profile/avatar.webp?v=<hash>` 无缝复用 64 MiB 账本、SHA-256 校验与 `immutable` 缓存）
+    - `scripts/verify-notebook.mjs` & `scripts/verify-notebook-v2.mjs`（补齐 `profile` 跨仓统一 Schema、头像白名单本地与远端 200/404/503 hash 校验、5 图非四格、双宿主时区 14 日星点统计、纳秒级时间戳比较与媒体视图过滤断言；单文件均 `≤ 1000` 行）
+  - **必跑验证命令**：
+    - `pnpm --filter @sin/web exec next typegen`
+    - `pnpm typecheck`
+    - `pnpm lint`
+    - `node scripts/verify-notebook.mjs`
+    - `node scripts/verify-cache-life.mjs`
+    - `node scripts/verify-blog-cache.mjs`
+    - `pnpm verify`
+  - **完成判据**：上述全部门禁 exit 0；零 UI/CSS 与 `blog-data.ts` 改动；单文件均 `≤ 1000` 行；无硬编码角色名/handle/本地头像。
+
+- [ ] **T07: 1:1 对照 Ryugi `dir-c` + `dir-b` 与拍板截图重构 `/notebook` UI、`notebook.css` 与灯箱交互**
+  - **目标**：按方向 C 桌面左栏吸顶档案（头像、名字/handle、简介、统计、RSS、14 日星点跳转、全部/图文/四格切换、竖向标签）+ 方向 B 右侧微流卡片（头像+对齐内容区、大圆角配图/2×2 四格/竖条漫、底行标签与图数/单条/复制直链）重构界面，并完善灯箱点空白关闭与左右切图体验；缺失 `profile` 时优雅隐藏头像与 handle。
+  - **涉及文件**：`apps/web/components/notebook-*.tsx`、`apps/web/components/notebook.css`、`apps/web/components/image-lightbox.*`、`apps/web/lib/i18n/messages/zh.ts`、`apps/web/app/[locale]/notebook/page.tsx`、`apps/web/app/[locale]/debug/page.tsx`（按需）。
+  - **完成判据**：严格遵守 Yozora 语义色令牌与 4px 网格，零硬编码色值与角色信息，`typecheck`、`lint`、`verify` 全绿。
+
+- [ ] **T08: v2 实机 UI/交互扫雷验证与纯净构建交付**
+  - **目标**：在深/浅双主题与桌面 `1920×991` / 窄桌面 `1024×768` / 移动 `375×812` 三视口下完成实机渲染与交互扫雷（14 日星点跳转、全部/图文/四格切换、灯箱点空白关闭与左右切图、复制直链、单条直链、无 `profile` 降级），并错开 dev 跑通纯净 `pnpm build`。
+  - **涉及文件**：`scripts/e2e/notebook.mjs` 及相关回归检查。
+  - **完成判据**：全量 E2E、实机截图验收与纯净 `pnpm build` 通过，自启服务与无头浏览器彻底清理。

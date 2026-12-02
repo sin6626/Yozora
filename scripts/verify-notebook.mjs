@@ -857,3 +857,5 @@ try {
     try { rmdirSync(dir); } catch {}
   }
 }
+
+await import("./verify-notebook-v2.mjs");

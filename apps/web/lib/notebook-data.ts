@@ -39,6 +39,9 @@ export function getNotebookSource(): NotebookSource {
 
 function buildMediaMap(index: NotebookIndex): ReadonlyMap<string, NotebookImage> {
   const map = new Map<string, NotebookImage>();
+  if (index.profile?.avatar) {
+    map.set(index.profile.avatar.path, index.profile.avatar);
+  }
   for (const entry of index.entries) {
     for (const image of entry.images) map.set(image.path, image);
   }

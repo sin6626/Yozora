@@ -125,12 +125,24 @@ export type NotebookEntry = {
   images: NotebookImage[]
 }
 
+export type NotebookProfileAvatar = Pick<NotebookImage, "path" | "hash" | "width" | "height">
+
+export type NotebookProfile = {
+  name: string                  // 必填非空字符串，trim().length 为 1..60（不含控制字符），100% 来自真相源，前端不硬编码
+  handle?: string               // 可选非空字符串，匹配 /^@[a-zA-Z0-9._-]{1,40}$/（统一带 @，最大总长 41）
+  bio?: string                  // 可选非空字符串，trim().length 为 1..200（拒绝控制字符）
+  avatar?: NotebookProfileAvatar // 可选头像（path 遵守 1..3 层安全光栅白名单，如 profile/avatar.webp）
+}
+
 export type NotebookIndex = {
   version: 1
   generatedAt: string
-  entries: NotebookEntry[] // 仅含 status === 'published'，按 publishedAt 倒序
+  profile?: NotebookProfile     // 可选顶层作者档案；缺失时前端优雅隐藏头像与 handle
+  entries: NotebookEntry[]      // 仅含 status === 'published'，按 publishedAt 倒序
 }
 ```
+
+> **跨仓硬校验与媒体路径一致性约束**：`KuonShin` 写入端与 Yozora `parseNotebookIndex()` 共同强制执行以上 `profile` 字段约束（`name` `trim().length` `1..60`、`handle` `/^@[a-zA-Z0-9._-]{1,40}$/`、`bio` `trim().length` `1..200`）；同时整个清单（含 `profile.avatar` 与所有 `entries[].images[]`）中相同 `path` 的 `hash` 必须一致，若同一路径出现不同 `hash` 立即抛出 `invalid_schema`，杜绝白名单 Map 覆盖冲突。
 
 ### 3.4 `KuonShin` 侧写入脚本与图片压缩规则
 
@@ -163,7 +175,11 @@ export type NotebookIndex = {
       return fetchGitHubNotebookIndex();
     }
     ```
-  - 提供辅助函数 `loadPublishedMediaMap()`：基于同一 `loadNotebookIndex()` 构建 `Map<string, NotebookImage>`（`path -> { hash, ... }`），供媒体代理做 O(1) 已发布白名单拦截。
+  - 提供辅助函数 `loadPublishedMediaMap()`：基于同一 `loadNotebookIndex()` 构建 `Map<string, NotebookImage>`（`path -> { hash, ... }`），**同时收录 `profile.avatar` 与全部已发布条目的 `images[]`**，供媒体代理做 O(1) 已发布白名单拦截（使 `/api/notebook/media/profile/avatar.webp?v=<hash>` 无缝享受同等的 64 MiB 账本、SHA-256 校验与 `immutable` 缓存）。
+- **v2 纯函数扩展（`apps/web/lib/notebook.ts`）**：
+  - `compareNotebookTimestamps(a, b)`：将带时区 ISO 8601 时间戳解析为 `(epochSec, fracNs)` 纳秒级精度比较，用于索引倒序排序与同日最新条目选择，仅当精确纳秒相等时回退按 `id` 排序；
+  - `toShanghaiDateKey(value)` & `computeNotebookActivity(entries, { days = 14, endDate })`：`endDate` 仅接受 `YYYY-MM-DD`（东八区自然日）、带时区 ISO 8601 字符串、`Date` 或 epoch 毫秒（拒绝依赖宿主时区的无时区日期时间字符串），纯 UTC+8 日历算术按东八区日期聚合近 `days` 日活跃度，输出每日 `{ date, count, hasMedia, hasComic, latestEntryId? }` 及窗口汇总 `activeDays` / `totalEntries`；
+  - `NotebookMediaView`（`"all" | "media" | "comic"`）、`isTallVerticalStrip()`、`parseNotebookMediaView()`、`isNotebookComicEntry()`、`matchesNotebookMediaView()`、`filterNotebookByView()`、`countNotebookViews()`：纯图片形态判定（`media`: `images.length > 0`；`comic`: 仅严格 4 张图四格或单张长竖条漫 `height / width > 2`，5 张及以上普通配图不计入 `comic`），并与 `paginateNotebookEntries({ page, size, tag, view, id })` 无缝协同。
 
 ### 4.2 严格白名单流式媒体代理（`apps/web/app/api/notebook/media/[...path]/route.ts`）
 
