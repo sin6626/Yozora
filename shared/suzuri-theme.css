@@ -1,0 +1,13 @@
+/* Shared minimal structural adjustments for @suzuri/editor (Admin & Web).
+   Keep Suzuri's native restrained neutral grayscale & standard semantic palette
+   from @suzuri/editor/style.css untouched — do not override --suzuri-* colors
+   or skin Suzuri with Yozora brand hues. Native Suzuri already tracks both
+   .dark (Admin) and [data-theme='dark'] (Web). */
+
+.suzuri-root .suzuri-callout-body > :first-child {
+  margin-top: 0;
+}
+
+.suzuri-root .suzuri-callout-body > :last-child {
+  margin-bottom: 0;
+}

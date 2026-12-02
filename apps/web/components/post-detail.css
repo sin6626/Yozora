@@ -516,15 +516,21 @@
   opacity: 1;
 }
 
-/* Markdown 代码块右下角的语言图标：位置、大小、透明度照 Haklex 的 .rr-code-lang（右下 0.75rem、14px、0.6） */
+/* Markdown 代码块右下角的语言标记：位置、大小、透明度保持克制 */
 .article-body .code-lang {
   position: absolute;
   right: 0.75rem;
   bottom: 0.75rem;
   z-index: 1;
   display: flex;
-  opacity: 0.6;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1;
+  color: var(--muted-foreground);
+  opacity: 0.65;
   pointer-events: none;
+  user-select: none;
 }
 
 .article-body .code-lang-icon {

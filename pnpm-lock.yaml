@@ -1070,6 +1070,9 @@ importers:
       lxgw-wenkai-webfont:
         specifier: 1.7.0
         version: 1.7.0
+      mermaid:
+        specifier: 11.12.3
+        version: 11.12.3
       motion:
         specifier: ^14.6.0
         version: 14.6.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -1100,6 +1103,9 @@ importers:
       remark-gfm:
         specifier: ^4.0.1
         version: 4.0.1(supports-color@7.2.0)
+      remark-parse:
+        specifier: 11.0.0
+        version: 11.0.0(supports-color@7.2.0)
       server-only:
         specifier: 0.0.1
         version: 0.0.1
@@ -1109,6 +1115,9 @@ importers:
       socket.io-client:
         specifier: 4.8.3
         version: 4.8.3(supports-color@7.2.0)
+      unified:
+        specifier: 11.0.5
+        version: 11.0.5
       zustand:
         specifier: ^5.0.16
         version: 5.0.16(@types/react@19.3.0)(react@19.3.0)(use-sync-external-store@1.7.0(react@19.3.0))
@@ -18740,7 +18749,7 @@ snapshots:
       frimousse: 0.4.0(react@19.3.0)(typescript@5.9.3)
       lowlight: 3.3.0
       lucide-react: 1.81.0(@types/react@19.3.0)(react@19.3.0)
-      platejs: 54.0.0-beta.5(@excalidraw/excalidraw@0.18.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/react@19.3.0)(diff-match-patch-ts@2.0.0)(jszip@3.10.1)(katex@0.16.22)(micromark-util-types@2.0.3)(mime-types@2.1.35)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(remark-parse@11.0.0(supports-color@10.2.2))(remark-stringify@11.0.0)(supports-color@7.2.0)(tabbable@6.4.0)(unified@11.0.5)(use-sync-external-store@1.7.0(react@19.3.0))(yjs@13.6.29)
+      platejs: 54.0.0-beta.5(@excalidraw/excalidraw@0.18.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/react@19.3.0)(diff-match-patch-ts@2.0.0)(jszip@3.10.1)(katex@0.16.22)(micromark-util-types@2.0.3)(mime-types@2.1.35)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(remark-parse@11.0.0(supports-color@7.2.0))(remark-stringify@11.0.0)(supports-color@7.2.0)(tabbable@6.4.0)(unified@11.0.5)(use-sync-external-store@1.7.0(react@19.3.0))(yjs@13.6.29)
       react-day-picker: 9.14.0(react@19.3.0)
       react-textarea-autosize: 8.5.9(@types/react@19.3.0)(react@19.3.0)
       remark-cjk-friendly: 2.3.4(@types/mdast@4.0.4)(micromark-util-types@2.0.3)(micromark@4.0.3(supports-color@7.2.0))(unified@11.0.5)
@@ -25207,7 +25216,7 @@ snapshots:
       - use-sync-external-store
       - yjs
 
-  platejs@54.0.0-beta.5(@excalidraw/excalidraw@0.18.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/react@19.3.0)(diff-match-patch-ts@2.0.0)(jszip@3.10.1)(katex@0.16.22)(micromark-util-types@2.0.3)(mime-types@2.1.35)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(remark-parse@11.0.0(supports-color@10.2.2))(remark-stringify@11.0.0)(supports-color@7.2.0)(tabbable@6.4.0)(unified@11.0.5)(use-sync-external-store@1.7.0(react@19.3.0))(yjs@13.6.29):
+  platejs@54.0.0-beta.5(@excalidraw/excalidraw@0.18.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/react@19.3.0)(diff-match-patch-ts@2.0.0)(jszip@3.10.1)(katex@0.16.22)(micromark-util-types@2.0.3)(mime-types@2.1.35)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(remark-parse@11.0.0(supports-color@7.2.0))(remark-stringify@11.0.0)(supports-color@7.2.0)(tabbable@6.4.0)(unified@11.0.5)(use-sync-external-store@1.7.0(react@19.3.0))(yjs@13.6.29):
     dependencies:
       '@types/is-hotkey': 0.1.10
       '@types/mdast': 4.0.4
@@ -25245,7 +25254,7 @@ snapshots:
       mime-types: 2.1.35
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
-      remark-parse: 11.0.0(supports-color@10.2.2)
+      remark-parse: 11.0.0(supports-color@7.2.0)
       remark-stringify: 11.0.0
       tabbable: 6.4.0
       unified: 11.0.5

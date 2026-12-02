@@ -1,7 +1,34 @@
-// 把 Markdown 正文压成一行纯文本：去掉代码块、图片、链接地址、标题/引用/列表符号和强调符号，不追求完整解析。
+// 匹配引号感知的 HTML/MDX 属性，避免属性值里出现 >（如 content="a > b secret"）时提前截断标签
+const ATTR = `(?:[^>"']|"(?:\\\\.|[^"])*"|'(?:\\\\.|[^'])*')*`;
+const AUTHOR_NOTE_PAIR_RE = new RegExp(`<authorNote\\b${ATTR}>[\\s\\S]*?<\\/authorNote>`, "gi");
+const AUTHOR_NOTE_SELF_RE = new RegExp(`<authorNote\\b${ATTR}\\/?>`, "gi");
+const SPOILER_PAIR_RE = new RegExp(`<spoiler\\b${ATTR}>[\\s\\S]*?<\\/spoiler>`, "gi");
+const RT_PAIR_RE = new RegExp(`<rt\\b${ATTR}>[\\s\\S]*?<\\/rt>`, "gi");
+const TAG_VALUE_RE = new RegExp(`<tag\\b${ATTR}\\bvalue=(["'])((?:\\\\.|(?!\\1)[^\\\\])*)\\1${ATTR}\\/?>`, "gi");
+const DATE_VALUE_RE = new RegExp(`<date\\b${ATTR}\\bvalue=(["'])((?:\\\\.|(?!\\1)[^\\\\])*)\\1${ATTR}\\/?>`, "gi");
+const VOID_MDX_RE = new RegExp(`<(?:toc|tag|date|linkCard|gallery|livePhoto|excalidraw|mention)\\b${ATTR}\\/?>`, "gi");
+const BLOCK_MDX_RE = new RegExp(`<\\/?(?:callout|columnGroup|column|details|summary|tabs|tabItem|tab|video|audio|mediaEmbed|embed)\\b${ATTR}>`, "gi");
+const INLINE_MDX_RE = new RegExp(`<\\/?(?:ruby|span|mark|kbd|sub|sup|u|del|ins)\\b${ATTR}>`, "gi");
+
+// 把 Markdown / Suzuri 投影正文压成一行纯文本：去掉代码块、私密作者注记、剧透内容、残余 MDX/HTML 容器标签、
+// 图片、链接地址、标题/引用/列表符号和强调符号，不追求完整解析。
 export function plainText(markdown: string | null | undefined) {
   return (markdown ?? "")
     .replace(/```[\s\S]*?```/g, " ")
+    // 私密作者注记绝不出现在摘录、OG 与阅读时长中（引号感知，防止属性值内的 > 提前结束标签）
+    .replace(AUTHOR_NOTE_PAIR_RE, " ")
+    .replace(AUTHOR_NOTE_SELF_RE, " ")
+    .replace(/<authorNote\b[\s\S]*$/gi, " ")
+    // 剧透内容屏蔽为占位符，避免摘要/OG 泄露剧透文本或源码标签
+    .replace(SPOILER_PAIR_RE, "■■■")
+    .replace(/<spoiler\b[\s\S]*$/gi, "■■■")
+    // Suzuri 自闭合/注音/内联/块级 MDX 与 HTML 标签（保留正文里作为示例提到的 <head>、a > b）
+    .replace(RT_PAIR_RE, "")
+    .replace(TAG_VALUE_RE, " #$2 ")
+    .replace(DATE_VALUE_RE, " $2 ")
+    .replace(VOID_MDX_RE, " ")
+    .replace(BLOCK_MDX_RE, " ")
+    .replace(INLINE_MDX_RE, "")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/&#?\w+;/g, " ")

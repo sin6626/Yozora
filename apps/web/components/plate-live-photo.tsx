@@ -3,24 +3,47 @@
 import { bindLivePhoto, type LivePhotoPlayer } from "@suzuri/editor/live-photo";
 import { createMotionPhoto } from "@yozora/live-photo";
 import { readImage } from "@yozora/live-photo/browser";
-import "@yozora/live-photo/style.css";
-import { Download } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { CircleDot, Download, Volume2, VolumeX } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { downloadLivePhoto } from "../lib/live-photo-download";
 import { useT } from "./locale-provider";
 
+function placeholderBgStyle(placeholderUrl: string | undefined): CSSProperties | undefined {
+  if (!placeholderUrl) return undefined;
+  return {
+    backgroundImage: `url(${placeholderUrl})`,
+    backgroundPosition: "center",
+    backgroundSize: "cover",
+  };
+}
+
 // Plate 正文里的实况图：封面 + 静音短片。按住画面 250ms（或聚焦 LIVE 后按住空格）播放，点一下 LIVE 播完整段；
-// 右下角下载成一张 Motion Photo（封面 JPEG + 视频），需要两个地址都允许跨域读取。播放逻辑用 Suzuri 的无框架播放器。
-// 下载限大小边读边数、30 秒超时，离开页面时取消（lib/live-photo-download.ts）。
-export default function PlateLivePhoto({ url, videoUrl, alt, width, height }: { url: string; videoUrl: string; alt?: string; width?: number; height?: number }) {
+// 右上角支持静音切换与下载成 Motion Photo（封面 JPEG + 视频）。播放逻辑由 @suzuri/editor/live-photo 管理。
+export default function PlateLivePhoto({
+  url,
+  videoUrl,
+  alt,
+  width,
+  height,
+  placeholderUrl,
+}: {
+  url: string;
+  videoUrl: string;
+  alt?: string;
+  width?: number;
+  height?: number;
+  placeholderUrl?: string;
+}) {
   const t = useT().livePhoto;
-  const video = useRef<HTMLVideoElement>(null);
-  const badge = useRef<HTMLButtonElement>(null);
-  const player = useRef<LivePhotoPlayer | null>(null);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const badgeRef = useRef<HTMLButtonElement | null>(null);
+  const playerRef = useRef<LivePhotoPlayer | null>(null);
+  const mounted = useRef<AbortController | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(true);
   const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState<"idle" | "busy" | "failed">("idle");
-  const mounted = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -29,16 +52,30 @@ export default function PlateLivePhoto({ url, videoUrl, alt, width, height }: { 
   }, []);
 
   useEffect(() => {
-    const clip = video.current;
-    if (!clip?.parentElement || !badge.current) return;
+    const frame = frameRef.current;
+    const video = videoRef.current;
+    const badge = badgeRef.current;
+    if (!frame || !video || !badge || !videoUrl) return;
+
+    let disposed = false;
     setFailed(false);
-    player.current = bindLivePhoto(clip.parentElement, clip, badge.current, {
-      playing: setPlaying,
-      error: () => setFailed(true),
+    const player = bindLivePhoto(frame, video, badge, {
+      playing: (next) => {
+        if (!disposed) setPlaying(next);
+      },
+      muted: (next) => {
+        if (!disposed) setMuted(next);
+      },
+      error: () => {
+        if (!disposed) setFailed(true);
+      },
     });
+    playerRef.current = player;
+
     return () => {
-      player.current?.dispose();
-      player.current = null;
+      disposed = true;
+      player.dispose();
+      playerRef.current = null;
     };
   }, [videoUrl]);
 
@@ -64,37 +101,95 @@ export default function PlateLivePhoto({ url, videoUrl, alt, width, height }: { 
           setTimeout(() => URL.revokeObjectURL(link.href), 1000);
         },
       });
-      setSaving("idle");
+      if (!unmount.aborted) setSaving("idle");
     } catch {
       if (!unmount.aborted) setSaving("failed");
     }
   }
 
   return (
-    <span className="yz-live-frame plate-live" data-playing={playing ? "" : undefined}>
+    <div
+      ref={frameRef}
+      className="plate-live"
+      data-suzuri-live-photo=""
+      data-cover-url={url || undefined}
+      data-video-url={videoUrl || undefined}
+      data-playing={playing ? "true" : undefined}
+      style={placeholderBgStyle(placeholderUrl)}
+    >
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={url} alt={alt ?? ""} width={width} height={height} draggable={false} />
-      <video ref={video} className="yz-live-clip" src={videoUrl} muted playsInline preload="none" style={{ opacity: Number(playing) }} aria-hidden="true" />
-      <button
-        ref={badge}
-        type="button"
-        className="yz-live-badge"
-        aria-label={t.hold}
-        title={t.hold}
-        onClick={() => (player.current?.isPlaying() ? player.current.stop() : player.current?.play())}
-      >
-        {failed ? t.unavailable : playing ? t.playing : `◉ ${t.live}`}
-      </button>
-      <button
-        type="button"
-        className="plate-live-download"
-        aria-label={saving === "failed" ? t.downloadFailed : t.download}
-        title={saving === "failed" ? t.downloadFailed : saving === "busy" ? t.downloading : t.download}
-        data-state={saving}
-        onClick={download}
-      >
-        <Download size={14} aria-hidden="true" />
-      </button>
-    </span>
+      <img
+        className="plate-live-cover"
+        src={url || undefined}
+        alt={alt ?? ""}
+        width={width}
+        height={height}
+        draggable={false}
+      />
+      {videoUrl && (
+        <>
+          <video
+            ref={videoRef}
+            className="plate-live-clip"
+            src={videoUrl}
+            muted={muted}
+            playsInline
+            preload="metadata"
+            aria-hidden="true"
+            style={{ opacity: playing ? 1 : 0 }}
+          />
+          <button
+            ref={badgeRef}
+            type="button"
+            className="plate-live-badge"
+            data-live-photo-control="true"
+            aria-label={failed ? t.unavailable : playing ? t.playing : t.hold}
+            title={failed ? t.unavailable : t.hold}
+            aria-pressed={playing}
+            onClick={(event) => {
+              event.stopPropagation();
+              const player = playerRef.current;
+              if (!player) return;
+              if (player.isPlaying()) player.stop();
+              else player.play();
+            }}
+          >
+            <CircleDot size={12} aria-hidden="true" />
+            <span>{failed ? t.unavailable : playing ? t.playing : t.live}</span>
+          </button>
+          <div className="plate-live-actions" data-state={saving}>
+            <button
+              type="button"
+              className="plate-live-btn plate-live-mute"
+              data-live-photo-control="true"
+              aria-label={muted ? t.unmute : t.mute}
+              title={muted ? t.unmute : t.mute}
+              aria-pressed={!muted}
+              data-muted={muted ? "true" : "false"}
+              onClick={(event) => {
+                event.stopPropagation();
+                playerRef.current?.toggleMuted();
+              }}
+            >
+              {muted ? <VolumeX size={13} aria-hidden="true" /> : <Volume2 size={13} aria-hidden="true" />}
+            </button>
+            <button
+              type="button"
+              className="plate-live-btn plate-live-download"
+              data-live-photo-control="true"
+              aria-label={saving === "failed" ? t.downloadFailed : t.download}
+              title={saving === "failed" ? t.downloadFailed : saving === "busy" ? t.downloading : t.download}
+              data-state={saving}
+              onClick={(event) => {
+                event.stopPropagation();
+                void download();
+              }}
+            >
+              <Download size={13} aria-hidden="true" />
+            </button>
+          </div>
+        </>
+      )}
+    </div>
   );
 }

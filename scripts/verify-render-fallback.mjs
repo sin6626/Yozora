@@ -34,14 +34,19 @@ const LivePhoto = ({ videoUrl }) => {
   if (typeof window !== 'undefined' && window.__clientBoom) throw new Error('client boom')
   return h('span', { 'data-live': videoUrl })
 }
-const plate = (codeFrame) => load('plate-content.tsx', {
+const plate = (codeBlock) => load('plate-content.tsx', {
   '@suzuri/editor/schema': schema,
   '@suzuri/editor/static': staticEntry,
   '../lib/i18n/server': i18nServer(ts),
-  './code-frame': { default: codeFrame, canHighlight: () => false, highlight: async () => '' },
-  './image-lightbox': { default: ({ children }) => h('div', null, children) },
-  './render-fallback': { default: RenderFallback },
+  './code-frame': { default: codeBlock, PlateCodeBlock: codeBlock, canHighlight: () => false, highlight: async () => '' },
+  './plate-embed': { PlateEmbed: ({ url }) => h('a', { href: url }, url) },
+  './plate-interactions': {
+    default: ({ children, variant }) => h('div', { className: 'article-plate', 'data-variant': variant }, children),
+    PlateGallery: () => null,
+  },
   './plate-live-photo': { default: LivePhoto },
+  './plate-mermaid': { default: ({ code }) => h('pre', null, code) },
+  './render-fallback': { default: RenderFallback },
 }).default
 
 const envelope = JSON.stringify(schema.createEnvelope({ children: [

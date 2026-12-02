@@ -1,0 +1,83 @@
+import { getLinkCardHostname, parseEmbedUrl } from "@suzuri/editor/schema";
+import type { SuzuriStaticEmbedContext } from "@suzuri/editor/static";
+import { TweetEmbed } from "./tweet";
+
+const TWEET_URL_RE =
+  /^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/(?:[^/]+|i\/web)\/status\/(\d+)(?:[/?#]|$)/;
+
+const PROVIDER_LABELS: Record<string, string> = {
+  bilibili: "Bilibili",
+  codesandbox: "CodeSandbox",
+  generic: "Embed",
+  gist: "GitHub Gist",
+  tweet: "Post on X",
+  youtube: "YouTube",
+};
+
+export function parseTweetId(url: string): string | null {
+  return TWEET_URL_RE.exec(url)?.[1] ?? null;
+}
+
+/**
+ * Neutral Yozora embed hook for @suzuri/editor's `renderEmbed`:
+ * - Uses Yozora's `TweetEmbed` (react-tweet) when `provider === 'tweet'` and a Tweet ID parses cleanly.
+ * - Uses Suzuri's strict allowlist sandboxed iframe for YouTube/Bilibili/CodeSandbox, and a neutral link card otherwise.
+ */
+export function PlateEmbed({ provider, sourceUrl, url }: SuzuriStaticEmbedContext) {
+  const href = sourceUrl ?? url;
+  if (provider === "tweet" && parseTweetId(href)) {
+    return <TweetEmbed url={href} />;
+  }
+
+  const parsed = parseEmbedUrl(href);
+  const host = getLinkCardHostname(href);
+  const isXHost = host === "x.com" || host === "twitter.com" || host === "mobile.twitter.com";
+  const effectiveProvider = parsed && parsed.provider !== "generic" ? parsed.provider : isXHost ? "tweet" : provider;
+  const label = PROVIDER_LABELS[effectiveProvider] ?? "Embed";
+
+  if (
+    parsed?.embedUrl &&
+    (effectiveProvider === "youtube" ||
+      effectiveProvider === "bilibili" ||
+      effectiveProvider === "codesandbox")
+  ) {
+    return (
+      <div className="overflow-hidden rounded-lg border border-border bg-card/40">
+        <div
+          className="relative w-full bg-black/5 dark:bg-white/5"
+          style={{ aspectRatio: parsed.defaultAspectRatio }}
+        >
+          <iframe
+            src={parsed.embedUrl}
+            title={`${label} embed`}
+            loading="lazy"
+            sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
+            allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            allowFullScreen
+            className="absolute inset-0 size-full border-0"
+          />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card/40 px-4 py-3 text-inherit no-underline transition-colors hover:bg-muted/40"
+    >
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex items-center gap-2">
+          <span className="inline-flex shrink-0 items-center rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground uppercase">
+            {label}
+          </span>
+          <span className="truncate text-xs text-muted-foreground">{host}</span>
+        </div>
+        <div className="truncate text-sm font-medium text-foreground">{href}</div>
+      </div>
+      <span className="shrink-0 text-xs text-(--suzuri-link)">Open ↗</span>
+    </a>
+  );
+}

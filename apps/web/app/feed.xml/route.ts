@@ -1,11 +1,11 @@
 import { getFeedItems, getSiteSettings } from "@/lib/blog-data";
-import { cdata, escapeXml as escape, markdownToFeedHtml } from "@/lib/feed";
+import { cdata, escapeXml as escape, feedItemToHtml } from "@/lib/feed";
 
 // RSS 2.0：最新 10 条文章与手记，带描述（摘要）和 content:encoded 全文 HTML。只有中文版。
 export async function GET() {
   const [{ siteUrl: site, name: siteName, description: siteDescription }, items] = await Promise.all([getSiteSettings(), getFeedItems()]);
   const link = (...segments: string[]) => `${site}/${segments.map(encodeURIComponent).join("/")}`;
-  const bodies = await Promise.all(items.map((item) => markdownToFeedHtml(item.text, link(...item.path))));
+  const bodies = await Promise.all(items.map((item) => feedItemToHtml(item, link(...item.path))));
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/">

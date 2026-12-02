@@ -55,6 +55,26 @@ assert.equal(excerpt('~~删掉~~的字'), '删掉的字')
 assert.equal(excerpt('++塞翁失马，焉知非福++'), '塞翁失马，焉知非福')
 assert.equal(excerpt('学 C++ 时写 a++ 就好'), '学 C++ 时写 a++ 就好')
 assert.equal(excerpt(null), '')
+// Suzuri / Plate FM-1 清理：私密 authorNote 彻底剥离，spoiler 屏蔽，MDX/HTML 包装标签去掉且保留正文
+const suzuriProjected = [
+  '<toc />',
+  '前文 <authorNote content="PRIVATE_NOTE_123" /> 中段 <authorNote>PRIVATE_BLOCK_456</authorNote>',
+  '带尖括号 <authorNote content="a > b secret" /> 与转义 <authorNote content="x \\" > y secret2" />',
+  '剧透 <spoiler>SECRET_SPOILER_789</spoiler> 结束',
+  '<callout icon="✨" variant="tip">提示正文</callout>',
+  '<span style="color: #4b85e8;">彩色字</span> <ruby ruby="すずり">硯</ruby> <tag value="design" /> <date value="2026-12-03" />',
+  '<details><summary>折叠标题</summary>折叠正文</details>',
+].join('\n')
+const cleanedExcerpt = excerpt(suzuriProjected, 300)
+assert.equal(cleanedExcerpt.includes('PRIVATE_NOTE_123'), false, 'authorNote 属性不得漏进摘录')
+assert.equal(cleanedExcerpt.includes('PRIVATE_BLOCK_456'), false, 'authorNote 块体不得漏进摘录')
+assert.equal(cleanedExcerpt.includes('secret'), false, 'authorNote 属性内的 > 不得截断剥离导致尾段泄露')
+assert.equal(cleanedExcerpt.includes('b secret'), false, 'authorNote 属性内的 > 之后内容不得漏进摘录')
+assert.equal(cleanedExcerpt.includes('secret2'), false, 'authorNote 属性内含转义引号与 > 不得泄露')
+assert.equal(cleanedExcerpt.includes('SECRET_SPOILER_789'), false, 'spoiler 明文不得漏进摘录')
+assert.ok(cleanedExcerpt.includes('■■■'), 'spoiler 替换为遮罩符')
+assert.doesNotMatch(cleanedExcerpt, /<(?:authorNote|spoiler|callout|span|details|summary|ruby|tag|date|toc)\b/i, `残余 MDX/HTML 标签应清理干净：${cleanedExcerpt}`)
+assert.ok(cleanedExcerpt.includes('提示正文') && cleanedExcerpt.includes('彩色字') && cleanedExcerpt.includes('硯') && cleanedExcerpt.includes('折叠标题') && cleanedExcerpt.includes('折叠正文'))
 // 列表信息行的阅读时长：按纯文本约 400 字一分钟，至少 1 分钟（代码块、链接地址不算字数）
 assert.equal(readingMinutes('哈'), 1)
 assert.equal(readingMinutes(null), 1)

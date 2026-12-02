@@ -311,14 +311,18 @@ export async function getFeedItems() {
   cacheLife({ stale: 60, revalidate: 300, expire: 300 });
   cacheTag("blog:posts", "blog:notes", "blog:categories", "blog:ai");
   const [posts, notes] = await Promise.all([
-    getApiClient().post.getList(1, 10, { select: ["title", "summary", "text", "created", "categoryId", "slug"], sortBy: "created", sortOrder: -1 }),
+    getApiClient().post.getList(1, 10, { select: ["title", "summary", "text", "contentFormat", "content", "created", "categoryId", "slug"], sortBy: "created", sortOrder: -1 }),
     getApiClient().note.getList(1, 10),
   ]);
+  const plateFields = (doc: { contentFormat?: string; content?: string }) =>
+    doc.contentFormat === "plate" && typeof doc.content === "string"
+      ? { contentFormat: "plate" as const, content: doc.content }
+      : { contentFormat: doc.contentFormat };
   const items = [
     ...posts.data.flatMap((post) => post.category
-      ? [{ id: post.id, summary: post.summary, text: post.text, title: post.title, path: ["posts", post.category.slug, post.slug], created: post.created, category: post.category.name }]
+      ? [{ id: post.id, summary: post.summary, text: post.text, ...plateFields(post), title: post.title, path: ["posts", post.category.slug, post.slug], created: post.created, category: post.category.name }]
       : []),
-    ...notes.data.filter((note) => !isLocked(note)).map((note) => ({ id: note.id, summary: null, text: note.text, title: note.title, path: ["notes", String(note.nid)], created: note.created, category: "手记" })),
+    ...notes.data.filter((note) => !isLocked(note)).map((note) => ({ id: note.id, summary: null, text: note.text, ...plateFields(note), title: note.title, path: ["notes", String(note.nid)], created: note.created, category: "手记" })),
   ].sort((a, b) => Date.parse(b.created) - Date.parse(a.created)).slice(0, 10);
   return Promise.all(items.map(async ({ id, summary, text, ...item }) => ({
     ...item,

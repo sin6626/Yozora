@@ -1,176 +1,303 @@
-/* Plate 正文（plate-content.tsx）。外层是 .article-body，所以标题字号、链接、引用、表格、行内代码、代码框都沿用 Markdown 正文；
-   这里只做三件事：把 Suzuri 的 --suzuri-* 变量接到站点变量上（深浅主题、三套配色跟着 light-dark() 走），
-   把 Suzuri 自带的块间距、引用竖线、斜体等和站点不一样的地方压回站点的样子，以及提示框、图片、实况图的站点样式。
-   Suzuri 的工具类在 @layer utilities 里，这里的规则不在层里，同样的属性总是这里赢。 */
-.article-plate .suzuri-root {
-  --suzuri-background: var(--background);
-  --suzuri-foreground: var(--foreground);
-  --suzuri-card: var(--surface);
-  --suzuri-card-foreground: var(--foreground);
-  --suzuri-popover: var(--surface);
-  --suzuri-popover-foreground: var(--foreground);
-  --suzuri-primary: var(--primary);
-  --suzuri-primary-foreground: var(--primary-foreground);
-  --suzuri-secondary: var(--muted);
-  --suzuri-secondary-foreground: var(--foreground);
-  --suzuri-muted: var(--muted);
-  --suzuri-muted-foreground: var(--muted-foreground);
-  --suzuri-accent: var(--primary-soft);
-  --suzuri-accent-foreground: var(--foreground);
-  --suzuri-border: var(--border);
-  --suzuri-input: var(--border-strong);
-  --suzuri-ring: var(--ring);
-  --suzuri-editor-primary: var(--primary);
-  --suzuri-destructive: var(--danger);
-  --suzuri-font-serif: var(--font-serif);
-  --suzuri-font-mono: var(--font-mono);
-  background: transparent;
-  color: inherit;
-  font-family: inherit;
-  font-size: inherit;
-  line-height: inherit;
-  cursor: auto;
-  overflow: visible;
-}
+@import "../../../shared/suzuri-theme.css";
 
-.article-plate .suzuri-root :is(h1, h2, h3, h4, h5, h6) {
-  font-family: inherit;
+/* Align Plate prose cleanly to --article-max-width (matching .article-rich,
+   .article-body, and .post-detail-title) on a transparent starry surface.
+   Decoupled from .article-body so Markdown table/blockquote overrides never
+   interfere with Suzuri's native layout and restrained neutral palette. */
+.article-plate {
+  max-width: var(--article-max-width);
   letter-spacing: normal;
-  padding-bottom: 0;
+  overflow-wrap: break-word;
 }
 
-/* 块间距和 Markdown 正文一样：段与段 1.1em，同一个列表里的项 0.35em */
-.article-plate .suzuri-root > * {
-  margin-block: 0;
-  padding-block: 0;
-}
-.article-plate .suzuri-root > * + * {
-  margin-top: 1.1em;
-}
-.article-plate .suzuri-root > :is(h1, h2, h3, h4, h5, h6) {
-  margin-top: 2em;
-}
-.article-plate .suzuri-root > :first-child {
-  margin-top: 0;
-}
-.article-plate .suzuri-root > .editor-paragraph:has(> :is(ul, ol)) + .editor-paragraph:has(> :is(ul, ol)) {
-  margin-top: 0.35em;
-}
-.article-plate .editor-paragraph > :is(ul, ol) {
-  padding-left: 0;
-}
-
-/* 引用：和 Markdown 一样是强调色淡底，不要 Suzuri 的竖线和斜体 */
-.article-plate blockquote {
-  border: 0;
-  font-style: normal;
-}
-
-/* 表格：Markdown 正文把 table 设成 display: block 再横向滚动，Suzuri 的表格自己有横向滚动的外层，而且 table 上带 height: 1px（靠单元格撑开），
-   按 block 显示会被压成 1px 高、整张表看不见；这里还原成真正的表格 */
-.article-plate .editor-table table {
-  display: table;
-  overflow: visible;
-  height: auto;
-  margin-inline-start: 0;
-}
-/* Suzuri 给表格外层留了上下内边距，单元格的边框画在它里面；去掉会多出一截竖向滚动条 */
-.article-plate .suzuri-root > .editor-table {
-  padding-block: 1rem;
-}
-/* 单元格的内边距和边框由 Suzuri 的内层画（颜色已接到站点变量），不要再叠一层 Markdown 表格的，否则超出固定列宽、出现滚动条 */
-.article-plate .editor-table :is(td, th) {
-  padding: 0;
-  border: 0;
-}
-
-.article-plate .editor-equation > div {
-  padding-inline: 0;
-}
-
-/* 图片：点开放大；调过宽度的由外层按百分比限宽，高图同样不超过一屏 */
-.article-plate .plate-zoom {
-  display: block;
-  padding: 0;
-  border: 0;
-  background: none;
-  cursor: zoom-in;
+.article-plate .suzuri-root {
+  background: transparent;
   max-width: 100%;
-  margin-inline: auto;
-}
-.article-plate .plate-zoom:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-  border-radius: var(--radius-sm);
-}
-.article-plate figure figcaption {
-  color: var(--muted-foreground);
-  font-size: var(--text-sm);
 }
 
-/* 提示框：note/info 强调色，tip/success 绿，warning/important 月光色，caution/danger/error 红 */
-.article-plate .plate-callout {
-  --tone: var(--primary);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid color-mix(in srgb, var(--tone) 30%, transparent);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--tone) 7%, transparent);
+/* Keep heading and footnote anchor jumps clear of the floating site header */
+.article-plate :is(.suzuri-fn-def, .suzuri-fn-ref-sup, h1, h2, h3, h4) {
+  scroll-margin-top: calc(var(--header-height, 4.25rem) + 1rem);
 }
-.article-plate .plate-callout:is([data-tone="tip"], [data-tone="success"]) { --tone: var(--success); }
-.article-plate .plate-callout:is([data-tone="warning"], [data-tone="important"]) { --tone: var(--moonlight); }
-.article-plate .plate-callout:is([data-tone="caution"], [data-tone="danger"], [data-tone="error"]) { --tone: var(--danger); }
-.article-plate .plate-callout-heading {
+
+/* Note (手记) serif typography with sans-serif bold emphasis */
+.article-plate[data-variant="note"] .suzuri-root {
+  --suzuri-font-serif: var(--font-serif);
+}
+
+.article-plate[data-variant="note"] strong {
+  font-family: var(--suzuri-font-sans);
+}
+
+/* Shiki code blocks styled identically to Suzuri's compact code block chrome */
+.article-plate .plate-code-frame {
+  overflow: hidden;
+  border: 1px solid var(--suzuri-code-border);
+  border-radius: 0.5rem;
+  background: var(--suzuri-code-bg);
+}
+
+.article-plate .plate-code-header {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  color: var(--tone);
-  font-size: var(--text-sm);
+  justify-content: space-between;
+  gap: 0.5rem;
+  height: 2.25rem;
+  padding: 0 0.5rem 0 0.75rem;
+  border-bottom: 1px solid var(--suzuri-code-border);
+  background: var(--suzuri-code-header-bg);
+  color: var(--suzuri-muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+  user-select: none;
 }
 
-/* 调过宽度的图片、实况图铺满作者定的宽度（和编辑器里一样）；没调过的按原尺寸居中，高图都不超过一屏 */
-.article-plate figure > div[style*="width"] :is(.plate-zoom, .plate-live),
-.article-plate figure > div[style*="width"] :is(.plate-zoom, .plate-live) > img {
-  width: 100%;
+.article-plate .plate-code-copy {
+  display: inline-grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: var(--suzuri-muted-foreground);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
 }
-.article-plate :is(.plate-zoom, .plate-live) > img {
+
+.article-plate .plate-code-copy:hover {
+  background: var(--suzuri-accent);
+  color: var(--suzuri-foreground);
+}
+
+.article-plate .plate-code-copy:focus-visible {
+  outline: 2px solid var(--suzuri-ring);
+  outline-offset: 1px;
+}
+
+.article-plate .plate-code-body pre {
+  margin: 0;
+  padding: 0.875rem 1rem;
+  overflow-x: auto;
+  background: transparent;
+  font-family: var(--suzuri-font-mono);
+  font-size: 0.875rem;
+  line-height: 1.5rem;
+  tab-size: 2;
+}
+
+.article-plate .plate-code-body .shiki,
+.article-plate .plate-code-body .shiki span {
+  color: light-dark(var(--shiki-light), var(--shiki-dark));
+  background: transparent;
+}
+
+/* Mermaid diagrams rendered inside the neutral code frame */
+.article-plate .plate-mermaid-body {
+  padding: 1rem 1.25rem;
+  overflow-x: auto;
+}
+
+.article-plate .suzuri-mermaid-svg {
+  display: flex;
+  justify-content: center;
+}
+
+.article-plate .suzuri-mermaid-svg svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.article-plate .plate-mermaid-fallback pre {
+  margin: 0;
+  overflow-x: auto;
+  font-family: var(--suzuri-font-mono);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.article-plate .plate-mermaid-error {
+  margin: 0 0 0.5rem;
+  font-size: 0.75rem;
+  color: var(--suzuri-destructive);
+}
+
+/* Single image lightbox trigger & ThumbHash frame */
+.article-plate .plate-image-btn {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.article-plate .plate-image-frame {
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.article-plate .plate-image {
+  display: block;
+  width: 100%;
+  max-width: 100%;
   height: auto;
   max-height: min(70vh, 42rem);
   object-fit: contain;
+  border-radius: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--suzuri-border) 60%, transparent);
 }
 
-/* 实况图：沿用 @yozora/live-photo 的 yz-live-* 外观，右下角加下载按钮 */
-.article-plate .plate-live {
-  display: block;
-  width: fit-content;
-  max-width: 100%;
-  margin-inline: auto;
+.article-plate .plate-zoom:focus-visible {
+  outline: 2px solid var(--suzuri-ring);
+  outline-offset: 2px;
+  border-radius: 0.5rem;
 }
-.article-plate .plate-live > img {
-  border-radius: 0;
-}
-.article-plate .plate-live-download {
+
+/* Gallery carousel prev/next navigation buttons */
+.article-plate .plate-gallery-nav {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
-  display: grid;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: var(--radius-full);
-  background: rgb(0 0 0 / 0.55);
-  color: white;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 1px solid var(--suzuri-border);
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--suzuri-popover) 90%, transparent);
+  color: var(--suzuri-foreground);
+  backdrop-filter: blur(8px);
   cursor: pointer;
-  opacity: 0;
-  transition: opacity var(--duration-fast, 0.15s);
+  transition: background-color 150ms ease, opacity 150ms ease;
 }
-.article-plate .plate-live:is(:hover, :focus-within) .plate-live-download,
-.article-plate .plate-live-download[data-state="failed"] {
+
+.article-plate .plate-gallery-nav:hover {
+  background: var(--suzuri-accent);
+}
+
+.article-plate .plate-gallery-nav:focus-visible {
+  outline: 2px solid var(--suzuri-ring);
+  outline-offset: 2px;
+}
+
+.article-plate .plate-gallery-prev {
+  left: 0.5rem;
+}
+
+.article-plate .plate-gallery-next {
+  right: 0.5rem;
+}
+
+/* Live Photo player controls (hold 250ms or click LIVE, mute/unmute, download Motion Photo) */
+.article-plate .plate-live {
+  position: relative;
+  display: block;
+  max-width: 100%;
+  min-width: 92px;
+  overflow: hidden;
+  border-radius: 0.5rem;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.article-plate .plate-live-cover {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: min(70vh, 42rem);
+  object-fit: cover;
+}
+
+.article-plate .plate-live-clip {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+
+.article-plate .plate-live-badge {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.5rem;
+  border: 0;
+  border-radius: 9999px;
+  background: rgb(0 0 0 / 0.6);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.article-plate .plate-live-badge:hover {
+  background: rgb(0 0 0 / 0.78);
+}
+
+.article-plate .plate-live-actions {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.article-plate .plate-live-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: rgb(0 0 0 / 0.6);
+  color: #ffffff;
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.article-plate .plate-live-btn:hover {
+  background: rgb(0 0 0 / 0.78);
+}
+
+.article-plate .plate-live-btn:focus-visible,
+.article-plate .plate-live-badge:focus-visible {
+  outline: 2px solid var(--suzuri-ring);
+  outline-offset: 2px;
+}
+
+.article-plate .plate-live:is(:hover, :focus-within, [data-playing="true"]) .plate-live-actions,
+.article-plate .plate-live-actions[data-state="failed"] {
   opacity: 1;
 }
+
 .article-plate .plate-live-download[data-state="busy"] {
   cursor: progress;
 }
+
 @media (hover: none) {
-  .article-plate .plate-live-download { opacity: 1; }
+  .article-plate .plate-live-actions {
+    opacity: 1;
+  }
 }

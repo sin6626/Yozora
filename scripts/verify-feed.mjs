@@ -3,16 +3,29 @@ import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 
-// RSS 全文（apps/web/lib/feed.ts）：Markdown 转 HTML、危险内容去掉、相对地址补全、CDATA 里的 ]]> 安全拆开、XML 非法字符去掉。
-const require = createRequire(new URL('../apps/web/package.json', import.meta.url))
+// RSS 全文（apps/web/lib/feed.ts）：Markdown 与 Plate 转 HTML、危险内容去掉、authorNote/spoiler 清理、
+// 相对地址补全、CDATA 里的 ]]> 安全拆开、XML 非法字符去掉。
+const webPkg = new URL('../apps/web/package.json', import.meta.url)
+const require = createRequire(webPkg)
 const ts = require('typescript')
-const code = ts.transpileModule(readFileSync(new URL('../apps/web/lib/feed.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+const dist = new URL('../apps/web/node_modules/@suzuri/editor/dist/', import.meta.url)
+const suzuriSchema = await import(new URL('schema/index.js', dist))
+const suzuriStatic = await import(new URL('static/index.js', dist))
+
+const code = ts.transpileModule(readFileSync(new URL('../apps/web/lib/feed.ts', import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText
 const module = { exports: {} }
-vm.runInNewContext(code, { module, exports: module.exports, require, URL })
-const { markdownToFeedHtml, cdata, escapeXml } = module.exports
+const dynamicModules = {
+  '@suzuri/editor/schema': suzuriSchema,
+  '@suzuri/editor/static': suzuriStatic,
+}
+const vmRequire = (id) => (id in dynamicModules ? dynamicModules[id] : require(id))
+vm.runInNewContext(code, { module, exports: module.exports, require: vmRequire, URL })
+const { markdownToFeedHtml, plateToFeedHtml, feedItemToHtml, cdata, escapeXml } = module.exports
 
 const link = 'https://example.test/posts/tech/hello'
-const { createEnvelope, toMarkdown } = await import('../apps/core/node_modules/@suzuri/editor/dist/schema/index.js')
+const { createEnvelope, toMarkdown } = suzuriSchema
 const projection = toMarkdown(createEnvelope({ children: [{
   type: 'image', url: '/media/cover.jpg', alt: '封面', width: '60%', naturalWidth: 640, children: [{ text: '' }],
 }] }))
@@ -20,6 +33,103 @@ assert.ok(projection.ok)
 const feedImage = await markdownToFeedHtml(projection.markdown, link)
 assert.match(feedImage, /<img [^>]*src="https:\/\/example\.test\/media\/cover\.jpg"/)
 assert.doesNotMatch(feedImage, /naturalWidth|&lt;img/i)
+
+// Plate RSS 渲染：authorNote 彻底剥离、spoiler 遮罩、相对地址补全、零原始 MDX/span style/script/iframe 泄露
+const plateEnvelope = createEnvelope({
+  children: [
+    { type: 'heading', level: 2, children: [{ text: 'Plate 章节' }] },
+    {
+      type: 'paragraph',
+      children: [
+        { text: '公开内容 ' },
+        { text: '着色字', color: '#4b85e8' },
+        { text: ' 与 ' },
+        { text: 'RSS_SECRET_SPOILER', spoiler: true },
+        { type: 'authorNote', content: 'RSS_PRIVATE_AUTHOR_NOTE', children: [{ text: '' }] },
+        { text: ' ' },
+        { type: 'link', url: '/notes/42?a=1&b=2', children: [{ text: '手记链接' }] },
+      ],
+    },
+    {
+      type: 'callout',
+      variant: 'tip',
+      icon: '✨',
+      children: [{ type: 'paragraph', children: [{ text: '提示框里的文字' }] }],
+    },
+    { type: 'image', url: '/media/plate-cover.jpg?a=1&b=2', alt: '封面图', children: [{ text: '' }] },
+    {
+      type: 'gallery',
+      layout: 'grid',
+      columns: 2,
+      items: [{ url: '/media/g1.jpg', alt: '画廊图', caption: '图注' }],
+      children: [{ text: '' }],
+    },
+    { type: 'livePhoto', url: '/media/live.jpg', videoUrl: '/media/live.mp4', alt: '实况', children: [{ text: '' }] },
+    { type: 'equation', latex: 'E = mc^2', children: [{ text: '' }] },
+    { type: 'mediaEmbed', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', children: [{ text: '' }] },
+  ],
+})
+const plateHtml = await feedItemToHtml(
+  { contentFormat: 'plate', content: JSON.stringify(plateEnvelope), text: 'fallback text' },
+  link,
+)
+assert.ok(plateHtml.includes('Plate 章节') && plateHtml.includes('公开内容') && plateHtml.includes('提示框里的文字'))
+assert.equal(plateHtml.includes('RSS_PRIVATE_AUTHOR_NOTE'), false, 'Plate RSS 不得泄露 authorNote')
+assert.equal(plateHtml.includes('RSS_SECRET_SPOILER'), false, 'Plate RSS 不得泄露 spoiler 明文')
+assert.ok(plateHtml.includes('■■■'), 'Plate RSS 的 spoiler 应被遮罩')
+assert.doesNotMatch(plateHtml, /<(?:authorNote|spoiler|callout)\b|<span\s+style=/i, `Plate RSS 不得出现原始 MDX/内联样式标签：${plateHtml}`)
+assert.ok(plateHtml.includes('src="https://example.test/media/plate-cover.jpg?a=1&amp;b=2"'), `Plate RSS 单图相对地址补全且 query 仅转义一次：${plateHtml}`)
+assert.ok(plateHtml.includes('src="https://example.test/media/g1.jpg"'), 'Plate RSS 画廊相对地址补全')
+assert.ok(plateHtml.includes('href="https://example.test/media/live.mp4"'), 'Plate RSS 实况图短片相对地址补全')
+assert.ok(plateHtml.includes('href="https://example.test/notes/42?a=1&amp;b=2"'), `Plate RSS 相对链接补全且 query 仅转义一次：${plateHtml}`)
+assert.equal(plateHtml.includes('&amp;amp;'), false, `Plate RSS 不得二次转义 &amp;：${plateHtml}`)
+assert.ok(!/<script|<iframe/i.test(plateHtml), 'Plate RSS 不得输出 script/iframe')
+
+// 损坏或缺失的 Plate 信封失败关闭为原文链接，绝不回退渲染未受信任的 item.text（哪怕伪装在代码块里也不泄露 authorNote / spoiler）
+const untrustedPlateText = [
+  '```md',
+  '<authorNote content="CODEBLOCK_SECRET" />',
+  '<spoiler>CODEBLOCK_SPOILER</spoiler>',
+  '```',
+  '可见 <authorNote content="a > b FALLBACK_SECRET" /> 与 <spoiler>FALLBACK_SPOILER</spoiler>',
+].join('\n')
+const brokenPlateDirect = await plateToFeedHtml('{broken', link)
+assert.equal(brokenPlateDirect, `<p><a href="${link}">${link}</a></p>`, '损坏 Plate 信封应失败关闭为原文链接')
+const brokenPlateFeed = await feedItemToHtml(
+  { contentFormat: 'plate', content: '{broken', text: untrustedPlateText },
+  link,
+)
+assert.equal(brokenPlateFeed, `<p><a href="${link}">${link}</a></p>`, '损坏 Plate 条目应失败关闭为原文链接')
+for (const secret of ['CODEBLOCK_SECRET', 'CODEBLOCK_SPOILER', 'FALLBACK_SECRET', 'FALLBACK_SPOILER']) {
+  assert.equal(brokenPlateFeed.includes(secret), false, `损坏 Plate 条目不得泄露 ${secret}`)
+}
+const linkWithQuery = 'https://example.test/posts/tech/hello?a=1&b=2'
+const escapedQueryLink = 'https://example.test/posts/tech/hello?a=1&amp;b=2'
+for (const missingContent of [undefined, '', '   ']) {
+  const missingPlateFeed = await feedItemToHtml(
+    { contentFormat: 'plate', content: missingContent, text: untrustedPlateText },
+    linkWithQuery,
+  )
+  assert.equal(
+    missingPlateFeed,
+    `<p><a href="${escapedQueryLink}">${escapedQueryLink}</a></p>`,
+    '缺失/空白 Plate 内容应失败关闭为单次转义的原文链接',
+  )
+  assert.equal(missingPlateFeed.includes('&amp;amp;'), false, '失败关闭链接不得二次转义 &amp;')
+  for (const secret of ['CODEBLOCK_SECRET', 'CODEBLOCK_SPOILER', 'FALLBACK_SECRET', 'FALLBACK_SPOILER']) {
+    assert.equal(missingPlateFeed.includes(secret), false, `缺失 Plate 条目不得泄露 ${secret}`)
+  }
+}
+assert.equal(await plateToFeedHtml('{broken', 'javascript:alert(1)'), '', '非法协议的失败关闭链接应被丢弃')
+
+// 普通/历史 Markdown 条目里残留的 authorNote 与 spoiler 同样被清理
+const legacyMdHtml = await feedItemToHtml(
+  { contentFormat: 'markdown', text: '公开 <authorNote content="x > y LEGACY_NOTE" /> <spoiler>LEGACY_SP</spoiler>' },
+  link,
+)
+assert.equal(legacyMdHtml.includes('LEGACY_NOTE'), false, '历史 Markdown 条目不得泄露 authorNote')
+assert.equal(legacyMdHtml.includes('LEGACY_SP'), false, '历史 Markdown 条目不得泄露 spoiler 明文')
+assert.ok(legacyMdHtml.includes('■■■'), '历史 Markdown 条目 spoiler 应被遮罩')
 
 const html = await markdownToFeedHtml([
   '## 标题', '', '**粗体** 与 `code`', '', '| A | B |', '| - | - |', '| 1 | 2 |', '',

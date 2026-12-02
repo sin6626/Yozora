@@ -9,7 +9,7 @@ import "./article-toc.css";
 // 直接读 DOM 可以保证锚点与正文一致，不必在这里重复实现两套 slug 规则。
 type Entry = { id: string; text: string; level: number };
 
-const headingSelector = ".article-rich :is(h1, h2, h3, h4), .article-body :is(h1, h2, h3, h4)";
+const headingSelector = ".article-rich :is(h1, h2, h3, h4), .article-body :is(h1, h2, h3, h4), .article-plate :is(h1, h2, h3, h4)";
 // 滚动到距视口顶部这么近时，视为进入该章节。
 const activeOffset = 120;
 
@@ -69,6 +69,14 @@ function jump(event: MouseEvent<HTMLAnchorElement>, id: string) {
   const heading = document.getElementById(id);
   if (!heading || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
+  // 如果标题在折叠的 <details> 里，先逐层展开再滚动，确保目录项可达
+  let ancestor = heading.parentElement;
+  while (ancestor) {
+    if (ancestor.tagName === "DETAILS" && !(ancestor as HTMLDetailsElement).open) {
+      (ancestor as HTMLDetailsElement).open = true;
+    }
+    ancestor = ancestor.parentElement;
+  }
   const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
   heading.scrollIntoView({ behavior, block: "start" });
   // 带上现有的 history.state（里面有 Next 的 __NA 标记）：Next 改写过 replaceState，state 不带标记时会当成路由更新，

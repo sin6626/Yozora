@@ -28,7 +28,7 @@
     - `pnpm --filter @mx-space/core exec vitest run --config vitest.content.config.mts`
     - `pnpm typecheck:core && pnpm --filter @mx-space/core bundle`
 
-- [ ] **T03 · Phase 1b: Web `ReaderPane` Parity, FM-1 Excerpt/RSS Cleanup & De-Haklex `code-frame.tsx`**
+- [x] **T03 · Phase 1b: Web `ReaderPane` Parity, FM-1 Excerpt/RSS Cleanup & De-Haklex `code-frame.tsx`**
   - **Files**: `shared/suzuri-theme.css`, `apps/web/package.json` (`mermaid: "11.12.3"`), `apps/web/components/plate-content.tsx`, `apps/web/components/plate-content.css`, `apps/web/components/plate-interactions.tsx`, `apps/web/components/plate-live-photo.tsx`, `apps/web/components/plate-embed.tsx`, `apps/web/components/plate-mermaid.tsx`, `apps/web/components/code-frame.tsx`, `apps/web/haklex-icons.d.ts` (remove via single `rm --`), `apps/web/components/article-toc.tsx`, `apps/web/lib/excerpt.ts`, `apps/web/lib/blog-data.ts` (keep `<= 1000L`, currently 878L), `apps/web/lib/feed.ts`, `apps/web/app/feed.xml/route.ts`, `apps/web/lib/i18n/messages/{zh,en,ja}.ts`, `scripts/verify-plate-content.mjs`, `scripts/verify-feed.mjs`, `scripts/verify-render-fallback.mjs`, `scripts/e2e/plate-content.mjs`.
   - **Invariants**:
     - Neutral styling (zero `--suzuri-*` palette overrides); `.article-plate` decoupled from `.article-body`; `.article-plate` added to `article-toc.tsx` `headingSelector`.
