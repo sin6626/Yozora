@@ -356,8 +356,8 @@ importers:
         specifier: 13.2.2
         version: 13.2.2
       '@suzuri/editor':
-        specifier: file:../../vendor/suzuri-editor-0.1.0-921d360.tgz
-        version: file:vendor/suzuri-editor-0.1.0-921d360.tgz(@codemirror/language@6.12.1)(@codemirror/state@6.5.4)(@codemirror/view@6.39.11)(@date-fns/tz@1.5.0)(@excalidraw/excalidraw@0.18.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/mdast@4.0.4)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.1.0)(jszip@3.10.1)(katex@0.16.22)(micromark-util-types@2.0.3)(micromark@4.0.3(supports-color@10.2.2))(mime-types@2.1.35)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@10.2.2)(tabbable@6.4.0)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.0))(yjs@13.6.29)
+        specifier: file:../../vendor/suzuri-editor-0.1.0-3d0cc8e.tgz
+        version: file:vendor/suzuri-editor-0.1.0-3d0cc8e.tgz(@codemirror/language@6.12.1)(@codemirror/state@6.5.4)(@codemirror/view@6.39.11)(@date-fns/tz@1.5.0)(@excalidraw/excalidraw@0.18.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/mdast@4.0.4)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.1.0)(jszip@3.10.1)(katex@0.16.22)(micromark-util-types@2.0.3)(micromark@4.0.3(supports-color@10.2.2))(mime-types@2.1.35)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@10.2.2)(tabbable@6.4.0)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.0))(yjs@13.6.29)
       '@tanstack/query-async-storage-persister':
         specifier: 5.90.22
         version: 5.90.22
@@ -732,8 +732,8 @@ importers:
         specifier: 5.1.0
         version: 5.1.0(supports-color@10.2.2)
       '@suzuri/editor':
-        specifier: file:../../vendor/suzuri-editor-0.1.0-921d360.tgz
-        version: file:vendor/suzuri-editor-0.1.0-921d360.tgz(@date-fns/tz@1.5.0)(@types/mdast@4.0.4)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.1.0)(jszip@3.10.1)(katex@0.16.22)(linkedom@0.18.12)(micromark-util-types@2.0.3)(micromark@4.0.3(supports-color@10.2.2))(mime-types@3.0.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@10.2.2)(tabbable@6.4.0)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.0))
+        specifier: file:../../vendor/suzuri-editor-0.1.0-3d0cc8e.tgz
+        version: file:vendor/suzuri-editor-0.1.0-3d0cc8e.tgz(@date-fns/tz@1.5.0)(@types/mdast@4.0.4)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.1.0)(jszip@3.10.1)(katex@0.16.22)(linkedom@0.18.12)(micromark-util-types@2.0.3)(micromark@4.0.3(supports-color@10.2.2))(mime-types@3.0.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@10.2.2)(tabbable@6.4.0)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.0))
       '@typegoose/auto-increment':
         specifier: ^5.0.0
         version: 5.0.1(mongoose@9.2.3)
@@ -1057,8 +1057,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/api-client
       '@suzuri/editor':
-        specifier: file:../../vendor/suzuri-editor-0.1.0-921d360.tgz
-        version: file:vendor/suzuri-editor-0.1.0-921d360.tgz(@date-fns/tz@1.5.0)(@excalidraw/excalidraw@0.18.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/mdast@4.0.4)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.1.0)(jszip@3.10.1)(katex@0.16.22)(micromark-util-types@2.0.3)(micromark@4.0.3(supports-color@7.2.0))(mime-types@2.1.35)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@7.2.0)(tabbable@6.4.0)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.0))(yjs@13.6.29)
+        specifier: file:../../vendor/suzuri-editor-0.1.0-3d0cc8e.tgz
+        version: file:vendor/suzuri-editor-0.1.0-3d0cc8e.tgz(@date-fns/tz@1.5.0)(@excalidraw/excalidraw@0.18.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/mdast@4.0.4)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.1.0)(jszip@3.10.1)(katex@0.16.22)(micromark-util-types@2.0.3)(micromark@4.0.3(supports-color@7.2.0))(mime-types@2.1.35)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@7.2.0)(tabbable@6.4.0)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.0))(yjs@13.6.29)
       '@yozora/live-photo':
         specifier: workspace:*
         version: link:../../packages/live-photo
@@ -5578,8 +5578,8 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
-  '@suzuri/editor@file:vendor/suzuri-editor-0.1.0-921d360.tgz':
-    resolution: {integrity: sha512-y1TPsFJkFOavgDc/KBNLC97ILRrcXwwpruj+XWUWUQMTzdSy2r99RZYrYupGClsnlrr2aMvCGorM2GFieIBpQA==, tarball: file:vendor/suzuri-editor-0.1.0-921d360.tgz}
+  '@suzuri/editor@file:vendor/suzuri-editor-0.1.0-3d0cc8e.tgz':
+    resolution: {integrity: sha512-aDQzJQ4p6fA3o3eY4RE3Pyo6FSejlYSQXR3KfIunULdbVP+hn/G7cuz96nAVLVgErFRnM24PIm4TxPet8GZSlg==, tarball: file:vendor/suzuri-editor-0.1.0-3d0cc8e.tgz}
     version: 0.1.0
     engines: {node: '>=24.0.0'}
     peerDependencies:
@@ -18674,7 +18674,7 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@suzuri/editor@file:vendor/suzuri-editor-0.1.0-921d360.tgz(@codemirror/language@6.12.1)(@codemirror/state@6.5.4)(@codemirror/view@6.39.11)(@date-fns/tz@1.5.0)(@excalidraw/excalidraw@0.18.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/mdast@4.0.4)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.1.0)(jszip@3.10.1)(katex@0.16.22)(micromark-util-types@2.0.3)(micromark@4.0.3(supports-color@10.2.2))(mime-types@2.1.35)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@10.2.2)(tabbable@6.4.0)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.0))(yjs@13.6.29)':
+  '@suzuri/editor@file:vendor/suzuri-editor-0.1.0-3d0cc8e.tgz(@codemirror/language@6.12.1)(@codemirror/state@6.5.4)(@codemirror/view@6.39.11)(@date-fns/tz@1.5.0)(@excalidraw/excalidraw@0.18.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/mdast@4.0.4)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.1.0)(jszip@3.10.1)(katex@0.16.22)(micromark-util-types@2.0.3)(micromark@4.0.3(supports-color@10.2.2))(mime-types@2.1.35)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@10.2.2)(tabbable@6.4.0)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.0))(yjs@13.6.29)':
     dependencies:
       '@ariakit/react': 0.4.44(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@base-ui/react': 1.9.0(@date-fns/tz@1.5.0)(@types/react@19.3.0)(date-fns@4.1.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -18737,7 +18737,7 @@ snapshots:
       - xmlbuilder2
       - yjs
 
-  '@suzuri/editor@file:vendor/suzuri-editor-0.1.0-921d360.tgz(@date-fns/tz@1.5.0)(@excalidraw/excalidraw@0.18.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/mdast@4.0.4)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.1.0)(jszip@3.10.1)(katex@0.16.22)(micromark-util-types@2.0.3)(micromark@4.0.3(supports-color@7.2.0))(mime-types@2.1.35)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@7.2.0)(tabbable@6.4.0)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.0))(yjs@13.6.29)':
+  '@suzuri/editor@file:vendor/suzuri-editor-0.1.0-3d0cc8e.tgz(@date-fns/tz@1.5.0)(@excalidraw/excalidraw@0.18.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@types/mdast@4.0.4)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.1.0)(jszip@3.10.1)(katex@0.16.22)(micromark-util-types@2.0.3)(micromark@4.0.3(supports-color@7.2.0))(mime-types@2.1.35)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@7.2.0)(tabbable@6.4.0)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.0))(yjs@13.6.29)':
     dependencies:
       '@ariakit/react': 0.4.44(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@base-ui/react': 1.9.0(@date-fns/tz@1.5.0)(@types/react@19.3.0)(date-fns@4.1.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -18800,7 +18800,7 @@ snapshots:
       - xmlbuilder2
       - yjs
 
-  '@suzuri/editor@file:vendor/suzuri-editor-0.1.0-921d360.tgz(@date-fns/tz@1.5.0)(@types/mdast@4.0.4)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.1.0)(jszip@3.10.1)(katex@0.16.22)(linkedom@0.18.12)(micromark-util-types@2.0.3)(micromark@4.0.3(supports-color@10.2.2))(mime-types@3.0.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@10.2.2)(tabbable@6.4.0)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.0))':
+  '@suzuri/editor@file:vendor/suzuri-editor-0.1.0-3d0cc8e.tgz(@date-fns/tz@1.5.0)(@types/mdast@4.0.4)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.1.0)(jszip@3.10.1)(katex@0.16.22)(linkedom@0.18.12)(micromark-util-types@2.0.3)(micromark@4.0.3(supports-color@10.2.2))(mime-types@3.0.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@10.2.2)(tabbable@6.4.0)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.0))':
     dependencies:
       '@ariakit/react': 0.4.44(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@base-ui/react': 1.9.0(@date-fns/tz@1.5.0)(@types/react@19.3.0)(date-fns@4.1.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)

@@ -1,8 +1,9 @@
-# Yozora × `@suzuri/editor@0.1.0`（`Suzuri@921d360`）隔离克隆库演练报告（Human Gate #1，第二轮）
+# Yozora × `@suzuri/editor@0.1.0`（`Suzuri@3d0cc8e`）隔离克隆库演练报告（Human Gate #1，第二轮）
 
 - **日期**：2026-12-03
-- **分支**：`sin6626/yozora-suzuri-main-agent`，包 `vendor/suzuri-editor-0.1.0-921d360.tgz`，三个应用的 schema fingerprint 都是 `fnv1a64:75d7419e75152a18`
-- **边界**：没合并 `main`，没碰生产，没写日常库；改动未提交，等只读复审。
+- **分支**：`sin6626/yozora-suzuri-main-agent`，包 `vendor/suzuri-editor-0.1.0-3d0cc8e.tgz`（自 `921d360` 升级至 `3d0cc8e`，三个应用的 schema fingerprint 保持 `fnv1a64:75d7419e75152a18`）
+- **样式更新（`3d0cc8e`）**：Human Gate #1 放行后，Suzuri 列表间距调优合入 `Suzuri/main@3d0cc8e`（`--suzuri-list-gap` 从 `0.375em` 调至 `0.625em`，引用/提示框/表格/脚注内为 `0.375em`；嵌套列表后接顶级列表项或正文段保留完整 `--suzuri-paragraph-gap` 段距，编辑端与静态读端共用同一条规则），已重新打包并复跑全套门禁与 `plate-wysiwyg` 前后台 1:1 一致性验证。
+- **边界**：没合并 `main`，没碰生产，没写日常库。
 - 截图、样式对比和问题清单在 `/Users/sin/.orca/bots/x/scratch/yozora-track2-verify/report.md`，机审凭据在 `/Users/sin/.orca/bots/x/scratch/yozora-phase5-rehearsal/`。
 
 ## 1. 迁移结果（隔离库 `sinpersonalspace-verify`，5 个集合共 146 篇）
