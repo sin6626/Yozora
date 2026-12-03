@@ -20,6 +20,7 @@ async function HighlightedCode({ code, lang, className = "code-block" }: { code:
 export const canHighlight = (lang?: string): lang is string => !!lang && Object.hasOwn(bundledLanguages, lang);
 
 const CODE_LANGUAGE_LABELS: Record<string, string> = {
+  astro: "Astro",
   bash: "Bash",
   c: "C",
   cpp: "C++",
@@ -54,11 +55,14 @@ const CODE_LANGUAGE_LABELS: Record<string, string> = {
   sh: "Shell",
   shell: "Shell",
   sql: "SQL",
+  svelte: "Svelte",
   swift: "Swift",
   text: "Plain Text",
   toml: "TOML",
   ts: "TypeScript",
+  tsx: "TSX",
   typescript: "TypeScript",
+  vue: "Vue",
   xml: "XML",
   yaml: "YAML",
   yml: "YAML",
