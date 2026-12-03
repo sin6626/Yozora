@@ -81,6 +81,56 @@ assert.equal(grid.nodes[0].children[0].children[0].header, true)
 assert.equal(grid.nodes[0].children[0].children[1].rowSpan, 2)
 for (const value of ['across', 'down', 'left', 'right']) assert.ok(grid.markdown.includes(value))
 
+// tablecell.width -> table.columnWidths (full, partial prefix, precedence, sparse/merged fallback, invalid fail-closed)
+const fullCellWidths = converted(state({
+  type: 'table',
+  children: [
+    row(cell('A', { headerState: 3, width: 257 }), cell('B', { headerState: 1, width: 243.5 }), cell('C', { headerState: 1, width: '180px' })),
+    row(cell('1', { headerState: 2 }), cell('2'), cell('3')),
+  ],
+}))
+assert.deepEqual(fullCellWidths.nodes[0].columnWidths, [257, 243.5, 180])
+
+const partialCellWidths = converted(state({
+  type: 'table',
+  children: [
+    row(cell('A', { headerState: 3, width: 257 }), cell('B', { headerState: 1, width: 243.5 }), cell('C', { headerState: 1 })),
+    row(cell('1', { headerState: 2 }), cell('2'), cell('3')),
+  ],
+}))
+assert.deepEqual(partialCellWidths.nodes[0].columnWidths, [257, 243.5])
+assert.ok(partialCellWidths.report.warnings.some((w) => w.includes('Partial tablecell.width')))
+
+const colWidthsPrecedence = converted(state({
+  type: 'table',
+  colWidths: [110, 220],
+  children: [row(cell('A', { width: 300 }), cell('B', { width: 400 }))],
+}))
+assert.deepEqual(colWidthsPrecedence.nodes[0].columnWidths, [110, 220])
+assert.ok(colWidthsPrecedence.report.warnings.some((w) => w.includes('takes precedence')))
+
+const sparseCellWidths = converted(state({
+  type: 'table',
+  children: [row(cell('A'), cell('B', { width: 220 }))],
+}))
+assert.equal(sparseCellWidths.nodes[0].columnWidths, undefined)
+assert.ok(sparseCellWidths.report.warnings.some((w) => w.includes('Sparse/merged tablecell.width')))
+
+const mergedCellWidth = converted(state({
+  type: 'table',
+  children: [
+    row(cell('AB', { colSpan: 2, width: 320 })),
+    row(cell('A'), cell('B')),
+  ],
+}))
+assert.equal(mergedCellWidth.nodes[0].columnWidths, undefined)
+assert.ok(mergedCellWidth.report.warnings.some((w) => w.includes('Merged tablecell.width')))
+
+for (const badWidth of [0, -50, 'NaN', '50%', 'auto', '0px', true, {}]) {
+  const blockedWidth = convert(state({ type: 'table', children: [row(cell('A', { width: badWidth }))] }))
+  assert.equal(blockedWidth.report.status, 'blocked', `invalid tablecell.width ${JSON.stringify(badWidth)} must block`)
+}
+
 const cover = { type: 'image', src: 'https://example.test/photo.jpg', altText: '封面', width: 640, height: 480,
   thumbhash: 'AAAA', caption: { editorState: state(para(text('图注', 1))) } }
 const movie = { ...cover, type: 'live-photo', videoSrc: 'https://example.test/motion.mp4', caption: '实况图注' }

@@ -26,7 +26,7 @@ const fields = {
   list: 'children listType start tag', listitem: 'children value checked',
   horizontalrule: '', link: 'children url target rel title', autolink: 'children url target rel title isUnlinked',
   code: 'children language', 'code-block': 'code language',
-  table: 'children colWidths', tablerow: 'children height', tablecell: 'children headerState colSpan rowSpan backgroundColor',
+  table: 'children colWidths', tablerow: 'children height', tablecell: 'children headerState colSpan rowSpan backgroundColor width',
   image: 'src altText caption thumbhash width height align', 'live-photo': 'src videoSrc altText caption thumbhash width height align',
   'alert-quote': 'alertType content', banner: 'bannerType content',
   'katex-inline': 'equation', 'katex-block': 'equation',
@@ -68,6 +68,73 @@ const isValidVideoWidth = (v) =>
   (typeof v === 'number' && Number.isFinite(v) && v >= 120 && v <= 4000) ||
   (typeof v === 'string' && /^\d+(?:\.\d+)?(?:%|px)$/.test(v.trim()))
 const isValidAspectRatio = (v) => typeof v === 'string' && /^\d+(?:\.\d+)?\s*\/\s*\d+(?:\.\d+)?$/.test(v.trim())
+
+function parseTableCellWidth(raw) {
+  if (raw == null || raw === '') return { ok: true, value: undefined }
+  if (typeof raw === 'number') return Number.isFinite(raw) && raw > 0 ? { ok: true, value: raw } : { ok: false }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!/^\d+(?:\.\d+)?(?:px)?$/i.test(trimmed)) return { ok: false }
+    const parsed = Number.parseFloat(trimmed)
+    return Number.isFinite(parsed) && parsed > 0 ? { ok: true, value: parsed } : { ok: false }
+  }
+  return { ok: false }
+}
+
+function deriveTableColumnWidths(tableNode, path, warn) {
+  if (Array.isArray(tableNode.colWidths) && tableNode.colWidths.length) {
+    const hasCellWidth = Array.isArray(tableNode.children) && tableNode.children.some((row) =>
+      Array.isArray(row?.children) && row.children.some((cell) => cell?.width != null && cell.width !== ''),
+    )
+    if (hasCellWidth) warn(path, 'table.colWidths takes precedence over tablecell.width')
+    return tableNode.colWidths
+  }
+  if (!Array.isArray(tableNode.children)) return undefined
+  const widthsByCol = []
+  const activeRowSpans = []
+  let maxCols = 0
+  let anyWidth = false
+  for (const row of tableNode.children) {
+    if (row?.type !== 'tablerow' || !Array.isArray(row.children)) continue
+    let col = 0
+    for (const cell of row.children) {
+      while ((activeRowSpans[col] ?? 0) > 0) col++
+      const colSpan = Number.isInteger(cell?.colSpan) && cell.colSpan > 0 ? cell.colSpan : 1
+      const rowSpan = Number.isInteger(cell?.rowSpan) && cell.rowSpan > 0 ? cell.rowSpan : 1
+      const parsed = parseTableCellWidth(cell?.width)
+      if (parsed.ok && parsed.value !== undefined) {
+        anyWidth = true
+        if (colSpan > 1) {
+          warn(path, 'Merged tablecell.width cannot be split across columns; ignored')
+        } else if (widthsByCol[col] === undefined) {
+          widthsByCol[col] = parsed.value
+        } else if (widthsByCol[col] !== parsed.value) {
+          warn(path, `Conflicting tablecell.width on column ${col}; kept first value`)
+        }
+      }
+      if (rowSpan > 1) {
+        for (let k = 0; k < colSpan; k++) activeRowSpans[col + k] = Math.max(activeRowSpans[col + k] ?? 0, rowSpan)
+      }
+      col += colSpan
+      if (col > maxCols) maxCols = col
+    }
+    for (let i = 0; i < activeRowSpans.length; i++) {
+      if (activeRowSpans[i] > 0) activeRowSpans[i]--
+    }
+  }
+  if (!anyWidth) return undefined
+  let prefixLen = 0
+  while (prefixLen < widthsByCol.length && widthsByCol[prefixLen] !== undefined) prefixLen++
+  const hasSparseAfterGap = widthsByCol.slice(prefixLen).some((w) => w !== undefined)
+  if (!prefixLen || hasSparseAfterGap) {
+    warn(path, 'Sparse/merged tablecell.width cannot be mapped to contiguous columnWidths; using default column widths')
+    return undefined
+  }
+  if (prefixLen < maxCols) {
+    warn(path, 'Partial tablecell.width preserved as prefix columnWidths (remaining columns auto-sized)')
+  }
+  return widthsByCol.slice(0, prefixLen)
+}
 
 function defaultMediaRoots() {
   const roots = []
@@ -524,6 +591,9 @@ export function lexicalToPlate(lexicalJsonString, options = {}) {
         if (node.$.blockId) warn(path, 'Lexical blockId has no Suzuri property')
         if (node.$.mdListMarker) warn(path, `Markdown list marker ${node.$.mdListMarker} (mdListMarker) dropped`)
       }
+      if (type === 'tablecell' && node.width != null && node.width !== '' && !parseTableCellWidth(node.width).ok) {
+        reject(node, path, `Invalid tablecell width: ${JSON.stringify(node.width)}`)
+      }
       if (['text', 'tab', 'code-highlight'].includes(type) && node.format != null) {
         const mask = node.format
         if (!Number.isSafeInteger(mask) || mask < 0 || mask > 255 || (mask & ~supportedMask)) {
@@ -688,10 +758,11 @@ export function lexicalToPlate(lexicalJsonString, options = {}) {
         if (text !== source.text) warn(path, 'Trailing newline at the end of the code block trimmed')
         return element('codeBlock', [leaf(text)], optional({ language: languageIds[source.language] ?? source.language }))
       }
-      case 'table': return element('table', children(), optional({ columnWidths: node.colWidths }))
+      case 'table': return element('table', children(), optional({ columnWidths: deriveTableColumnWidths(node, path, warn) }))
       case 'tablerow': return element('tableRow', children(), optional({ height: node.height }))
       case 'tablecell':
         requireValue([undefined, 0, 1, 2, 3].includes(node.headerState), `${path}: invalid headerState`)
+        requireValue(parseTableCellWidth(node.width).ok, `${path}: invalid tablecell width`)
         if (node.headerState > 1) warn(path, 'Column/combined header mapped to header=true')
         return element('tableCell', wrapRuns(children()), optional({ header: node.headerState ? true : undefined, colSpan: node.colSpan, rowSpan: node.rowSpan, backgroundColor: node.backgroundColor }))
       case 'image':
