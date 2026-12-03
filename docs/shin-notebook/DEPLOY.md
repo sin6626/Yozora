@@ -1,22 +1,24 @@
-# 「真的小本子」生产上线准备与运维手册
+# 「真的小本子」生产上线与运维手册
 
 > **适用环境**：生产前台 `yozora-web`（主机别名 `yozora-vps`，域名 `https://sin6626.me`）  
 > **数据真相源**：GitHub 私有仓库 `sin6626/KuonShin`（`notebook/` 目录）  
+> **上线状态**：**已上线生效（2026-12-04）** — 公网 7 项验通通过，GitHub PAT 与 Push Webhook 已生效  
 > **安全红线**：本文档不含任何真实密钥、Token 或 IP 明文；所有凭据仅写入 `yozora-vps` 的 `web.env`（`chmod 600`），严禁入库或贴进公开聊天。
 
 ---
 
-## 1. 线上现状确认（2026-12-03 `yozora-vps` 只读核查）
+## 1. 线上现状确认（2026-12-04 已上线验通）
 
-| 检查项 | 实查状态 | 说明 |
+| 检查项 | 当前状态 | 说明 |
 | --- | --- | --- |
-| `yozora-web` 容器 | 运行 `releases/98f270c` | 已包含 `fa90214` 之后的小本子全量前端、媒体代理、Webhook 与 40 个 `notebook.*` 词条 |
-| `mx-server`（Core） | `mx-server:98f270c` 健康运行 | 小本子零 Core / MongoDB / Admin 侵入，无需改动 |
-| `/notebook`、`/en/notebook`、`/ja/notebook` | 均返回 `HTTP 200` | 当前因未配置数据源展示预期 `LoadError` |
-| `/notebook/feed.xml` | 返回预期 `HTTP 503` | 容器日志：`[notebook] failed to load index (code=source_unconfigured)` |
-| `/root/mx-space/yozora-web/web.env`（`600`） | 仅 3 个键 | 现有 `MIX_SPACE_INTERNAL_API_URL`、`MIX_SPACE_WEBHOOK_SECRET`、`YOZORA_INTERNAL_KEY`，缺小本子 4 个变量 |
+| `yozora-web` 容器 | 运行 `releases/98f270c`（已重建挂接双网络） | 已加载小本子配置并包含 `fa90214` 之后的小本子全量前端、媒体代理、Webhook 与 40 个 `notebook.*` 词条 |
+| `mx-server`（Core） | `mx-server:98f270c` 健康运行 | 小本子零 Core / MongoDB / Admin 侵入，未做改动 |
+| 公网 7 项验通 | **2026-12-04 全部验通** | `/notebook`、`/en/notebook`、`/ja/notebook`、`/notebook/feed.xml`、媒体代理、非法日期真 `404` 及 Webhook 刷新均已验通（2026-12-03 上线前未配置数据源，呈预期 `LoadError` / `503`） |
+| `/root/mx-space/yozora-web/web.env`（`600`） | 已补齐小本子 4 个变量（共 7 个键） | 凭据仅存宿主机 `web.env`（`chmod 600`），本文档严禁写入任何密钥明文 |
+| GitHub Fine-grained PAT | `yozora-notebook-readonly` 已上线生效 | 仅限 `sin6626/KuonShin` 单仓 `Contents: Read-only`；有效期 90 天，**到期日 `2027-03-03`**（请提前续期） |
+| GitHub Push Webhook | `id 720179432` 已上线生效 | `sin6626/KuonShin` 推送 `main` 自动回调 `POST https://sin6626.me/api/webhooks/notebook` 触发缓存失效 |
 
-**结论**：**无需重新构建或上传前端包**，也无需触碰 Core 与数据库。只需补齐 4 个环境变量 → 安全重建 `yozora-web` 容器 → 在 `sin6626/KuonShin` 配好 GitHub Push Webhook，即可直接点亮上线。
+**结论**：2026-12-04 已完成生产点亮、公网 7 项验通以及 GitHub PAT（`yozora-notebook-readonly`，到期 `2027-03-03`）与 Push Webhook（`id 720179432`）上线生效，全程**未重新构建或上传前端包**，也未触碰 Core 与数据库。下方 Step 0 – Step 5 保留作为后续 PAT 续期、密钥轮换或重建容器的标准操作手册。
 
 ---
 
@@ -140,7 +142,7 @@ grep -o '^[^=]*' "$ENV_FILE"
 
 ### Step 3：安全重建 `yozora-web` 容器（含双网络与自动回滚）
 
-在 `yozora-vps` 写入并执行重建脚本 `/root/mx-space/yozora-web/rebuild-notebook.sh`。任何一步（启动、挂接 `core_mx-space`、首页/小本子/RSS 200 验证）失败都会自动恢复旧容器 `yozora-web-pre-notebook`：
+在 `yozora-vps` 写入并执行重建脚本 `/root/mx-space/yozora-web/rebuild-notebook.sh`。任何一步（启动、挂接 `core_mx-space`、首页/小本子/RSS 200 验证）失败都会打印失败行号与最近 25 行容器日志，并自动恢复旧容器 `yozora-web-pre-notebook`：
 
 ```bash
 cat <<'EOF' > /root/mx-space/yozora-web/rebuild-notebook.sh
@@ -172,9 +174,13 @@ fi
 stopped=0
 renamed=0
 rollback() {
-  echo "[ERR] 重建或验通失败，开始自动回滚到 $BACKUP..." >&2
-  docker rm -f yozora-web >/dev/null 2>&1 || true
+  local line="${1:-?}"
+  local rc="${2:-?}"
+  echo "[ERR] 第 ${line} 行重建或验通失败（exit=${rc}），最近 25 行容器日志：" >&2
+  docker logs --tail 25 yozora-web >&2 || true
+  echo "[ERR] 开始自动回滚到 $BACKUP..." >&2
   if [ "$renamed" -eq 1 ]; then
+    docker rm -f yozora-web >/dev/null 2>&1 || true
     docker rename "$BACKUP" yozora-web
     docker start yozora-web
   elif [ "$stopped" -eq 1 ]; then
@@ -183,7 +189,7 @@ rollback() {
   echo "[OK] 已回滚至旧容器 yozora-web" >&2
   exit 1
 }
-trap rollback ERR
+trap 'rollback $LINENO $?' ERR
 
 # 1) 停止旧容器并改名留作回滚
 docker stop yozora-web
@@ -212,11 +218,13 @@ docker run -d --name yozora-web \
 # 3) 关键：接入 core_mx-space 内网（缺少会导致 http://mx-server:2333/api/v2 不通）
 docker network connect core_mx-space yozora-web
 
-# 确认双网络均已挂接
+# 确认双网络均已挂接（使用纯 bash 子串判断，避免 set -euo pipefail 下 grep -q 提前退出触发 SIGPIPE 141）
 NETS="$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' yozora-web)"
 echo "[INFO] 容器网络: $NETS"
-echo "$NETS" | grep -qw bridge
-echo "$NETS" | grep -qw core_mx-space
+if ! [[ " $NETS " == *" bridge "* ]] || ! [[ " $NETS " == *" core_mx-space "* ]]; then
+  echo "[ERR] 容器双网络未挂接完整: $NETS" >&2
+  false
+fi
 
 # 4) 等待 loopback 首页就绪（最多 30 秒）
 ready=0
@@ -229,15 +237,26 @@ for _ in $(seq 1 30); do
 done
 [ "$ready" -eq 1 ]
 
-# 5) 核验 /notebook 与 /notebook/feed.xml 均返回 200（若 PAT/配置有误，feed.xml 返回 503 并自动回滚）
+# 5) 核验 /notebook 与 /notebook/feed.xml 均返回 200
+#    使用纯 bash [[ ... == *...* ]] 替代 `... | grep -q`，避免 set -euo pipefail 下 grep -q 提前退出触发 SIGPIPE 141 误回滚
+#    （若 PAT/配置有误，feed.xml 返回 503 并自动回滚）
 NB_HTML="$(curl -fsS http://127.0.0.1:2324/notebook)"
-if printf '%s' "$NB_HTML" | grep -q '真的小本子读取失败'; then
+if [[ "$NB_HTML" == *'真的小本子读取失败'* ]]; then
   echo "[ERR] /notebook 页面出现 LoadError" >&2
   false
 fi
 FEED_HEADERS="$(curl -fsSI http://127.0.0.1:2324/notebook/feed.xml)"
-echo "$FEED_HEADERS" | grep -qi 'content-type: application/rss+xml'
-curl -fsS http://127.0.0.1:2324/notebook/feed.xml | grep -q '<rss version="2.0"'
+shopt -s nocasematch
+if ! [[ "$FEED_HEADERS" == *'content-type: application/rss+xml'* ]]; then
+  echo "[ERR] /notebook/feed.xml 响应头缺少 application/rss+xml" >&2
+  false
+fi
+shopt -u nocasematch
+FEED_XML="$(curl -fsS http://127.0.0.1:2324/notebook/feed.xml)"
+if ! [[ "$FEED_XML" == *'<rss version="2.0"'* ]]; then
+  echo "[ERR] /notebook/feed.xml 响应体缺少 <rss version=\"2.0\"" >&2
+  false
+fi
 
 trap - ERR
 echo "[OK] yozora-web 重建并验通成功（release: $(basename "$CURRENT")）"
