@@ -368,8 +368,9 @@ try {
     const strong = [...document.querySelectorAll(".note-detail .article-plate strong")].pop();
     return { body: getComputedStyle(p).fontFamily, serif: getComputedStyle(document.querySelector(".note-detail .post-detail-title")).fontFamily, bold: getComputedStyle(strong).fontFamily };
   })()`);
-  assert.equal(note.body, note.serif, `手记正文用和标题一样的衬线体：${note.body}`);
-  assert.notEqual(note.bold, note.serif, "手记加粗换成无衬线");
+  // 正文的字体串前后台共用（shared/suzuri-theme.css），和标题的写法不同，但都落在前台加载的思源宋体上
+  for (const family of [note.body, note.serif]) assert.ok(family.includes('"Noto Serif SC"'), `手记正文和标题都用思源宋体：${family}`);
+  assert.ok(!note.bold.includes("Serif"), `手记加粗换成无衬线：${note.bold}`);
   await shot(browser, "note-1920");
 
   // 坏信封：Core 访客层安全关闭（剥离非法 Plate 信封与未验证 legacy text），前端无报错退回 .article-body 且不出 .article-plate

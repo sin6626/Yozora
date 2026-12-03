@@ -20,20 +20,11 @@
   scroll-margin-top: calc(var(--header-height, 4.25rem) + 1rem);
 }
 
-/* Note (手记) serif typography with sans-serif bold emphasis */
-.article-plate[data-variant="note"] .suzuri-root {
-  --suzuri-font-serif: var(--font-serif);
-}
-
-.article-plate[data-variant="note"] strong {
-  font-family: var(--suzuri-font-sans);
-}
-
 /* Shiki code blocks styled identically to Suzuri's compact code block chrome */
 .article-plate .plate-code-frame {
   overflow: hidden;
   border: 1px solid var(--suzuri-code-border);
-  border-radius: 0.5rem;
+  border-radius: var(--suzuri-radius);
   background: var(--suzuri-code-bg);
 }
 
@@ -43,20 +34,19 @@
   justify-content: space-between;
   gap: 0.5rem;
   height: 2.25rem;
-  padding: 0 0.5rem 0 0.75rem;
+  padding: 0 0.75rem 0 15px;
   border-bottom: 1px solid var(--suzuri-code-border);
   background: var(--suzuri-code-header-bg);
   color: var(--suzuri-muted-foreground);
-  font-size: 0.75rem;
-  font-weight: 500;
+  font: 500 0.75rem/1rem var(--suzuri-font-sans);
   user-select: none;
 }
 
 .article-plate .plate-code-copy {
   display: inline-grid;
   place-items: center;
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 1.5rem;
+  height: 1.5rem;
   padding: 0;
   border: 0;
   border-radius: 0.375rem;
@@ -64,6 +54,11 @@
   color: var(--suzuri-muted-foreground);
   cursor: pointer;
   transition: background-color 150ms ease, color 150ms ease;
+}
+
+.article-plate .plate-code-copy svg {
+  width: 0.75rem;
+  height: 0.75rem;
 }
 
 .article-plate .plate-code-copy:hover {
@@ -133,22 +128,6 @@
   border: 0;
   background: transparent;
   cursor: zoom-in;
-}
-
-.article-plate .plate-image-frame {
-  border-radius: 0.5rem;
-  overflow: hidden;
-}
-
-.article-plate .plate-image {
-  display: block;
-  width: 100%;
-  max-width: 100%;
-  height: auto;
-  max-height: min(70vh, 42rem);
-  object-fit: contain;
-  border-radius: 0.5rem;
-  border: 1px solid color-mix(in srgb, var(--suzuri-border) 60%, transparent);
 }
 
 .article-plate .plate-zoom:focus-visible {

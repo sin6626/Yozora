@@ -137,7 +137,8 @@
    ======================================== */
 
 .write-editor-wrapper.plate-editor-mode {
-  --suzuri-content-max-width: 768px;
+  /* 和前台文章正文同宽（56rem 减去两侧各 1.5rem），前后台在同一个字换行 */
+  --suzuri-content-max-width: 848px;
 }
 
 /* Align header left/right edges to Suzuri Editor's exact default gutters so

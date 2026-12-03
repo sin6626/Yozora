@@ -12,6 +12,10 @@ import PlateMermaid from "./plate-mermaid";
 import RenderFallback from "./render-fallback";
 import "./plate-content.css";
 
+// 和 Suzuri 编辑器里的图片同一串类名（它的 mediaImageClass）：没拖过宽度就按原图大小，加载失败显示同一个灰底占位框
+const imageClass =
+  "suzuri-image block h-auto max-w-full max-h-[min(70vh,42rem)] rounded-lg border border-border/60 object-contain px-0";
+
 const size = (value: unknown) => (typeof value === "number" && value > 0 ? value : undefined);
 
 type PlateNode = { type?: string; text?: string; language?: string; children?: PlateNode[] };
@@ -81,10 +85,10 @@ export default async function PlateContent({
             return <PlateCodeBlock code={code} language={language} html={highlighted.get(codeKey(code, lang))} />;
           }}
           renderMermaid={({ code }) => <PlateMermaid code={code} />}
-          renderImage={({ url, alt, naturalWidth, naturalHeight, placeholderUrl }) => (
+          renderImage={({ url, alt, width, naturalWidth, naturalHeight, placeholderUrl }) => (
             <button type="button" className="plate-zoom plate-image-btn" aria-label={alt || t.view}>
               <div
-                className="plate-image-frame"
+                className="rounded-lg"
                 style={
                   placeholderUrl
                     ? { backgroundImage: `url(${placeholderUrl})`, backgroundPosition: "center", backgroundSize: "cover" }
@@ -93,7 +97,7 @@ export default async function PlateContent({
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  className="plate-image"
+                  className={`${imageClass} ${width ? "w-full" : "w-auto"}`}
                   src={url}
                   alt={alt ?? ""}
                   width={size(naturalWidth)}

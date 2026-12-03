@@ -12,18 +12,9 @@
   text-align: var(--plate-header-align);
 }
 
-/* 手记用思源宋体（和前台手记同款，浏览器按字下载切片），加粗用黑体：
-   宋体正文的强调按中文排版习惯用黑体。
-   后台的 PostCSS 会把 Suzuri 样式表里的 @layer 展开成 :not(#\#) 高优先级选择器，
-   普通选择器压不过它的 font-serif 工具类，所以这里用 !important。 */
-.plate-editor-note :is(.suzuri-root, .suzuri-root .font-serif) {
-  font-family:
-    'Noto Serif SC Variable', 'Noto Serif CJK SC', 'Source Han Serif SC',
-    'Songti SC', STSong, serif !important;
-}
-
-.plate-editor-note .suzuri-root strong {
-  font-family: var(--suzuri-font-sans) !important;
+/* 正文栏宽由 .plate-editor-mode 统一定，标题、工具栏和正文共用一条左边线 */
+.plate-editor .suzuri-root {
+  --suzuri-content-max-width: inherit !important;
 }
 
 /* 打开时修过初值（占位链接降成文字）或只能只读显示时的提示 */

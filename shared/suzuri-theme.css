@@ -11,3 +11,22 @@
 .suzuri-root .suzuri-callout-body > :last-child {
   margin-bottom: 0;
 }
+
+/* 手记：前后台同一串字体。思源宋体由两边各自加载（后台的字体包叫 Noto Serif SC Variable，
+   前台 next/font 叫 Noto Serif SC），加粗按中文排版习惯用黑体。
+   !important：后台的 PostCSS 会把 Suzuri 的 @layer 展开成更高优先级的选择器。 */
+.suzuri-root {
+  --suzuri-font-serif:
+    'Noto Serif SC Variable', 'Noto Serif SC', 'Noto Serif CJK SC', 'Source Han Serif SC',
+    'Songti SC', STSong, serif !important;
+}
+
+.suzuri-root.font-serif strong,
+.suzuri-root .font-serif strong {
+  font-family: var(--suzuri-font-sans) !important;
+}
+
+/* 长代码行的横向滚动条：后台自定义过全局滚动条，不统一的话代码块高度会差几像素 */
+.suzuri-root pre {
+  scrollbar-width: thin;
+}

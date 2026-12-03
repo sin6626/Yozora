@@ -1,0 +1,13 @@
+<!doctype html>
+<!-- e2e 夹具：scripts/e2e/plate-wysiwyg.mjs 在这里挂真实的 PlateEditor，和前台同一篇文档逐块比样式（只在后台开发服务器里打开，不会被打包） -->
+<html><body>
+<div class="write-editor-wrapper plate-editor-mode" id="app"></div>
+<script type="module">
+import { createApp, h } from 'vue'
+import 'virtual:uno.css'
+import '/src/components/editor/write-editor/index.css'
+import { PlateEditor } from '/src/components/editor/plate/PlateEditor.tsx'
+window.mountEditor = (initialValue, variant) =>
+  createApp({ render: () => h(PlateEditor, { initialValue, variant, stickyToolbar: true }) }).mount('#app')
+</script>
+</body></html>
