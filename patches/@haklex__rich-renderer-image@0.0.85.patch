@@ -171,3 +171,17 @@ index db30cad426746d6b5b924ff78bbfccc30be39089..eab1237ff8e641342d35ad358e443b2b
    ImageEditRenderer,
    ImageRenderer
  };
+diff --git a/dist/ImageRenderer-DyeaT08P.js b/dist/ImageRenderer-DyeaT08P.js
+--- a/dist/ImageRenderer-DyeaT08P.js
++++ b/dist/ImageRenderer-DyeaT08P.js
+@@ -91,7 +91,9 @@ const ImageRenderer = ({
+               style: width && height ? { height: "100%", objectFit: "cover" } : void 0,
+               width,
+               onError: () => setState("error"),
+-              onLoad: () => setState("loaded")
++              onLoad: () => setState("loaded"),
++              // A cached image can finish before hydration; its load event is then already gone.
++              ref: (img) => { if (img?.complete && img.naturalWidth) setState("loaded"); }
+             }
+           ),
+           state === "loading" && /* @__PURE__ */ jsx("span", { className: `${loader} ${semanticClassNames.loader}` }),

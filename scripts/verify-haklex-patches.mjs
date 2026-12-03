@@ -96,6 +96,18 @@ function verifyAllPatchedPackages() {
         assert.equal(/setTimeout\(\(\) => api\.scrollToContent\(\), 100\)/.test(node + editor), false, '仍有未加保护的 scrollToContent')
       }
 
+      if (name === '@haklex/rich-renderer-video') {
+        // 读到视频时长前进度条的 max 等于 min，Base UI 会报 “Slider max must be greater than min”。
+        const renderer = readFileSync(join(dir, 'dist/VideoRenderer-1dPzqoJZ.js'), 'utf8')
+        assert.match(renderer, /max: duration \|\| 1,/, `${entry}: 视频进度条的 max 仍可能等于 min`)
+      }
+
+      if (name === '@haklex/rich-renderer-image') {
+        // 缓存里的图在水合前就加载完时收不到 onLoad，会一直停在转圈的白框。
+        const renderer = readFileSync(join(dir, 'dist/ImageRenderer-DyeaT08P.js'), 'utf8')
+        assert.match(renderer, /img\?\.complete && img\.naturalWidth\) setState\("loaded"\)/, `${entry}: 水合前加载完的图片会停在转圈`)
+      }
+
       for (const rel of filesToCheck) {
         const filePath = join(dir, rel)
         const isEsm = rel.endsWith('.mjs') || pkg.type === 'module'

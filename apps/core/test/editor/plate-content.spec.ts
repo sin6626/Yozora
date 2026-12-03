@@ -283,7 +283,7 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
       expect(projected.content).toContain('PRIVATE_TODO_XYZ')
     })
 
-    it('restamps legacy 0.1.0 fingerprint fnv1a64:d20854bfc9b6f1ca to current 919381b fingerprint', () => {
+    it('restamps legacy 0.1.0 fingerprint fnv1a64:d20854bfc9b6f1ca to current fingerprint', () => {
       const current = envelopeOf([paragraph({ text: 'upgraded' })])
       const legacy = JSON.parse(current)
       legacy.schema.fingerprint = 'fnv1a64:d20854bfc9b6f1ca'
