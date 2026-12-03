@@ -159,10 +159,23 @@ function tidy(children) {
     return { ...node, text: value.replace(/\r+(?=\n)|(?<=\n)\r+/g, '').replace(/\r+/g, ' ') }
   })
 }
-const element = (type, children, props) => ({ type, ...props, children: children.length ? tidy(children) : [leaf()] })
+// The site collapses a final line break; the editor shows it as an extra empty line.
+function dropFinalBreak(children) {
+  const last = children.at(-1)
+  if (typeof last?.text !== 'string' || !last.text.endsWith('\n')) return children
+  const text = last.text.slice(0, -1)
+  return text || children.length === 1 ? [...children.slice(0, -1), { ...last, text }] : children.slice(0, -1)
+}
+const element = (type, children, props) => ({ type, ...props, children: children.length ? ['paragraph', 'heading'].includes(type) ? dropFinalBreak(tidy(children)) : tidy(children) : [leaf()] })
 const inlineTypes = new Set(['link', 'inlineEquation', 'footnoteReference', 'ruby', 'tag', 'mention', 'authorNote', 'date'])
 const inline = (n) => Object.hasOwn(n, 'text') || inlineTypes.has(n.type)
 const optional = (props) => Object.fromEntries(Object.entries(props).filter(([, value]) => value != null && value !== ''))
+// Suzuri's language menu only names full ids; aliases would show raw in the editor but not on the site.
+const languageIds = { ts: 'typescript', js: 'javascript', text: 'plaintext' }
+const codeTextTypes = new Set(['text', 'code-highlight', 'tab'])
+// An untouched blank line: no marks, inline elements or list marker that would carry meaning.
+const isBlankProse = (block) => ['paragraph', 'heading'].includes(block.type) && !block.listType &&
+  block.children.every((child) => Object.keys(child).length === 1 && typeof child.text === 'string' && !child.text.trim())
 const isInlineTab = (node) => node?.type === 'tab' && node.text === '\t' && !node.panels && !node.tabs
 
 function applySpoilerMark(nodes) {
@@ -457,7 +470,7 @@ export function lexicalToPlate(lexicalJsonString, options = {}) {
 
   // Inventory first, even inside blocked subtrees. A drawing's internal scene
   // is opaque; only children and nested Lexical editor states are documents.
-  function inspect(node, path) {
+  function inspect(node, path, inCode = false) {
     const type = node?.type
     report.before[type ?? '(missing)'] = (report.before[type ?? '(missing)'] ?? 0) + 1
     if (!Object.hasOwn(fields, type)) reject(node, path, 'Unsupported Lexical node')
@@ -466,6 +479,11 @@ export function lexicalToPlate(lexicalJsonString, options = {}) {
       for (const [key, value] of Object.entries(node)) {
         if (!metadata.has(key) && !allowed.includes(key) && value != null && value !== '' && value !== false)
           reject(node, path, `Unsupported field: ${key}`)
+      }
+      // Code is plain text: presentation on its leaves has nothing to map to and never blocks.
+      if (inCode && codeTextTypes.has(type)) {
+        if (node.format || node.style) warn(path, 'Inline formatting inside code flattened to plain text')
+        return
       }
       if (node.direction === 'rtl') reject(node, path, 'Unsupported writing direction: rtl')
       const align = typeof node.format === 'string' && node.format
@@ -516,7 +534,7 @@ export function lexicalToPlate(lexicalJsonString, options = {}) {
         }
       }
     }
-    if (Array.isArray(node?.children)) node.children.forEach((child, i) => inspect(child, `${path}.children[${i}]`))
+    if (Array.isArray(node?.children)) node.children.forEach((child, i) => inspect(child, `${path}.children[${i}]`, inCode || type === 'code'))
     function nested(value, at) {
       if (!value || typeof value !== 'object') return
       if (Object.hasOwn(value, 'root')) inspect(value.root, `${at}.root`)
@@ -543,8 +561,31 @@ export function lexicalToPlate(lexicalJsonString, options = {}) {
       if (blocks.length > 1) warn(at, 'Paragraph boundaries represented by blank lines')
       return blocks.flatMap((p, i) => i ? [leaf('\n\n'), ...p.children] : p.children)
     }
+    // Pasting a chat-style code card leaves its language label as text in front of a nested code node.
+    function codeSource(code, at) {
+      requireValue(Array.isArray(code.children), `${at}: missing children`)
+      const [label, inner] = code.children
+      if (code.children.length === 2 && label.type === 'text' && inner.type === 'code' && !code.language && /^[\w+#.-]+$/.test(label.text)) {
+        warn(at, `Pasted code label "${label.text}" became the code block language`)
+        return { ...codeSource(inner, `${at}.children[1]`), language: inner.language || label.text }
+      }
+      return {
+        language: code.language,
+        text: code.children.map((child, i) => {
+          if (child.type === 'linebreak') return '\n'
+          requireValue(codeTextTypes.has(child.type) && typeof child.text === 'string', `${at}.children[${i}]: code contains ${child.type}, not plain text`)
+          return child.text
+        }).join(''),
+      }
+    }
     switch (node.type) {
-      case 'root': return wrapRuns(children())
+      case 'root': {
+        const blocks = wrapRuns(children())
+        while (path === '$.root' && blocks.length > 1 && isBlankProse(blocks[0])) {
+          warn(path, `Leading empty ${blocks.shift().type} trimmed`)
+        }
+        return blocks
+      }
       case 'paragraph':
       case 'heading': {
         const textAlign = typeof node.format === 'string' ? mapTextAlign(node.format) : undefined
@@ -584,7 +625,14 @@ export function lexicalToPlate(lexicalJsonString, options = {}) {
           requireValue(item.type === 'listitem' && Array.isArray(item.children), `${at}: expected listitem`)
           let run = []
           let nested = false
+          let marked = false
           const flush = () => {
+            // Suzuri keeps list items as flat paragraphs: text after a code block continues the item, unnumbered.
+            if (marked) {
+              blocks.push(element('paragraph', run, { indent: depth + 1 }))
+              run = []
+              return
+            }
             const props = { listType, listId: path, indent: depth + 1 }
             if (listType === 'numbered') {
               if (first && node.start != null && item.value != null && node.start !== item.value)
@@ -596,6 +644,7 @@ export function lexicalToPlate(lexicalJsonString, options = {}) {
             if (listType === 'task') props.checked = item.checked ?? false
             blocks.push(element('paragraph', run, props))
             first = false
+            marked = true
             run = []
           }
           item.children.forEach((child, j) => {
@@ -606,9 +655,16 @@ export function lexicalToPlate(lexicalJsonString, options = {}) {
               blocks.push(...convert(child, childPath, depth + 1))
             } else {
               requireValue(!nested, `${childPath}: text after a nested list cannot share its parent item`)
-              const values = [convert(child, childPath)].flat()
-              requireValue(values.every(inline), `${childPath}: list item contains block content`)
-              run.push(...values)
+              for (const value of [convert(child, childPath)].flat()) {
+                if (inline(value)) {
+                  run.push(value)
+                  continue
+                }
+                requireValue(value.type === 'codeBlock', `${childPath}: list item contains block content`)
+                warn(childPath, 'Code block inside a list item moved below its text')
+                if (run.length || !marked) flush()
+                blocks.push(value)
+              }
             }
           })
           if (run.length || !item.children.length) flush()
@@ -625,14 +681,12 @@ export function lexicalToPlate(lexicalJsonString, options = {}) {
         return element('link', children(), optional({ url: node.url, target: node.target }))
       case 'code':
       case 'code-block': {
-        let code = node.code
-        if (node.type === 'code') {
-          const lines = children()
-          requireValue(lines.every((line) => Object.keys(line).length === 1 && typeof line.text === 'string'), `${path}: code contains rich children`)
-          code = lines.map((line) => line.text).join('')
-        }
-        requireValue(typeof code === 'string', `${path}: missing code`)
-        return element('codeBlock', [leaf(code)], optional({ language: node.language }))
+        const source = node.type === 'code' ? codeSource(node, path) : { text: node.code, language: node.language }
+        requireValue(typeof source.text === 'string', `${path}: missing code`)
+        // A final newline is an empty last line in the editor and invisible on the site.
+        const text = source.text.replace(/\n+$/, '')
+        if (text !== source.text) warn(path, 'Trailing newline at the end of the code block trimmed')
+        return element('codeBlock', [leaf(text)], optional({ language: languageIds[source.language] ?? source.language }))
       }
       case 'table': return element('table', children(), optional({ columnWidths: node.colWidths }))
       case 'tablerow': return element('tableRow', children(), optional({ height: node.height }))
@@ -669,7 +723,7 @@ export function lexicalToPlate(lexicalJsonString, options = {}) {
         const key = node.panels ? 'panels' : 'tabs'
         if (isInlineTab(node)) return convert({ ...node, type: 'text' }, path)
         requireValue(Array.isArray(node[key]) && node[key].length && node.text == null && !(node.panels && node.tabs), `${path}: unrecognized tab representation`)
-        warn(path, 'Tab panels expanded to h4 heading sections (tabs removed in Suzuri@919381b)')
+        warn(path, 'Tab panels expanded to h4 heading sections (tabs removed in Suzuri@921d360)')
         return node[key].flatMap((panel, i) => {
           const at = `${path}.${key}[${i}]`
           requireValue(typeof panel.label === 'string' && panel.label.trim(), `${at}: missing panel label`)

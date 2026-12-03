@@ -24,6 +24,8 @@ type Report = {
 };
 type Doc = { id: string; title: string; text?: string; content_format?: string; content?: string; slug?: string; nid?: number };
 const kinds: Kind[] = ["post", "note", "page"];
+const kindNames: Record<Kind, string> = { post: "文章", note: "手记", page: "页面" };
+const statusNames: Record<string, string> = { converted: "可转换", blocked: "被阻挡", plate: "已迁移", empty: "没有正文", markdown: "Markdown" };
 
 // 转换器是仓库根目录的 Node 脚本（自己引 Core 那份 @suzuri/editor），不进打包，运行时由 Node 直接加载
 async function convert(content: string): Promise<{ envelope: unknown; report: Report }> {
@@ -61,15 +63,42 @@ async function Index() {
       return { kind, summary, status: doc.content ? (await convert(doc.content)).report.status : "empty" };
     }));
   }));
+  const all = rows.flat();
+  const lexical = all.filter(({ summary }) => summary.content_format === "lexical");
+  const plate = all.filter(({ summary }) => summary.content_format === "plate");
+  const markdown = all.filter((row) => !lexical.includes(row) && !plate.includes(row));
+  const count = (status: string) => lexical.filter((row) => row.status === status).length;
+  return (
+    <>
+      <section>
+        <h2>Lexical 待迁移对比</h2>
+        <p className="plate-migration-note">{count("converted")} 篇可转换，{count("blocked")} 篇被阻挡</p>
+        <Rows rows={lexical} />
+      </section>
+      <section>
+        <h2>Plate（已迁移）</h2>
+        <p className="plate-migration-note">{plate.length} 篇</p>
+        <Rows rows={plate} />
+      </section>
+      <details>
+        <summary>Markdown（无需迁移）{markdown.length} 篇</summary>
+        <Rows rows={markdown} />
+      </details>
+    </>
+  );
+}
+
+function Rows({ rows }: { rows: { kind: Kind; summary: Doc; status: string }[] }) {
+  if (!rows.length) return null;
   return (
     <table className="plate-migration-index">
-      <thead><tr><th>类型</th><th>标题</th><th>格式 / 转换</th></tr></thead>
+      <thead><tr><th>类型</th><th>标题</th><th>状态</th></tr></thead>
       <tbody>
-        {rows.flat().map(({ kind, summary, status }) => (
+        {rows.map(({ kind, summary, status }) => (
           <tr key={summary.id} data-status={status}>
-            <td>{kind}</td>
+            <td>{kindNames[kind]}</td>
             <td><a href={href(kind, summary.id)}>{summary.title}</a></td>
-            <td>{status}</td>
+            <td>{statusNames[status] ?? status}</td>
           </tr>
         ))}
       </tbody>
@@ -98,16 +127,19 @@ function ReportView({ report, valid }: { report: Report; valid: string | null })
   );
 }
 
+const Back = () => <p><a href="?">← 全部</a></p>;
+
 async function Compare({ kind, doc }: { kind: Kind; doc: Omit<Doc, "id"> }) {
   const variant = kind === "note" ? "note" : "article";
   const empty = "（没有正文）";
   if (doc.content_format !== "lexical" || !doc.content) {
     return (
-      <>
+      <div className="plate-migration-single">
+        <Back />
         <h1>{doc.title}</h1>
         <p className="plate-migration-note">库里存的已是 {doc.content_format ?? "markdown"}，没有 Lexical 可对比。</p>
         <ArticleBody text={doc.text} contentFormat={doc.content_format} content={doc.content} emptyText={empty} variant={variant} />
-      </>
+      </div>
     );
   }
   const { envelope, report } = await convert(doc.content);
@@ -115,6 +147,7 @@ async function Compare({ kind, doc }: { kind: Kind; doc: Omit<Doc, "id"> }) {
   const checked = plate ? validateDocument(plate, { requireEnvelope: true, fingerprintPolicy: "restamp" }) : null;
   return (
     <>
+      <Back />
       <h1>{doc.title}</h1>
       <ReportView report={report} valid={checked && !checked.ok ? checked.error : null} />
       <div className="plate-migration-columns">
@@ -136,10 +169,18 @@ async function Compare({ kind, doc }: { kind: Kind; doc: Omit<Doc, "id"> }) {
 async function Preview({ searchParams }: { searchParams: Promise<{ type?: string; id?: string; sample?: string }> }) {
   await connection();
   const { type, id, sample: showSample } = await searchParams;
-  if (showSample === "1") return <><p><a href="?">← 全部</a></p><Compare kind="post" doc={sample} /></>;
-  if (!id) return <><h1>Lexical → Plate 迁移预演</h1><p><a href="?sample=1">查看迁移示例：给实况照片保留一张封面</a></p><Index /></>;
+  if (showSample === "1") return <Compare kind="post" doc={sample} />;
+  if (!id) {
+    return (
+      <div className="plate-migration-single">
+        <h1>Lexical → Plate 迁移预演</h1>
+        <p><a href="?sample=1">查看迁移示例：给实况照片保留一张封面</a></p>
+        <Index />
+      </div>
+    );
+  }
   if (!kinds.includes(type as Kind)) notFound();
-  return <><p><a href="?">← 全部</a></p><Compare kind={type as Kind} doc={await load(type as Kind, id)} /></>;
+  return <Compare kind={type as Kind} doc={await load(type as Kind, id)} />;
 }
 
 export default function PlateMigrationPreview({ searchParams }: { searchParams: Promise<{ type?: string; id?: string; sample?: string }> }) {

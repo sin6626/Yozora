@@ -104,8 +104,8 @@ for (const variant of ['note', 'tip', 'important', 'warning', 'caution']) {
   assert.match(markdown, /first[\s\S]*second/)
 }
 
-// 3. Suzuri@919381b alignments: comment -> authorNote, tab/code-snippet -> h4+blocks, nested-doc -> unsupported
-const rich919381b = converted(state(
+// 3. Suzuri@921d360 alignments: comment -> authorNote, tab/code-snippet -> h4+blocks, nested-doc -> unsupported
+const rich921d360 = converted(state(
   para(
     text('公开正文 '),
     { type: 'comment', content: 'PRIVATE_AUTHOR_NOTE_919381B' },
@@ -137,20 +137,20 @@ const rich919381b = converted(state(
   { type: 'footnote-section', definitions: { fn1: '脚注说明' } },
 ))
 
-const nodeTypes = rich919381b.nodes.map((n) => n.type)
+const nodeTypes = rich921d360.nodes.map((n) => n.type)
 assert.equal(nodeTypes.includes('tabs'), false, 'tab/code-snippet 不得再生成已删除的 tabs 节点')
-assert.equal(JSON.stringify(rich919381b.envelope).includes('"type":"comment"'), false, 'comment 必须映射为 authorNote')
-assert.ok(JSON.stringify(rich919381b.envelope).includes('"type":"authorNote"'), 'comment 已映射为 authorNote')
-assert.ok(rich919381b.nodes.some((n) => n.type === 'heading' && n.level === 4 && n.children[0].text === 'Linux'))
-assert.ok(rich919381b.nodes.some((n) => n.type === 'heading' && n.level === 4 && n.children[0].text === 'app.ts'))
+assert.equal(JSON.stringify(rich921d360.envelope).includes('"type":"comment"'), false, 'comment 必须映射为 authorNote')
+assert.ok(JSON.stringify(rich921d360.envelope).includes('"type":"authorNote"'), 'comment 已映射为 authorNote')
+assert.ok(rich921d360.nodes.some((n) => n.type === 'heading' && n.level === 4 && n.children[0].text === 'Linux'))
+assert.ok(rich921d360.nodes.some((n) => n.type === 'heading' && n.level === 4 && n.children[0].text === 'app.ts'))
 assert.ok(nodeTypes.includes('details') && nodeTypes.includes('gallery') && nodeTypes.includes('linkCard') && nodeTypes.includes('columnGroup'))
-assert.ok(rich919381b.nodes.some((n) => n.type === 'codeBlock' && n.language === 'mermaid'))
+assert.ok(rich921d360.nodes.some((n) => n.type === 'codeBlock' && n.language === 'mermaid'))
 // FM-1 public text sanitization check
-assert.equal(rich919381b.markdown.includes('PRIVATE_AUTHOR_NOTE_919381B'), false, '公开 text 不得泄露 authorNote')
-assert.equal(rich919381b.markdown.includes('HIDDEN_SPOILER_TEXT'), false, '公开 text 不得泄露 spoiler 明文')
-assert.equal(rich919381b.markdown.includes('secret.example'), false, '公开 text 不得泄露全剧透链接 URL')
-assert.ok(rich919381b.markdown.includes('■■■'), '公开 text 应遮罩 spoiler')
-assert.match(rich919381b.markdown, /#### Linux[\s\S]*发行版[\s\S]*#### app\.ts[\s\S]*export const ok = true/)
+assert.equal(rich921d360.markdown.includes('PRIVATE_AUTHOR_NOTE_919381B'), false, '公开 text 不得泄露 authorNote')
+assert.equal(rich921d360.markdown.includes('HIDDEN_SPOILER_TEXT'), false, '公开 text 不得泄露 spoiler 明文')
+assert.equal(rich921d360.markdown.includes('secret.example'), false, '公开 text 不得泄露全剧透链接 URL')
+assert.ok(rich921d360.markdown.includes('■■■'), '公开 text 应遮罩 spoiler')
+assert.match(rich921d360.markdown, /#### Linux[\s\S]*发行版[\s\S]*#### app\.ts[\s\S]*export const ok = true/)
 
 // 3b. FM-1 spoiler regression for inline code:true leaves AND codeBlock spoiler leaves
 {
@@ -347,7 +347,60 @@ assert.deepEqual(crs.nodes.map((n) => n.children.map((c) => c.text)), [['Zustand
 assert.ok(!crs.markdown.includes('\r') && !crs.markdown.includes('&#xD;'))
 assert.equal(converted(state({ type: 'code', children: [text('a\r'), { type: 'linebreak' }, text('b')] })).nodes[0].children[0].text, 'a\nb')
 console.log('PASS stray carriage returns')
-console.log('PASS Lexical → Plate 919381b mappings (authorNote, tab/code-snippet h4, nested-doc block, color, excalidraw ref, FM-1 text)')
+
+// 7b. Code source text: formatted leaves flatten with a warning, a pasted language label becomes the language,
+// anything that is not text still blocks.
+const code = (...children) => ({ type: 'code', children })
+const br = { type: 'linebreak' }
+const styledCode = converted(state({
+  ...code(text('const a', 1, { style: 'color: red; font-size: 20px' }), br, { type: 'tab', text: '\t', detail: 2 }, { type: 'code-highlight', text: 'b()', highlightType: 'function' }),
+  language: 'ts',
+}))
+assert.deepEqual(styledCode.nodes, [{ type: 'codeBlock', language: 'typescript', children: [{ text: 'const a\n\tb()' }] }])
+assert.ok(styledCode.report.warnings.some((w) => /flattened to plain text/.test(w)))
+
+assert.equal(converted(state({ type: 'code-block', code: 'a\n\nb\n' })).nodes[0].children[0].text, 'a\n\nb')
+
+const pasted = (label, ...lines) => code(text(label), code(...lines))
+const labelled = converted(state(pasted('powershell', text('netstat -ano'), br, text('# 输出')), pasted('text', text('公网'))))
+assert.deepEqual(labelled.nodes, [
+  { type: 'codeBlock', language: 'powershell', children: [{ text: 'netstat -ano\n# 输出' }] },
+  { type: 'codeBlock', language: 'plaintext', children: [{ text: '公网' }] },
+])
+assert.ok(labelled.report.warnings.some((w) => /label "powershell"/.test(w)))
+for (const inner of [
+  [text('两个 词'), code(text('x'))], // not a language label
+  [text('ts'), code(text('x')), text('y')],
+  [{ type: 'image', src: 'https://example.test/a.png' }],
+  [{ type: 'link', url: 'https://example.test', children: [text('x')] }],
+]) assert.equal(convert(state(code(...inner))).report.status, 'blocked', JSON.stringify(inner))
+
+const listed = converted(state(list('number', [
+  item(text('一')), item(text('二：'), pasted('bash', text('ls')), text('（说明）', 2)), item(pasted('bash', text('pwd'))), item(text('四')),
+], { start: 1 })))
+assert.deepEqual(listed.nodes.map((n) => [n.type, n.listType, n.indent, n.children[0].text]), [
+  ['paragraph', 'numbered', 1, '一'], ['paragraph', 'numbered', 1, '二：'], ['codeBlock', undefined, undefined, 'ls'],
+  ['paragraph', undefined, 1, '（说明）'], ['paragraph', 'numbered', 1, ''], ['codeBlock', undefined, undefined, 'pwd'],
+  ['paragraph', 'numbered', 1, '四'],
+])
+assert.equal(new Set(listed.nodes.filter((n) => n.listType).map((n) => n.listId)).size, 1, 'one list id keeps the numbering going')
+assert.match(listed.markdown, /2\. 二：[\s\S]*3\. [\s\S]*4\. 四/)
+assert.equal(convert(state(list('bullet', [item(text('a'), { type: 'horizontalrule' })]))).report.status, 'blocked')
+console.log('PASS code blocks: formatted, labelled, inside lists; non-text content still blocks')
+
+// 7c. Empty blocks before the first real content are trimmed, later ones and meaningful ones stay.
+const h1 = (...children) => ({ type: 'heading', tag: 'h1', children })
+const trimmed = converted(state(para(text('\r')), h1(text(' ')), para(text('正文')), para(), para(text('尾'))))
+assert.deepEqual(trimmed.nodes.map((n) => n.children[0].text), ['正文', '', '尾'])
+assert.equal(trimmed.report.warnings.filter((w) => /Leading empty/.test(w)).length, 2)
+assert.equal(converted(state(para())).nodes.length, 1, 'an empty document keeps one paragraph')
+assert.equal(converted(state(para({ type: 'katex-inline', equation: 'x' }), para(text('正文')))).nodes.length, 2)
+assert.equal(converted(state(list('bullet', [item()]), para(text('正文')))).nodes.length, 2)
+assert.equal(converted(state({ type: 'quote', children: [para(), para(text('引'))] })).nodes[0].children.length, 2, 'nested blanks stay')
+assert.deepEqual(converted(state(para(text('a'), br, text('b'), br))).nodes[0].children.map((c) => c.text).join(''), 'a\nb', 'a final line break shows only in the editor')
+assert.deepEqual(converted(state(para(text('a'), br, br))).nodes[0].children.map((c) => c.text).join(''), 'a\n', 'a visible blank line stays')
+console.log('PASS leading empty blocks and final line breaks trimmed')
+console.log('PASS Lexical → Plate 921d360 mappings (authorNote, tab/code-snippet h4, nested-doc block, color, excalidraw ref, FM-1 text)')
 
 // 8. CLI guards & offline migration + AI translation hash/sourceBlockSnapshots sync
 const cli = 'scripts/migrate-lexical-to-plate.mjs'

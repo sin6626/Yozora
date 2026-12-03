@@ -1,4 +1,4 @@
-// Markdown → Plate（Suzuri @919381b）标准信封，供 `pnpm draft` 默认模式使用。
+// Markdown → Plate（Suzuri @921d360）标准信封，供 `pnpm draft` 默认模式使用。
 // 基于 @suzuri/editor/schema 的 fromMarkdown 解析标准 Markdown / GFM，再补充：
 // - ::: note/tip/important/warning/caution 容器 → callout（带对应 icon）
 // - ::: details 标题 → details + summary
