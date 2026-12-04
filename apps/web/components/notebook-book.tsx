@@ -27,6 +27,9 @@ export type NotebookBookEntry = {
   body: ReactNode;
 };
 
+// since：第一条是哪天写的（按页面语言写好的日期）
+type BookProps = { entries: NotebookBookEntry[]; profile?: NotebookProfile; since?: string; openId?: string };
+
 type GoTo = (id: string) => (event: MouseEvent) => void;
 
 // 整个网页打开期间只演一次“合着的本子自己翻开”，站内走开再回来直接摊着
@@ -34,12 +37,45 @@ let openedBefore = false;
 
 const plainClick = (event: MouseEvent) => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 
-function Owner({ profile }: { profile?: NotebookProfile }) {
+// 每写一条贴一颗小星星：一行 11 颗，贴得不太齐。画成一条路径，翻页时这页要抄几十份，节点越少越好
+// ponytail: 最多画三行（33 颗），再多只有旁边的数字接着涨；记录多到要换画法时再说
+const STAR_ROW = 11;
+function stars(count: number) {
+  return Array.from({ length: Math.min(count, STAR_ROW * 3) }, (_, i) => {
+    const wobble = (n: number) => Math.sin(i * 12.9898 + n * 78.233) * 43758.5453 % 1; // -1..1，同一颗每次都一样
+    const [cx, cy, turn] = [(i % STAR_ROW) * 24 + 12 + wobble(1) * 2, Math.floor(i / STAR_ROW) * 24 + 12 + wobble(2) * 2, wobble(3) * 0.5];
+    // 取一位小数：服务端和浏览器算出来的末位可能不一样
+    return `M${Array.from({ length: 10 }, (_, k) => [cx + Math.sin(turn + k * Math.PI / 5) * (k % 2 ? 4.2 : 9.5), cy - Math.cos(turn + k * Math.PI / 5) * (k % 2 ? 4.2 : 9.5)].map((v) => v.toFixed(1)).join(" ")).join("L")}Z`;
+  }).join("");
+}
+
+// 封面内侧（手机上是目录页的页头）：这本子是谁的、捡到还给谁、里面记什么、主人的照片，从哪天写起、写了几条。缺哪样就不写哪样
+function Owner({ profile, entries, since }: { profile?: NotebookProfile; entries: NotebookBookEntry[]; since?: string }) {
   const t = useT().notebook;
+  const rows = Math.ceil(Math.min(entries.length, STAR_ROW * 3) / STAR_ROW);
   return (
     <div className="notebook-owner">
-      {profile?.avatar && <NotebookAvatar avatar={profile.avatar} name="" className="notebook-owner-avatar" />}
-      <p>{profile ? rich(t.owner, { name: <b lang="zh-CN">{profile.name}</b> }) : <b>{t.title}</b>}</p>
+      <div className="notebook-owner-words">
+        <p className="notebook-owner-name">
+          {profile ? rich(t.owner, {
+            name: (
+              <b lang="zh-CN">
+                {profile.name}
+                <svg viewBox="0 0 200 12" preserveAspectRatio="none" aria-hidden="true"><path d="M3 8c30-5 62-6 96-4 34 2 66 1 98-3" /></svg>
+              </b>
+            ),
+          }, (part) => <small>{part}</small>) : <b>{t.title}</b>}
+        </p>
+        {profile?.handle && <p className="notebook-owner-found">{rich(t.found, { handle: <span>{profile.handle}</span> })}</p>}
+        {profile?.bio && <p className="notebook-owner-bio" lang="zh-CN">{profile.bio}</p>}
+      </div>
+      {profile?.avatar && <span className="notebook-owner-photo"><NotebookAvatar avatar={profile.avatar} name="" className="notebook-owner-avatar" /></span>}
+      {since && (
+        <p className="notebook-owner-since">
+          <svg viewBox={`0 0 ${Math.min(entries.length, STAR_ROW) * 24} ${rows * 24}`} style={{ "--rows": rows } as CSSProperties} aria-hidden="true"><path d={stars(entries.length)} /></svg>
+          {t.since(since, entries.length)}
+        </p>
+      )}
     </div>
   );
 }
@@ -110,7 +146,7 @@ function Grip({ turner, spread, forward }: { turner: RefObject<PageTurner | null
 }
 
 // 摊开的一本（宽屏）。左右两页是两个普通元素；翻动的纸由 notebook-turner.ts 从这些页面克隆出来画
-function Spreads({ entries, profile, openId }: { entries: NotebookBookEntry[]; profile?: NotebookProfile; openId?: string }) {
+function Spreads({ entries, profile, since, openId }: BookProps) {
   const { notebook: t } = useT();
   const [textParts, setTextParts] = useState<Record<string, number>>({});
   const pages = layoutNotebook(entries, textParts);
@@ -236,7 +272,7 @@ function Spreads({ entries, profile, openId }: { entries: NotebookBookEntry[]; p
   const content = (page: NotebookPage): ReactNode => {
     switch (page.kind) {
       case "inside":
-        return <Owner profile={profile} />;
+        return <Owner profile={profile} entries={entries} since={since} />;
       case "contents":
         return (
           <>
@@ -339,7 +375,7 @@ function Spreads({ entries, profile, openId }: { entries: NotebookBookEntry[]; p
 }
 
 // 手机和窄屏：一条记录就是一张长页，横着划就翻
-function Paper({ entries, profile, openId }: { entries: NotebookBookEntry[]; profile?: NotebookProfile; openId?: string }) {
+function Paper({ entries, profile, since, openId }: BookProps) {
   const { notebook: t } = useT();
   const [id, setId] = useState(openId ?? entries.at(-1)?.id);
   const paper = useRef<HTMLDivElement>(null);
@@ -407,7 +443,7 @@ function Paper({ entries, profile, openId }: { entries: NotebookBookEntry[]; pro
             </>
           ) : (
             <>
-              <Owner profile={profile} />
+              <Owner profile={profile} entries={entries} since={since} />
               <Contents entries={entries} goTo={goTo} />
               <p className="notebook-foot"><a href="/notebook/feed.xml">{t.rss}</a></p>
             </>
@@ -425,7 +461,7 @@ function Paper({ entries, profile, openId }: { entries: NotebookBookEntry[]; pro
   );
 }
 
-export default function NotebookBook(props: { entries: NotebookBookEntry[]; profile?: NotebookProfile; openId?: string }) {
+export default function NotebookBook(props: BookProps) {
   return (
     <div className="notebook">
       <Spreads {...props} />

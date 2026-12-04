@@ -51,6 +51,21 @@ const press = async (x, y) => {
 // 记下看大图那张图每一帧在哪儿，直到 stop
 const trackPhoto = `window.__photo = []; window.__tracking = true; (function tick() { const r = document.querySelector(".lightbox-image")?.getBoundingClientRect(); if (r) window.__photo.push([r.x, r.y, r.width]); if (window.__tracking) requestAnimationFrame(tick); })()`;
 
+// 封面内侧（手机上是目录页的页头）：哪几样超出了纸、哪两样压在一起。日期和星星写在纸袋正面，照片下半截插在袋里，这两样不算压着
+const owner = (root) => browser.evaluate(`(() => {
+  const owner = [...document.querySelectorAll(${JSON.stringify(root)} + " .notebook-owner")].find((el) => el.checkVisibility({ visibilityProperty: true }));
+  const sheet = owner.closest(".notebook-page, .notebook-leaf").getBoundingClientRect();
+  const parts = [...owner.querySelectorAll(".notebook-owner-name, .notebook-owner-found, .notebook-owner-bio, .notebook-owner-photo, .notebook-owner-since")].map((el) => {
+    const r = el.getBoundingClientRect();
+    return { name: el.className.split("-").at(-1), x: r.x, y: r.y, right: r.right, bottom: r.bottom, clipped: el.scrollWidth > el.clientWidth + 1 };
+  });
+  const outside = parts.filter((p) => p.x < sheet.x - 0.5 || p.right > sheet.right + 0.5 || p.y < sheet.y - 0.5 || p.bottom > sheet.bottom + 0.5 || p.clipped).map((p) => p.name);
+  const overlap = parts.flatMap((a, i) => parts.slice(i + 1).filter((b) => a.x < b.right - 0.5 && b.x < a.right - 0.5 && a.y < b.bottom - 0.5 && b.y < a.bottom - 0.5).map((b) => a.name + "×" + b.name)).filter((pair) => pair !== "photo×since");
+  return { parts: parts.map((p) => p.name).join(), outside, overlap, height: owner.getBoundingClientRect().height, bottom: owner.getBoundingClientRect().bottom };
+})()`);
+// 资料里只有名字时的样子：在页面上把账号、介绍、照片拿掉
+const bare = (root) => browser.evaluate(`document.querySelectorAll(${JSON.stringify(root)} + " :is(.notebook-owner-found, .notebook-owner-bio, .notebook-owner-photo)").forEach((el) => el.remove())`);
+
 try {
   // 2. 进来时本子合着，自己翻开到最新一条；整本在一屏里
   await browser.setViewport(1920, 991);
@@ -67,15 +82,15 @@ try {
     leaves.forEach((leaf, i) => { const under = leaves[i + 1]; if (!under?.flat || !leaf.flat) return; window.__stack.pairs++; if (leaf.z - under.z < 0.2) window.__stack.wrong++; });
     if (document.querySelector(".notebook-cover, .notebook-turning")) requestAnimationFrame(tick);
   })()`);
-  // 封面内侧那页跟着硬皮一起转进来，不是硬皮转完了它才突然冒出来：转到一半时小卡片那里已经是纸的颜色
+  // 封面内侧那页跟着硬皮一起转进来，不是硬皮转完了它才突然冒出来：转到一半时已经看得到上面浅色笔写的名字
   const [cx, cy] = await browser.evaluate(`new Promise((done) => (function wait() {
     const page = document.querySelector('.notebook-scene > .notebook-page[data-page="0"]');
     if (new DOMMatrix(getComputedStyle(page).transform).m11 < 0.6) return requestAnimationFrame(wait);
-    const r = page.querySelector(".notebook-owner").getBoundingClientRect();
-    done([r.x + r.width / 2, r.y + r.height * 0.85]);
+    const r = page.querySelector(".notebook-owner-name b").getBoundingClientRect();
+    done([r.x + r.width / 2, r.y + r.height / 2]);
   })())`);
   const inside = await sharp(Buffer.from((await browser.send("Page.captureScreenshot", { format: "png", clip: { x: cx - 30, y: cy - 20, width: 60, height: 40, scale: 1 } })).result.data, "base64")).stats();
-  assert.ok(inside.channels[0].max > 180, `封面翻开时内侧那页跟着转进来：小卡片处最亮 ${inside.channels[0].max}`);
+  assert.ok(inside.channels[0].max > 180, `封面翻开时内侧那页跟着转进来：名字处最亮 ${inside.channels[0].max}`);
   await sleep(4500);
   const stack = await browser.evaluate("window.__stack");
   assert.ok(stack.pairs > 0 && stack.wrong === 0, `连翻时上面的纸压着下面的：${JSON.stringify(stack)}`);
@@ -218,6 +233,24 @@ try {
   await key("ArrowRight");
   await sleep(150);
   assert.equal((await open()).flying, 0, "减少动态效果时直接换页");
+
+  // 5b. 封面内侧：名字、账号、介绍、照片、从哪天写起都在这一页里，互不压着；常见的两种屏幕都一样。
+  //     资料里只有名字时，下面的不留空行（字那一块只剩名字那么高）
+  const insidePage = ".notebook-scene > .notebook-page[data-kind=inside]";
+  for (const [width, height] of [[1920, 991], [1366, 768]]) {
+    await browser.setViewport(width, height);
+    await browser.goto(`${base}/notebook`, 1500);
+    await browser.evaluate(`document.querySelector(".notebook-tab").click()`);
+    await sleep(300);
+    const cover = await owner(insidePage);
+    assert.ok(cover.parts.includes("name") && cover.parts.includes("since"), `${width} 宽：封面内侧写着是谁的、从哪天写起：${cover.parts}`);
+    if (index.profile?.avatar) assert.ok(cover.parts.includes("photo"), "封面内侧有照片");
+    assert.deepEqual([cover.outside, cover.overlap], [[], []], `${width} 宽：封面内侧的东西都在纸里、互不压着：${JSON.stringify(cover)}`);
+  }
+  await bare(insidePage);
+  assert.deepEqual(await browser.evaluate(`(() => { const words = document.querySelector(${JSON.stringify(insidePage)} + " .notebook-owner-words"); return Math.round(words.getBoundingClientRect().height - words.firstElementChild.getBoundingClientRect().height); })()`), 0, "只有名字时，名字下面不留空行");
+  assert.deepEqual((await owner(insidePage)).overlap, [], "只有名字时也不压着");
+  await browser.setViewport(1920, 991);
   await browser.send("Emulation.setEmulatedMedia", { features: [] });
 
   // 6. 写不下一页的长文字接到下一页（调试页示例）：两页的字不一样，都不超出纸
@@ -333,6 +366,17 @@ try {
   await browser.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
   assert.equal(hovered, plain, "触屏上点过的按钮不留悬停色");
   await browser.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  // 目录页的页头（和封面内侧是同一份）：不超出纸、互不压着，而且不用滚就看得到目录的第一条；只有名字时不留空
+  await browser.evaluate("scrollTo({ top: 0, behavior: 'instant' })");
+  await browser.evaluate(`document.querySelector(".notebook-bar button:nth-child(2)").click()`);
+  await sleep(1600);
+  const head = await owner(".notebook-leaf");
+  assert.deepEqual([head.outside, head.overlap, (await phone()).overflow <= 0], [[], [], true], `手机目录页的页头都在纸里、互不压着：${JSON.stringify(head)}`);
+  const firstRow = await browser.evaluate(`(() => { const row = document.querySelector(".notebook-leaf .notebook-contents a").getBoundingClientRect(); return { top: Math.round(row.top), bottom: Math.round(row.bottom), bar: Math.round(document.querySelector(".notebook-bar").getBoundingClientRect().top), scroll: scrollY }; })()`);
+  assert.ok(firstRow.scroll === 0 && firstRow.top > head.bottom && firstRow.bottom <= firstRow.bar, `手机上不用滚就看得到目录第一条：${JSON.stringify(firstRow)}`);
+  await bare(".notebook-leaf");
+  const nameOnly = await owner(".notebook-leaf");
+  assert.ok(nameOnly.overlap.length === 0 && nameOnly.height < head.height && nameOnly.height <= 72, `手机上只有名字时页头不留空：${JSON.stringify(nameOnly)}`);
 
   // 8. 外文页面：中文内容都标了语言
   await browser.setViewport(1920, 991);
@@ -348,7 +392,7 @@ try {
   assert.ok(labels.length > 1 && labels.every(([, fits]) => fits), `英文索引贴的字都在贴纸里：${JSON.stringify(labels)}`);
 
   assert.deepEqual(browser.errors, [], `页面报错：${browser.errors.join("\n")}`);
-  console.log(`PASS 真的小本子：${entries.length} 条，自己翻开、翻页、目录、单条链接、四格不裁边、长文字分页、手机长页、减少动态效果、真实 404`);
+  console.log(`PASS 真的小本子：${entries.length} 条，自己翻开、翻页、目录、封面内侧、单条链接、四格不裁边、长文字分页、手机长页、减少动态效果、真实 404`);
 } finally {
   await browser.close();
 }

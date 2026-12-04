@@ -401,6 +401,9 @@ const zh = {
     title: "真的小本子",
     note: "每日推进、踩坑复盘与四格日常。",
     owner: "这本子是{name}的",
+    // 封面内侧：{handle} 是本子主人的账号；{since} 是第一条的日期（Intl 按语言写的 2026/11/29）
+    found: "捡到的话，请还给 {handle}",
+    since: msg<[since: string, count: number]>("从 {since} 写起，已经 {count} 条了"),
     contents: "目录",
     tabs: "索引贴",
     comic: "四格",

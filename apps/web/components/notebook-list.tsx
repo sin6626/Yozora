@@ -58,8 +58,11 @@ export async function NotebookVolume({ entries, profile, openId, sampleSrcs }: {
   sampleSrcs?: Readonly<Record<string, readonly string[]>>;
 }) {
   const lang = htmlLang(await getLocale());
+  // 封面内侧写的“从哪天写起”：最早那一条的日期
+  const first = entries.at(-1);
+  const since = first && new Intl.DateTimeFormat(lang, { timeZone, year: "numeric", month: "numeric", day: "numeric" }).format(new Date(first.publishedAt));
   // key：站内换到另一条的链接时，从那一条重新打开
-  return <NotebookBook key={openId ?? ""} entries={toBookEntries(entries, lang, sampleSrcs)} profile={profile} openId={openId} />;
+  return <NotebookBook key={openId ?? ""} entries={toBookEntries(entries, lang, sampleSrcs)} profile={profile} since={since} openId={openId} />;
 }
 
 export default async function NotebookList({ searchParams }: { searchParams: Promise<{ id?: string | string[] }> }) {

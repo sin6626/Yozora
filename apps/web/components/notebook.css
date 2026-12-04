@@ -433,35 +433,128 @@
   color: var(--book-ink-soft);
 }
 
-/* 封面内侧 */
+/* 封面内侧：深色环衬，字是用浅色中性笔直接写上去的；下半截粘着一个纸袋，照片插在里面。靠中缝那道暗线是硬皮的折痕 */
 .notebook-page[data-kind="inside"] {
-  display: grid;
-  place-items: center;
-  background: var(--book-cover-light);
+  background:
+    linear-gradient(270deg, transparent calc(24 * var(--u)), var(--book-cover) 0, transparent calc(28 * var(--u))),
+    var(--book-cover-light);
 }
 
 .notebook-owner {
-  width: calc(340 * var(--u));
-  padding: calc(40 * var(--u));
-  background: var(--book-paper);
-  text-align: center;
+  --owner-ink: var(--book-star-edge);
+  --owner-soft: color-mix(in srgb, var(--book-star-edge) 58%, transparent);
+  --owner-mark: var(--book-star);
+  position: absolute;
+  inset: calc(56 * var(--u)) calc(64 * var(--u)) calc(30 * var(--u));
+  display: flex;
+  flex-direction: column;
+  color: var(--owner-ink);
 }
 
-.notebook-owner p { margin: 0; color: var(--book-ink-soft); text-wrap: balance; }
+/* 纸袋的正面：袋口斜着，左高右低；袋口上面那道暗的是袋子里面。盖住照片的下半截，所以画在照片上面一层。
+   68.2% 是按这个盒子的宽高算的：袋口在左边离盒子顶 30、右边 124（斜 9 度） */
+.notebook-owner::after {
+  content: "";
+  position: absolute;
+  inset: auto calc(-38 * var(--u)) calc(-30 * var(--u)) calc(-64 * var(--u));
+  height: calc(296 * var(--u));
+  background: linear-gradient(9deg, color-mix(in srgb, var(--book-cover-light) 97%, var(--book-star-edge)) 68.2%, color-mix(in srgb, var(--book-cover-light) 80%, var(--book-star-edge)) 0 calc(68.2% + 1.5px), var(--book-cover-dark) 0, transparent calc(68.2% + 12 * var(--u)));
+  pointer-events: none;
+}
 
-.notebook-owner b {
-  display: block;
-  color: var(--book-ink);
-  font-size: 1.55em;
+.notebook-owner p { margin: 0; }
+
+/* 字只写在上面八行里，再多就写到照片和纸袋上了：名字很长、介绍很长时在整行处截住 */
+.notebook-owner-words {
+  max-height: calc(8 * var(--line));
+  overflow: hidden;
+}
+
+/* 名字和右页的“目录”写在同一行上；这一行按名字的字号排，前后的小字跟着它的基线 */
+.notebook-owner-name {
+  font-size: 2.2em;
+  line-height: calc(2 * var(--line));
+}
+
+.notebook-owner-name small {
+  color: var(--owner-soft);
+  font-size: calc(1em / 2.2);
+}
+
+.notebook-owner-name b {
+  position: relative;
+  display: inline-block; /* 平常整个名字不拆开，一行放不下才折 */
+  max-width: 100%;
   font-weight: 400;
-  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.notebook-owner-name small + b { margin-left: 0.14em; }
+.notebook-owner-name b:has(+ small) { margin-right: 0.14em; }
+
+/* 名字下面随手划的一道（名字折成两行时划在最后一行下面） */
+.notebook-owner-name svg {
+  position: absolute;
+  top: calc(100% - 1lh / 2 + 0.5em);
+  left: 0;
+  width: 100%;
+  height: 0.24em;
+  overflow: visible;
+  fill: none;
+  stroke: var(--owner-mark);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.notebook-owner-name path { vector-effect: non-scaling-stroke; }
+
+.notebook-owner-found { color: var(--owner-soft); overflow-wrap: anywhere; }
+.notebook-owner-found span { color: var(--owner-mark); }
+
+.notebook-owner p.notebook-owner-bio {
+  display: -webkit-box;
+  margin-top: var(--line);
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+/* 写在纸袋正面；和右页页脚那行字一样高 */
+.notebook-owner-since {
+  position: absolute;
+  z-index: 1;
+  bottom: 0;
+  left: 0;
+  color: var(--owner-soft);
+  font-size: calc(18 * var(--u));
+  line-height: calc(24 * var(--u));
+  white-space: nowrap;
+}
+
+.notebook-owner-since svg {
+  display: block;
+  height: calc(var(--rows) * 24 * var(--u));
+  margin-bottom: calc(8 * var(--u));
+  fill: var(--owner-mark);
+}
+
+/* 拍立得：下面那截白边插在纸袋里 */
+.notebook-owner-photo {
+  position: absolute;
+  right: calc(2 * var(--u));
+  bottom: calc(126 * var(--u));
+  width: calc(190 * var(--u));
+  padding: calc(10 * var(--u)) calc(10 * var(--u)) calc(64 * var(--u));
+  background: var(--book-print);
+  box-shadow: 0 1px 2px var(--book-cover-dark), 0 calc(8 * var(--u)) calc(16 * var(--u)) calc(-8 * var(--u)) var(--book-cover-dark);
+  rotate: 5deg;
 }
 
 .notebook-owner-avatar {
-  width: calc(112 * var(--u));
-  height: calc(112 * var(--u));
-  margin: 0 auto calc(16 * var(--u));
-  border-radius: var(--radius-full);
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
   object-fit: cover;
 }
 
@@ -650,7 +743,62 @@
   .notebook-body p { text-align: start; }
   .notebook-print { width: 100%; margin-top: var(--space-8); }
   .notebook-print img { max-height: 70dvh; }
-  .notebook-owner { width: 100%; margin-bottom: var(--space-6); background: none; }
+
+  /* 目录页的页头：同样这几样写在纸上，换成墨水的颜色；没有纸袋，照片缩小用胶带贴在左上角 */
+  .notebook-owner {
+    --owner-ink: var(--book-ink);
+    --owner-soft: var(--book-ink-soft);
+    --owner-mark: var(--book-pen);
+    position: static;
+    display: grid;
+    grid-template: "photo name" auto "photo found" auto "bio bio" auto "since since" auto / auto minmax(0, 1fr);
+    margin-bottom: var(--space-6);
+    line-height: 1.6;
+  }
+
+  .notebook-owner::after { content: none; }
+  .notebook-owner-words { display: contents; }
+  .notebook-owner-name { grid-area: name; align-self: end; font-size: 1.5em; line-height: 1.3; }
+  .notebook-owner-name small { font-size: calc(1em / 1.5); }
+  .notebook-owner-found { grid-area: found; align-self: start; font-size: var(--text-sm); }
+  .notebook-owner p.notebook-owner-bio { grid-area: bio; margin-top: var(--space-4); color: var(--owner-soft); }
+
+  .notebook-owner p.notebook-owner-since {
+    position: static;
+    grid-area: since;
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+    margin-top: var(--space-2);
+    font-size: var(--text-sm);
+    line-height: inherit;
+    white-space: normal;
+  }
+
+  .notebook-owner-since svg { flex: none; height: calc(var(--rows) * 1rem); margin: 0; }
+
+  .notebook-owner-photo {
+    position: relative;
+    inset: auto;
+    grid-area: photo;
+    align-self: center;
+    width: 4.25rem;
+    margin: 0.5rem var(--space-4) 0 0.125rem;
+    padding: 0.25rem;
+    rotate: -4deg;
+  }
+
+  .notebook-owner-photo::before {
+    content: "";
+    position: absolute;
+    top: -0.375rem;
+    left: calc(50% - 1rem);
+    width: 2rem;
+    height: 0.75rem;
+    background: color-mix(in srgb, var(--book-star) 62%, transparent);
+    rotate: -5deg;
+  }
+
   .notebook-contents a { padding-block: 0.375rem; }
 
   .notebook-foot {
