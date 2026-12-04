@@ -72,6 +72,27 @@
   --preview-ink-glow: light-dark(rgb(255 255 255 / 40%), rgb(160 160 170 / 16%));
   --preview-ink-moon: light-dark(#ffffff, #f0dba5);
 
+  /* 真的小本子（components/notebook.css）：照她定稿图里抱着的那本——深藏青硬皮、金色星星贴纸、米白书页。
+     是一件实物，所以三套配色都一样；熄灯时纸暗一点，像只有月光照着 */
+  --book-cover: #1e1b30;
+  --book-cover-light: #2a2642;
+  --book-cover-dark: #15121f;
+  --book-star: #e9c47c;
+  --book-star-edge: #f7ecd2;
+  --book-ribbon: #8d5a96;
+  --book-paper: light-dark(#fbf6ec, #e8dfd0);
+  --book-paper-edge: light-dark(#e2d8c8, #cfc4b2);
+  --book-print: #fffdf7;                               /*照片、漫画的白边*/
+  --book-ink: #2b2444;
+  --book-ink-soft: #5d5273;
+  --book-pen: #8a3f7f;                                 /*另一支笔：标签、悬停*/
+  --book-rule: rgb(84 66 120 / 15%);
+  --book-fold: rgb(52 32 62 / 26%);                    /*中缝的阴影*/
+  --book-shadow: light-dark(rgb(60 36 80 / 30%), rgb(0 0 0 / 60%));
+  --book-tab-1: #d9c6e4;
+  --book-tab-2: #e9c47c;
+  --book-tab-3: #e6b3bf;
+
   /* 柔光：代替硬投影，熄灯时是淡淡的粉紫光晕 */
   --shadow-soft: 0 1px 2px light-dark(rgb(35 29 51 / 6%), rgb(0 0 0 / 30%)), 0 8px 24px -12px light-dark(rgb(155 79 150 / 22%), rgb(224 166 232 / 18%));
   --shadow-popup: 0 2px 6px light-dark(rgb(35 29 51 / 8%), rgb(0 0 0 / 40%)), 0 16px 40px -12px light-dark(rgb(155 79 150 / 28%), rgb(224 166 232 / 22%));

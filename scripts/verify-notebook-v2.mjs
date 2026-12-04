@@ -92,49 +92,27 @@ assert.deepEqual(plain(maxProfileIdx.profile), {
 });
 assert.equal(notebook.notebookMediaUrl(maxProfileIdx.profile.avatar), "/api/notebook/media/profile/avatar.webp?v=abcd1234");
 
-// 2. Media views (all / media / comic) including 5-image non-comic regression
-assert.equal(notebook.parseNotebookMediaView(undefined), "all");
-assert.equal(notebook.parseNotebookMediaView(""), "all");
-assert.equal(notebook.parseNotebookMediaView("all"), "all");
-assert.equal(notebook.parseNotebookMediaView("media"), "media");
-assert.equal(notebook.parseNotebookMediaView("comic"), "comic");
-assert.equal(notebook.parseNotebookMediaView("video"), null);
-
+// 2. 排页：有图的从左页开始、字和图面对面；纯文字接着写；写不下的占几页；结尾总是“还没写到这儿”，总页数是偶数
 const img = (n, extra = {}) => ({ path: `a/${n}.webp`, hash: `${String(n).padStart(8, "0")}`, ...extra });
-const viewEntries = [
-  { id: "v-text", publishedAt: "2026-11-28T21:00:00+08:00", tags: ["复盘"], content: "text", images: [] },
-  { id: "v-single", publishedAt: "2026-11-30T16:30:00Z", tags: ["插画"], content: "1img", images: [img(1, { width: 800, height: 800 })] },
-  { id: "v-strip", publishedAt: "2026-12-01T00:10:00+08:00", tags: ["复盘"], content: "strip", images: [img(2, { width: 600, height: 1500 })] },
-  { id: "v-grid2", publishedAt: "2026-11-29T10:00:00+08:00", tags: ["日常"], content: "2img", images: [img(3), img(4)] },
-  { id: "v-grid3", publishedAt: "2026-11-18T23:59:00+08:00", tags: ["日常"], content: "3img-before-window", images: [img(5), img(6), img(7)] },
-  { id: "v-grid4", publishedAt: "2026-11-29T22:15:00+08:00", tags: ["四格", "复盘"], content: "4img", images: [img(8), img(9), img(10), img(11)] },
-  { id: "v-grid5", publishedAt: "2026-11-27T18:00:00+08:00", tags: ["摄影"], content: "5img-not-comic", images: [img(12), img(13), img(14), img(15), img(16)] },
-  { id: "v-future", publishedAt: "2026-12-03T00:01:00+08:00", tags: [], content: "after-window", images: [] },
-];
-assert.equal(notebook.isNotebookComicEntry(viewEntries[2]), true, "tall vertical strip is comic");
-assert.equal(notebook.isNotebookComicEntry(viewEntries[5]), true, "strict 4 images is comic");
-assert.equal(notebook.isNotebookComicEntry(viewEntries[6]), false, "5 normal images must NOT be classified as comic");
-assert.deepEqual(plain(notebook.countNotebookViews(viewEntries)), { all: 8, media: 6, comic: 2 });
-assert.deepEqual(plain(notebook.filterNotebookByView(viewEntries, "media").map((e) => e.id)), ["v-single", "v-strip", "v-grid2", "v-grid3", "v-grid4", "v-grid5"]);
-assert.deepEqual(plain(notebook.filterNotebookByView(viewEntries, "comic").map((e) => e.id)), ["v-strip", "v-grid4"]);
-assert.deepEqual(plain(notebook.paginateNotebookEntries(viewEntries, { view: "comic", tag: "复盘" }).data.map((e) => e.id)), ["v-strip", "v-grid4"]);
-assert.deepEqual(plain(notebook.paginateNotebookEntries(viewEntries, { view: "comic", day: "2026-11-29" }).data.map((e) => e.id)), ["v-grid4"]);
-assert.deepEqual(plain(notebook.paginateNotebookEntries(viewEntries, { day: "2026-12-01" }).data.map((e) => e.id)), ["v-single", "v-strip"]);
-assert.deepEqual(plain(notebook.paginateNotebookEntries(viewEntries, { view: "comic", id: "v-text" }).data.map((e) => e.id)), ["v-text"]);
-assert.equal(notebook.parseNotebookDay("2026-12-01"), "2026-12-01");
-assert.equal(notebook.parseNotebookDay("2026-02-30"), null);
-assert.equal(notebook.parseNotebookDay("2026-12-01T00:00:00+08:00"), null);
+assert.equal(notebook.isNotebookComicEntry({ images: [img(2, { width: 600, height: 1500 })] }), true, "tall vertical strip is comic");
+assert.equal(notebook.isNotebookComicEntry({ images: [1, 2, 3, 4].map((n) => img(n)) }), true, "strict 4 images is comic");
+assert.equal(notebook.isNotebookComicEntry({ images: [1, 2, 3, 4, 5].map((n) => img(n)) }), false, "5 normal images must NOT be classified as comic");
+const layoutKeys = (...args) => plain(notebook.layoutNotebook(...args).map((page) => page.key));
+assert.deepEqual(layoutKeys([]), ["inside", "contents:0", "unwritten", "after:unwritten"]);
+assert.deepEqual(
+  layoutKeys([{ id: "note-a", images: [] }, { id: "note-b", images: [] }, { id: "comic", images: [1, 2] }, { id: "photo", images: [1] }]),
+  ["inside", "contents:0", "text:note-a:0", "text:note-b:0", "text:comic:0", "image:comic:0", "image:comic:1", "after:image:comic:1", "text:photo:0", "image:photo:0", "unwritten", "after:unwritten"],
+);
+assert.deepEqual(
+  layoutKeys([{ id: "long", images: [] }, { id: "photo", images: [1] }], { long: 3 }),
+  ["inside", "contents:0", "text:long:0", "text:long:1", "text:long:2", "after:text:long:2", "text:photo:0", "image:photo:0", "unwritten", "after:unwritten"],
+);
+const manyPages = notebook.layoutNotebook(Array.from({ length: 30 }, (_, n) => ({ id: `n-${n}`, images: n % 3 ? [] : [1] })));
+assert.deepEqual(plain(manyPages.filter((page) => page.kind === "contents").map((page) => page.from)), [0, 14, 28], "目录写不下时接着往后写");
+assert.equal(new Set(manyPages.map((page) => page.key)).size, manyPages.length, "每页的 key 不重复");
+assert.equal(manyPages.length % 2, 0);
 
-// 3. Asia/Shanghai date-key determinism (reject naive timestamps) + nanosecond comparison + 14-day activity
-assert.equal(notebook.toShanghaiDateKey("2026-11-30"), "2026-11-30");
-assert.equal(notebook.toShanghaiDateKey("2026-11-30T15:59:59Z"), "2026-11-30");
-assert.equal(notebook.toShanghaiDateKey("2026-11-30T16:00:00Z"), "2026-12-01");
-assert.equal(notebook.toShanghaiDateKey(new Date("2026-11-30T16:00:00Z")), "2026-12-01");
-for (const badDate of ["2026-11-30T20:00:00", "2026-11-30 20:00:00", "2026/11/30", "2026-02-30"]) {
-  assert.throws(() => notebook.toShanghaiDateKey(badDate), (err) => err?.name === "RangeError", `should reject host-TZ dependent/invalid date: ${badDate}`);
-  assert.throws(() => notebook.computeNotebookActivity([], { endDate: badDate }), (err) => err?.name === "RangeError");
-}
-
+// 3. 时间比较精确到纳秒
 assert.equal(notebook.compareNotebookTimestamps("2026-12-01T10:00:00.123000001+08:00", "2026-12-01T10:00:00.123000002+08:00"), -1);
 assert.equal(notebook.compareNotebookTimestamps("2026-12-01T10:00:00.000000002+08:00", "2026-12-01T02:00:00.000000001Z"), 1);
 assert.equal(notebook.compareNotebookTimestamps("2026-12-01T10:00:00.123456789+08:00", "2026-12-01T02:00:00.123456789Z"), 0);
@@ -149,26 +127,6 @@ const nsIndex = notebook.parseNotebookIndex({
   ],
 });
 assert.deepEqual(plain(nsIndex.entries.map((e) => e.id)), ["b-equal-ns", "z-later-ns", "a-earlier-ns"]);
-const nsAct = notebook.computeNotebookActivity(nsIndex.entries.slice().reverse(), { days: 3, endDate: "2026-12-02" });
-assert.equal(nsAct.days.find((d) => d.date === "2026-12-01")?.latestEntryId, "b-equal-ns");
-
-const actDateStr = notebook.computeNotebookActivity(viewEntries, { endDate: "2026-12-02" });
-const actIsoStr = notebook.computeNotebookActivity(viewEntries, { endDate: "2026-12-02T12:00:00+08:00" });
-assert.deepEqual(plain(actDateStr), plain(actIsoStr));
-assert.equal(actDateStr.days.length, 14);
-assert.equal(actDateStr.days[0].date, "2026-11-19");
-assert.equal(actDateStr.days[13].date, "2026-12-02");
-assert.equal(actDateStr.activeDays, 4);
-assert.equal(actDateStr.totalEntries, 6);
-const actMap = Object.fromEntries(actDateStr.days.map((d) => [d.date, d]));
-assert.deepEqual(plain(actMap["2026-11-27"]), { date: "2026-11-27", count: 1, hasMedia: true, hasComic: false, latestEntryId: "v-grid5" });
-assert.deepEqual(plain(actMap["2026-11-28"]), { date: "2026-11-28", count: 1, hasMedia: false, hasComic: false, latestEntryId: "v-text" });
-assert.deepEqual(plain(actMap["2026-11-29"]), { date: "2026-11-29", count: 2, hasMedia: true, hasComic: true, latestEntryId: "v-grid4" });
-assert.deepEqual(plain(actMap["2026-12-01"]), { date: "2026-12-01", count: 2, hasMedia: true, hasComic: true, latestEntryId: "v-single" });
-assert.deepEqual(plain(actMap["2026-12-02"]), { date: "2026-12-02", count: 0, hasMedia: false, hasComic: false });
-assert.deepEqual(plain(notebook.computeNotebookActivity([], { days: 4, endDate: "2024-03-02" }).days.map((d) => d.date)), ["2024-02-28", "2024-02-29", "2024-03-01", "2024-03-02"]);
-assert.throws(() => notebook.computeNotebookActivity([], { days: 0 }), (err) => err?.name === "RangeError");
-
 // 4. profile.avatar allowlist proxy: local (200/HEAD/404/503 hash mismatch) + remote (404/200 immutable/cache hit + 503 hash mismatch)
 const envKeys = [
   "KUONSHIN_LOCAL_DIR",
@@ -306,207 +264,17 @@ try {
   assert.equal(remBadHead.headers.get("cache-control"), "no-store");
   assert.deepEqual(readdirSync(remoteBadDir), [], "remote avatar hash mismatch must not persist cache or tmp files");
 
-  // 5. T07 UI components: direction C aside + direction B stream (with & without profile), zero hardcoded persona, lightbox gallery trigger
-  const zhMsgMod = loadTs("../apps/web/lib/i18n/msg.ts");
-  const zhMessages = loadTs("../apps/web/lib/i18n/messages/zh.ts", { "../msg": zhMsgMod }).default;
-  const { default: NotebookAvatar } = loadTs("../apps/web/components/notebook-avatar.tsx", { "../lib/notebook": notebook }, true);
-  const glideMod = loadTs("../apps/web/components/notebook-glide.ts", {}, false);
-  const i18nConfigMock = {
-    htmlLang: () => "zh-CN",
-    localizeHref: (href, locale) => (locale === "zh" ? href : `/${locale}${href}`),
-  };
-  const { default: NotebookAside } = loadTs(
-    "../apps/web/components/notebook-aside.tsx",
-    {
-      "lucide-react": { Rss: () => null },
-      "../lib/i18n/config": i18nConfigMock,
-      "./locale-provider": {
-        __esModule: true,
-        default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children),
-        useLocale: () => "zh",
-      },
-      "./notebook-avatar": { __esModule: true, default: NotebookAvatar },
-      "./notebook-glide": glideMod,
-      "./notebook-aside.css": {},
-    },
-    true,
-  );
-  const { default: NotebookBody } = loadTs(
-    "../apps/web/components/notebook-body.tsx",
-    {
-      "../lib/notebook": notebook,
-      "./locale-provider": { __esModule: true, default: ({ href, children }) => React.createElement("a", { href }, children) },
-    },
-    true,
-  );
-  const lightboxMod = loadTs(
-    "../apps/web/components/image-lightbox.tsx",
-    {
-      "@base-ui/react/dialog": { Dialog: {} },
-      "lucide-react": { ChevronLeft: () => null, ChevronRight: () => null, X: () => null },
-      "./locale-provider": { useT: () => zhMessages },
-      "./image-lightbox.css": {},
-    },
-    true,
-  );
-  const mediaMod = loadTs(
-    "../apps/web/components/notebook-media.tsx",
-    {
-      "lucide-react": { ImageOff: () => null, Images: () => null },
-      "../lib/notebook": notebook,
-      "./image-lightbox": lightboxMod,
-      "./locale-provider": { useT: () => zhMessages },
-    },
-    true,
-  );
-  const { default: NotebookWorkspace } = loadTs(
-    "../apps/web/components/notebook-workspace.tsx",
-    {
-      "lucide-react": { Maximize2: () => null, Minimize2: () => null, X: () => null },
-      "../lib/address-typing": { realHref: () => "http://127.0.0.1:2323/notebook" },
-      "../lib/i18n/config": i18nConfigMock,
-      "../lib/notebook": notebook,
-      "./image-lightbox": { __esModule: true, default: ({ children }) => React.createElement("div", null, children) },
-      "./locale-provider": { useLocale: () => "zh", useT: () => zhMessages },
-      "./notebook-aside": { __esModule: true, default: NotebookAside },
-      "./notebook-avatar": { __esModule: true, default: NotebookAvatar },
-      "./notebook-copy-link": { __esModule: true, default: () => React.createElement("button", { type: "button" }, "复制直链") },
-      "./notebook-glide": glideMod,
-      "./notebook-media": mediaMod,
-    },
-    true,
-  );
-  const listMod = loadTs(
-    "../apps/web/components/notebook-list.tsx",
-    {
-      "lucide-react": { Maximize2: () => null },
-      "next/headers": { headers: async () => new Headers() },
-      "next/navigation": { notFound: () => { throw new Error("NOT_FOUND"); }, unstable_rethrow: () => {} },
-      "../lib/date": dateMod,
-      "../lib/i18n/config": i18nConfigMock,
-      "../lib/i18n/server": { getLocale: async () => "zh", getT: async () => zhMessages },
-      "../lib/notebook": notebook,
-      "../lib/notebook-data": {
-        NOTEBOOK_PROXY_FAILURE_HEADER: "x-yozora-notebook-proxy-token",
-        verifyNotebookProxyFailureToken: () => null,
-        loadNotebookIndex: async () => ({ version: 1, generatedAt: "2026-12-01T10:00:00+08:00", entries: [] }),
-      },
-      "./image-lightbox": { __esModule: true, default: ({ children }) => React.createElement("div", null, children) },
-      "./load-error": { __esModule: true, default: () => null },
-      "./locale-provider": { __esModule: true, default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children) },
-      "./notebook-avatar": { __esModule: true, default: NotebookAvatar },
-      "./notebook-body": { __esModule: true, default: NotebookBody },
-      "./notebook-copy-link": { __esModule: true, default: () => React.createElement("button", { type: "button" }, "复制直链") },
-      "./notebook-media": mediaMod,
-      "./notebook-workspace": { __esModule: true, default: NotebookWorkspace },
-      "./details-sidebar.css": {},
-      "./notebook.css": {},
-    },
-    true,
-  );
-
-  const sampleProfile = {
-    name: "Sample Writer",
-    handle: "@sample_writer",
-    bio: "Notes from orbit.",
-    avatar: { path: "profile/avatar.webp", hash: "abcd1234", width: 256, height: 256 },
-  };
-  const asideWithProfile = renderToStaticMarkup(React.createElement(NotebookAside, {
-    profile: sampleProfile,
-    allTags: [{ name: "复盘", count: 2 }],
-    viewCounts: { all: 4, media: 3, comic: 1 },
-    activity: actDateStr,
-    activeView: "all",
-    href: listMod.notebookHref,
-    t: zhMessages.notebook,
-    clearFilterTitle: zhMessages.list.clearFilter,
-  }));
-  assert.ok(asideWithProfile.includes("/api/notebook/media/profile/avatar.webp?v=abcd1234"), "aside must render profile avatar via media proxy");
-  assert.ok(asideWithProfile.includes("Sample Writer") && asideWithProfile.includes("@sample_writer"), "aside must render profile name and handle");
-  assert.ok(asideWithProfile.includes("?view=media") && asideWithProfile.includes("?view=comic"), "aside must render media/comic view switches");
-  assert.ok(asideWithProfile.includes("?day=2026-11-29"), "aside 14d constellation must link lit day to ?day=YYYY-MM-DD");
-
-  const asideNoProfile = renderToStaticMarkup(React.createElement(NotebookAside, {
-    allTags: [],
-    viewCounts: { all: 0, media: 0, comic: 0 },
-    activity: notebook.computeNotebookActivity([], { endDate: "2026-12-02" }),
-    activeView: "all",
-    href: listMod.notebookHref,
-    t: zhMessages.notebook,
-    clearFilterTitle: zhMessages.list.clearFilter,
-  }));
-  assert.ok(!asideNoProfile.includes("<img") && !asideNoProfile.includes("notebook-profile-handle"), "aside without profile must omit avatar and handle");
-
-  const streamWithProfile = renderToStaticMarkup(await listMod.NotebookStream({
-    entries: [viewEntries[5]],
-    profile: sampleProfile,
-    referenceYear: "2026",
-  }));
-  assert.ok(streamWithProfile.includes("data-has-avatar") && streamWithProfile.includes('data-lightbox-open="0"'), "stream card must render avatar column and gallery trigger");
-  assert.ok(streamWithProfile.includes("4 张图") && streamWithProfile.includes("Sample Writer") && streamWithProfile.includes("@sample_writer"));
-
-  const streamNoProfile = renderToStaticMarkup(await listMod.NotebookStream({
-    entries: [viewEntries[0]],
-    referenceYear: "2026",
-  }));
-  assert.ok(!streamNoProfile.includes("data-has-avatar") && !streamNoProfile.includes("notebook-handle"), "stream card without profile must collapse avatar column");
-
-  for (const rel of [
-    "../apps/web/components/notebook-aside.tsx",
-    "../apps/web/components/notebook-avatar.tsx",
-    "../apps/web/components/notebook-list.tsx",
-    "../apps/web/components/notebook-copy-link.tsx",
-    "../apps/web/components/notebook-workspace.tsx",
-    "../apps/web/components/notebook-glide.ts",
-  ]) {
-    const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+  // 5. 组件里不写死人设；地址里只认 ?id=，旧的筛选链接照样打开本子
+  for (const rel of ["notebook-avatar.tsx", "notebook-list.tsx", "notebook-book.tsx", "notebook-copy-link.tsx"]) {
+    const src = readFileSync(new URL(`../apps/web/components/${rel}`, import.meta.url), "utf8");
     assert.ok(!/久遠\s*真|@kuonshin/i.test(src), `${rel} must never hardcode persona name or handle`);
   }
-
-  // URL helper & client popstate search parser parity
-  assert.equal(notebook.notebookHref({ view: "all", page: 1 }), "/notebook");
-  assert.equal(notebook.notebookHref({ view: "media", tag: "日常", day: "2026-12-01", page: 2 }), "/notebook?view=media&day=2026-12-01&tag=%E6%97%A5%E5%B8%B8&page=2");
-  assert.equal(notebook.notebookHref({ id: "v-grid4", view: "comic", tag: "日常" }), "/notebook?id=v-grid4");
-  const validSet = new Set(["v-grid4", "v-text"]);
-  assert.deepEqual(plain(notebook.parseNotebookSearch("?view=comic&day=2026-11-29&tag=%E5%A4%8D%E7%9B%98&page=2", validSet)), {
-    view: "comic",
-    tag: "复盘",
-    day: "2026-11-29",
-    page: 2,
-  });
-  assert.deepEqual(plain(notebook.parseNotebookSearch("?id=v-grid4&view=comic", validSet)), {
-    view: "all",
-    id: "v-grid4",
-    page: 1,
-  });
-  assert.deepEqual(plain(notebook.parseNotebookSearch("?id=missing-id", validSet)), {
-    view: "all",
-    page: 1,
-  });
-
-  // Strict query validator & proxy 404 helper (11 invalid query cases + unconfigured graceful pass-through)
-  for (const bad of [
-    "id=INVALID!",
-    "page=abc",
-    "page=0",
-    "tag=",
-    "tag=%20%20",
-    "tag=a&tag=b",
-    "day=2026-02-30",
-    "day=bad",
-    "view=bad",
-    "view=",
-    "id=v-grid4&page=2",
-    "view=media&view=comic",
-  ]) {
-    assert.equal(notebook.parseNotebookStrictQuery(new URLSearchParams(bad)), null, `strict query should reject ?${bad}`);
+  assert.equal(notebook.notebookHref(), "/notebook");
+  assert.equal(notebook.notebookHref("v-grid4"), "/notebook?id=v-grid4");
+  for (const bad of ["id=INVALID!", "id=", "id=v-grid4&id=v-text"]) {
+    assert.equal(notebook.parseNotebookQuery(new URLSearchParams(bad)), null, `should reject ?${bad}`);
   }
-  assert.deepEqual(plain(notebook.parseNotebookStrictQuery(new URLSearchParams("view=comic&day=2026-11-29&tag=__all__"))), {
-    view: "comic",
-    tag: "__all__",
-    day: "2026-11-29",
-    page: 1,
-  });
+  assert.deepEqual(plain(notebook.parseNotebookQuery(new URLSearchParams("view=comic&tag=x&page=2"))), {});
 
   const proxyHelper = loadTs("../apps/web/lib/notebook-data.ts", {
     "next/server": { connection: async () => {} },
@@ -518,70 +286,17 @@ try {
     generatedAt: "2026-12-01T10:00:00+08:00",
     entries: [{ id: "only-entry-1", publishedAt: "2026-12-01T09:00:00+08:00", tags: ["__all__"], content: "ok", images: [] }],
   }));
-  for (const bad of [
-    "id=INVALID!",
-    "id=nonexistent-entry-999",
-    "page=abc",
-    "page=0",
-    "page=99",
-    "tag=",
-    "tag=a&tag=b",
-    "day=2026-02-30",
-    "day=bad",
-    "view=bad",
-    "view=",
-  ]) {
+  for (const bad of ["id=INVALID!", "id=nonexistent-entry-999", "id=only-entry-1&id=only-entry-1"]) {
     assert.equal(await proxyHelper.shouldNotFoundNotebookRequest(new URLSearchParams(bad)), true, `proxy must 404 on ?${bad}`);
   }
-  for (const ok of ["", "view=comic", "tag=__all__", "id=only-entry-1", "page=1"]) {
+  for (const ok of ["", "view=comic", "tag=__all__&page=9", "id=only-entry-1"]) {
     assert.equal(await proxyHelper.shouldNotFoundNotebookRequest(new URLSearchParams(ok)), false, `proxy must allow ?${ok}`);
   }
   process.env.KUONSHIN_LOCAL_DIR = "";
   process.env.KUONSHIN_GITHUB_REPO = "";
   process.env.KUONSHIN_GITHUB_TOKEN = "";
-  assert.equal(await proxyHelper.shouldNotFoundNotebookRequest(new URLSearchParams("view=bad")), true, "syntax-invalid query still 404s when source unconfigured");
+  assert.equal(await proxyHelper.shouldNotFoundNotebookRequest(new URLSearchParams("id=BAD!")), true, "syntax-invalid query still 404s when source unconfigured");
   assert.equal(await proxyHelper.shouldNotFoundNotebookRequest(new URLSearchParams("id=nonexistent-entry-999")), false, "data-dependent query defers to LoadError when source unconfigured");
-
-  // Tag named "__all__" must never collide with "全部记录" measurement key
-  const asideSrc = readFileSync(new URL("../apps/web/components/notebook-aside.tsx", import.meta.url), "utf8");
-  assert.ok(asideSrc.includes('const ALL_TAG_KEY = "all"') && asideSrc.includes("`tag:${name}`"), "NotebookAside must namespace tag glide keys away from ALL_TAG_KEY");
-  const asideWithAllTag = renderToStaticMarkup(React.createElement(NotebookAside, {
-    profile: sampleProfile,
-    allTags: [{ name: "__all__", count: 1 }],
-    viewCounts: { all: 2, media: 1, comic: 0 },
-    activity: actDateStr,
-    activeView: "all",
-    activeTag: "__all__",
-    href: listMod.notebookHref,
-    t: zhMessages.notebook,
-    clearFilterTitle: zhMessages.list.clearFilter,
-  }));
-  assert.equal((asideWithAllTag.match(/class="notebook-tag-chip" aria-current="page"/g) ?? []).length, 1, "selecting tag __all__ must mark only #__all__ as aria-current=page");
-  assert.ok(asideWithAllTag.includes("#__all__"));
-
-  // SSR render of NotebookWorkspace (left-stable aside + right-dynamic stream)
-  const workspaceHtml = renderToStaticMarkup(React.createElement(NotebookWorkspace, {
-    profile: sampleProfile,
-    allEntries: [viewEntries[5], viewEntries[0]].map(({ content: _c, ...rest }) => rest),
-    renderedBodies: { "v-grid4": React.createElement("div", { className: "notebook-body" }, "4img"), "v-text": React.createElement("div", { className: "notebook-body" }, "text") },
-    formattedTimes: { "v-grid4": "11月29日 22:15", "v-text": "11月28日 21:00" },
-    allTags: [{ name: "复盘", count: 2 }, { name: "四格", count: 1 }],
-    viewCounts: { all: 2, media: 1, comic: 1 },
-    activity: actDateStr,
-    initialFilter: { view: "comic", page: 1 },
-  }));
-  assert.ok(workspaceHtml.includes('id="entry-v-grid4"') && !workspaceHtml.includes('id="entry-v-text"'), "workspace SSR must filter right stream by initialFilter while keeping full aside stats");
-  assert.ok(workspaceHtml.includes("全部") && workspaceHtml.includes("图文") && workspaceHtml.includes("四格"));
-  const lightboxSrc = readFileSync(new URL("../apps/web/components/image-lightbox.tsx", import.meta.url), "utf8");
-  assert.ok(
-    lightboxSrc.includes("[data-lightbox-open]") &&
-      lightboxSrc.includes(".lightbox-count") &&
-      lightboxSrc.includes("img.complete && img.naturalWidth === 0") &&
-      lightboxSrc.includes("onError={() => notifyLightboxImageError(image.src)}") &&
-      lightboxSrc.includes("key={image.id}") &&
-      lightboxSrc.includes("[activeImageId]"),
-    "image-lightbox.tsx must key <img> by stable image.id and only reset scrollTop when activeImageId changes",
-  );
 
   // Async image failure while lightbox is already open: prune failed item, preserve stable id & scroll without remount, close when empty
   const mockWindowLightbox = loadTs(
@@ -589,7 +304,7 @@ try {
     {
       "@base-ui/react/dialog": { Dialog: {} },
       "lucide-react": { ChevronLeft: () => null, ChevronRight: () => null, X: () => null },
-      "./locale-provider": { useT: () => zhMessages },
+      "./locale-provider": { useT: () => ({}) },
       "./image-lightbox.css": {},
     },
     true,
@@ -615,74 +330,16 @@ try {
   mockWindowLightbox.notifyLightboxImageError(itemA.src);
   assert.deepEqual(receivedErrors, [itemB.src], "lightbox error subscription must normalize relative src to absolute and stop after unsubscribe");
 
-  // Failed-image coordination: partial failure decrements button count to match zoomable items; total failure hides button
-  const makeMediaWithInitialFailed = (initialFailed) =>
-    loadTs(
-      "../apps/web/components/notebook-media.tsx",
-      {
-        react: {
-          ...React,
-          useState: (init) => (typeof init === "object" && init !== null && !Array.isArray(init) && Object.keys(init).length === 0 ? [initialFailed, () => {}] : React.useState(init)),
-        },
-        "lucide-react": { ImageOff: () => null, Images: () => null },
-        "../lib/notebook": notebook,
-        "./image-lightbox": lightboxMod,
-        "./locale-provider": { useT: () => zhMessages },
-      },
-      true,
-    );
-  const threeImgs = [img(21), img(22), img(23)];
-  const renderMediaWithBtn = (mod) =>
-    renderToStaticMarkup(
-      React.createElement(
-        mod.NotebookEntryMediaScope,
-        null,
-        React.createElement(mod.default, { images: threeImgs }),
-        React.createElement(mod.NotebookGalleryButton, { total: threeImgs.length }),
-      ),
-    );
-  const partialHtml = renderMediaWithBtn(makeMediaWithInitialFailed({ 0: true }));
-  assert.equal((partialHtml.match(/class="notebook-zoom"/g) ?? []).length, 2, "partial failure must render only 2 zoomable buttons");
-  assert.equal((partialHtml.match(/class="notebook-media-error"/g) ?? []).length, 1, "partial failure must render 1 error placeholder");
-  assert.ok(partialHtml.includes("2 张图") && partialHtml.includes("查看全部 2 张配图"), "gallery button count must match remaining 2 available images");
-  const allFailHtml = renderMediaWithBtn(makeMediaWithInitialFailed({ 0: true, 1: true, 2: true }));
-  assert.equal((allFailHtml.match(/class="notebook-zoom"/g) ?? []).length, 0, "total failure must render 0 zoomable buttons");
-  assert.ok(!allFailHtml.includes('data-lightbox-open="0"'), "total failure must hide gallery button instead of rendering inert trigger");
-
   // i18n: every notebook.* key must be read by a notebook component (orphans would be pushed to Core as junk entries)
   const zhSrc = readFileSync(new URL("../apps/web/lib/i18n/messages/zh.ts", import.meta.url), "utf8");
   const nbBlock = zhSrc.slice(zhSrc.indexOf("  notebook: {"), zhSrc.indexOf("\n  },", zhSrc.indexOf("  notebook: {")));
   const nbKeys = [...nbBlock.matchAll(/^    (\w+):/gm)].map((m) => m[1]);
-  const nbConsumers = ["notebook-aside.tsx", "notebook-workspace.tsx", "notebook-media.tsx", "notebook-copy-link.tsx", "notebook-list.tsx"]
+  const nbConsumers = ["notebook-book.tsx", "notebook-print.tsx", "notebook-copy-link.tsx", "notebook-list.tsx"]
     .map((f) => readFileSync(new URL(`../apps/web/components/${f}`, import.meta.url), "utf8"))
     .concat(readFileSync(new URL("../apps/web/app/[locale]/notebook/page.tsx", import.meta.url), "utf8"))
     .join("\n");
   const nbOrphans = nbKeys.filter((key) => !new RegExp(`\\bt\\.${key}\\b`).test(nbConsumers));
-  assert.ok(nbKeys.length > 20 && nbOrphans.length === 0, `zh.ts notebook.* has unused keys: ${nbOrphans.join(", ")}`);
-
-  // CSS guards: 4px grid (no 2px gap), zero box-in-box slop, unified starlight hue, GPU gliding layers, long-tag overflow protection
-  const nbCss = readFileSync(new URL("../apps/web/components/notebook.css", import.meta.url), "utf8");
-  const asideCss = readFileSync(new URL("../apps/web/components/notebook-aside.css", import.meta.url), "utf8");
-  const allNbCss = `${nbCss}\n${asideCss}`;
-  assert.ok(!/\bgap:\s*2px\b/.test(allNbCss), "notebook CSS must adhere to 4px grid (no 2px gap)");
-  assert.ok(!/\.notebook-view-count\s*\{[^}]*opacity:/s.test(asideCss), "selected view count must not attenuate contrast via opacity");
-  assert.ok(!asideCss.includes(".notebook-constellation-box"), "14-day star map must not wrap cells in a box-in-box container");
-  assert.ok(!/\.notebook-view-switch\s*\{[^}]*background:\s*var\(--muted\)/s.test(asideCss), "content view switch must not use boxed muted pill container");
-  assert.ok(!/\.notebook-sky-cell\s*\{[^}]*border:\s*1px/s.test(asideCss), "14-day star cells must not draw square box borders");
-  assert.ok(!/\.notebook-sky-cell\[data-comic\]::after\s*\{[^}]*background:/s.test(asideCss), "lit star cells must share unified starlight hue regardless of entry type");
-  assert.ok(
-    [".notebook-view-active", ".notebook-view-hover", ".notebook-sky-active", ".notebook-sky-hover", ".notebook-tag-active", ".notebook-tag-hover"].every((sel) => asideCss.includes(sel)) &&
-      nbCss.includes(".notebook-act-hover"),
-    "aside and action row must style shared active/hover gliding indicators",
-  );
-  assert.ok(!/notebook-(view|tag)-bar/.test(asideCss), "content view and tag index must not mix underline/side bars with pill indicators");
-  assert.ok(/\.notebook-view-btn\s*\{[^}]*align-items:\s*center/s.test(asideCss), "view buttons must center text vertically so the hover pill matches the label");
-  // 共享背板：默认透明、靠 data-shown 淡入，data-gliding 才过渡位移；减少动态效果时一律 0s
-  assert.ok(/\.notebook-glide\s*\{[^}]*opacity:\s*0/s.test(nbCss) && nbCss.includes(".notebook-glide[data-shown]"), "glide indicators must stay mounted and fade via data-shown");
-  const reducedBlock = nbCss.slice(nbCss.lastIndexOf("@media (prefers-reduced-motion: reduce)"));
-  assert.ok(reducedBlock.includes(".notebook-glide[data-gliding]") && reducedBlock.includes("transition: none !important"), "reduced-motion media query must override [data-gliding] specificity");
-  assert.ok(/\.notebook-entry-tag\s*\{[^}]*max-width:\s*100%[^}]*text-overflow:\s*ellipsis/s.test(nbCss), "entry tags must guard 101-char overflow");
-  assert.ok(/\.notebook-active-filters\s+\.active-filter\s*\{[^}]*max-width:\s*100%/s.test(nbCss), "ActiveFilter must guard long-tag overflow");
+  assert.ok(nbKeys.length > 10 && nbOrphans.length === 0, `zh.ts notebook.* has unused keys: ${nbOrphans.join(", ")}`);
 
   // 7. Cross-chunk / multi-VM-context shared globalThis store (Proxy + RSC + Webhook)
   const sharedGlobal = {};
@@ -930,12 +587,12 @@ try {
     const injectedHeaders = { [headerName]: tokenVal, "x-keep-test": "1" };
     for (const [label, reqUrl, extraHeaders] of [
       ["zh default /notebook rewrite", "http://127.0.0.1:2323/notebook", {}],
-      ["zh default /notebook?view=bad 404 rewrite", "http://127.0.0.1:2323/notebook?view=bad", {}],
+      ["zh default /notebook?id=BAD! 404 rewrite", "http://127.0.0.1:2323/notebook?id=BAD!", {}],
       ["zh internal /zh/notebook", "http://127.0.0.1:2323/zh/notebook", { "x-locale-rewrite": "1" }],
       ["zh direct /notebook/__not-found", "http://127.0.0.1:2323/notebook/__not-found", {}],
       ["zh internal /zh/notebook/__not-found", "http://127.0.0.1:2323/zh/notebook/__not-found", { "x-locale-rewrite": "1" }],
       ["en /en/notebook", "http://127.0.0.1:2323/en/notebook", {}],
-      ["en /en/notebook?view=bad 404 rewrite", "http://127.0.0.1:2323/en/notebook?view=bad", {}],
+      ["en /en/notebook?id=BAD! 404 rewrite", "http://127.0.0.1:2323/en/notebook?id=BAD!", {}],
       ["en direct /en/notebook/__not-found", "http://127.0.0.1:2323/en/notebook/__not-found", {}],
       ["ja /ja/notebook", "http://127.0.0.1:2323/ja/notebook", {}],
       ["ja direct /ja/notebook/__not-found", "http://127.0.0.1:2323/ja/notebook/__not-found", {}],
@@ -949,14 +606,14 @@ try {
   // A forged x-locale-rewrite header on an external /zh/notebook request must not skip the strict 404 precheck
   for (const [label, reqUrl, expectNotFound] of [
     ["forged zh missing id", "http://127.0.0.1:2323/zh/notebook?id=definitely-missing", true],
-    ["forged zh bad view", "http://127.0.0.1:2323/zh/notebook?view=bad", true],
+    ["forged zh bad id", "http://127.0.0.1:2323/zh/notebook?id=BAD!", true],
     ["forged zh valid id", "http://127.0.0.1:2323/zh/notebook?id=new-2", false],
   ]) {
     const res = await proxyMod.proxy(new nextServer.NextRequest(reqUrl, { headers: { "x-locale-rewrite": "1" } }));
     const rewrite = res.headers.get("x-middleware-rewrite") ?? "";
     assert.equal(rewrite.endsWith("/zh/notebook/__not-found"), expectNotFound, `${label}: forged x-locale-rewrite must not bypass the 404 precheck (${rewrite})`);
   }
-  assert.equal((await proxyMod.proxy(new nextServer.NextRequest("http://127.0.0.1:2323/zh/notebook?view=bad"))).status, 308, "external /zh/ without mark still redirects");
+  assert.equal((await proxyMod.proxy(new nextServer.NextRequest("http://127.0.0.1:2323/zh/notebook?id=BAD!"))).status, 308, "external /zh/ without mark still redirects");
 
   // Only when THIS proxy() invocation itself hits a remote failure does it mint & forward a fresh token
   webhookData.invalidateNotebookCache();
@@ -973,7 +630,7 @@ try {
   assert.ok(mintedToken && mintedToken !== "external-sentinel", "proxy must replace stripped header with fresh minted token on own remote failure");
   assert.equal(rscData.verifyNotebookProxyFailureToken(mintedToken)?.code, "remote_fetch_failed");
 
-  console.log(`PASS notebook v2 profile/comic-5img/TZ(${process.env.TZ ?? "system"})/nanosecond/avatar-allowlist-and-hash-mismatch/ui-v2/cross-chunk-store`);
+  console.log(`PASS notebook v2 profile/comic-5img/TZ(${process.env.TZ ?? "system"})/nanosecond/avatar-allowlist-and-hash-mismatch/page-layout/cross-chunk-store`);
 } finally {
   globalThis.fetch = savedFetch;
   for (const key of envKeys) {

@@ -301,7 +301,7 @@ try {
   assert.equal(indexRequests - reqsBeforeHang, 1, `cold timeout must hit upstream exactly once, got ${indexRequests - reqsBeforeHang}`);
   assert.ok(elapsedMs < 7500, `cold timeout must finish within single 5s budget (<7500ms), got ${elapsedMs}ms`);
 
-  // 5. Recovery via Webhook + 33x invalid query real HTTP 404 across zh/en/ja
+  // 5. Recovery via Webhook + invalid ?id= real HTTP 404 across zh/en/ja
   mode = "v2";
   await sendPushWebhook();
   const recovered = await fetch(`${baseUrl}/notebook?id=entry-v2`, { redirect: "manual" });
@@ -310,15 +310,7 @@ try {
   const invalidQueries = [
     "id=INVALID!",
     "id=nonexistent-entry-999",
-    "page=abc",
-    "page=0",
-    "page=99",
-    "tag=",
-    "tag=a&tag=b",
-    "day=2026-02-30",
-    "day=bad",
-    "view=bad",
-    "view=",
+    "id=entry-v2&id=entry-v2",
   ];
   let checked404 = 0;
   for (const prefix of ["", "/en", "/ja"]) {
@@ -328,10 +320,10 @@ try {
       checked404++;
     }
   }
-  assert.equal(checked404, 33);
+  assert.equal(checked404, 9);
 
   console.log(
-    `PASS notebook remote standalone E2E (4.2s-i18n+hang=${slowEnElapsedMs}ms/1 fetch, post-cooldown auto-recover+forged-header=2 fetches, webhook instant sync=3 fetches, cold timeout=${elapsedMs}ms/1 fetch, 33x real HTTP 404)`,
+    `PASS notebook remote standalone E2E (4.2s-i18n+hang=${slowEnElapsedMs}ms/1 fetch, post-cooldown auto-recover+forged-header=2 fetches, webhook instant sync=3 fetches, cold timeout=${elapsedMs}ms/1 fetch, 9x real HTTP 404)`,
   );
 } catch (error) {
   if (serverLogs.length) console.error("=== standalone server logs ===\n" + serverLogs.join(""));

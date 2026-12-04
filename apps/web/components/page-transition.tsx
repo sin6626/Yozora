@@ -9,23 +9,11 @@ import { realHref } from "../lib/address-typing";
 const pageOf = () => realHref().split("#")[0];
 let shown = typeof window === "undefined" ? "" : pageOf();
 
-function sameNotebookRoute(prevUrl: string, nextUrl: string): boolean {
-  try {
-    const a = new URL(prevUrl);
-    const b = new URL(nextUrl);
-    return a.pathname === b.pathname && /(?:^|\/)notebook$/.test(a.pathname);
-  } catch {
-    return false;
-  }
-}
-
 function onUpdate() {
-  document.documentElement.removeAttribute("data-notebook-shallow");
   const page = pageOf();
   if (page !== shown) {
-    const skipNotebookFilter = sameNotebookRoute(shown, page);
     shown = page;
-    if (!skipNotebookFilter) return;
+    return;
   }
   // ponytail: 没有 document.activeViewTransition 的浏览器（Chrome 142 以前等）照旧会再过渡一遍
   (document as Document & { activeViewTransition?: ViewTransition | null }).activeViewTransition?.skipTransition();

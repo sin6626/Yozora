@@ -9,7 +9,7 @@ import { CommentList, type Thread } from "@/components/comments";
 import "@/components/article-actions.css";
 import BlogNavigation from "@/components/navigation-menu";
 import { MurmurStream } from "@/components/murmur-list";
-import { NotebookStream } from "@/components/notebook-list";
+import { NotebookVolume } from "@/components/notebook-list";
 import NoteUnlock from "@/components/note-unlock";
 import type { NotebookEntry } from "@/lib/notebook";
 import { NoteBanner, NoteCover } from "@/components/note-extras";
@@ -59,21 +59,28 @@ const sampleMurmurs = [
   { id: "m5", content: "跨年的那一天会写上年份。[MDN](https://developer.mozilla.org)", created: "2025-12-31T15:00:00Z", modified: null },
 ];
 
-// 真的小本子示例（不读 KuonShin 源）：覆盖单图、2×2 四格、长竖条漫（1×3 真实比例 PNG）与跨年日期
+// 真的小本子示例（不读 KuonShin 源）：覆盖单图、四格、长竖条漫（1×3 真实比例 PNG）、跨年日期与写不下一页的长文字
 const sampleStripPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAADCAIAAADdv/LVAAAAFElEQVR4nGNICGlgmFK1geHEhlsAGt4FRcFK/8QAAAAASUVORK5CYII=";
 const sampleNotebookEntries: NotebookEntry[] = [
+  {
+    id: "debug-long-text",
+    publishedAt: "2026-11-30T21:40:00+08:00",
+    tags: ["复盘"],
+    content: Array.from({ length: 6 }, (_, n) => `第 ${n + 1} 段。一页写不下的时候，字会接着写到下一页，不会缩小，也不会在纸里多出一条滚动条；横线一直在每行字的脚下。`).join("\n\n"),
+    images: [],
+  },
   {
     id: "debug-comic-4",
     publishedAt: "2026-11-30T14:20:00+08:00",
     tags: ["四格漫画", "复盘"],
-    content: "四格漫画 2×2 网格示例，含**中文标点加粗（示例）**、行内代码 `revalidateTag`、站内[文章](/posts)链接与原始 HTML 转义 `<b>纯文本</b>`。",
+    content: "四格漫画示例，一页纸贴一张，含**中文标点加粗（示例）**、行内代码 `revalidateTag`、站内[文章](/posts)链接与原始 HTML 转义 `<b>纯文本</b>`。",
     images: [1, 2, 3, 4].map((n) => ({ path: `debug/comic-${n}.webp`, hash: `1111000${n}`, width: 800, height: 800, alt: `第 ${n} 格` })),
   },
   {
     id: "debug-strip-1",
     publishedAt: "2026-11-30T11:05:00+08:00",
     tags: ["竖条漫"],
-    content: "单张长竖条漫（高宽比 3:1）：列表内限宽自然纵向滑读，点开灯箱进入纵向滚动模式且点击图面不误关闭。",
+    content: "单张长竖条漫（高宽比 3:1）：贴在纸上时按高度缩小，点开灯箱纵向滑读。",
     images: [{ path: "debug/strip.png", hash: "22220001", width: 400, height: 1200, alt: "长竖条漫示例" }],
   },
   {
@@ -300,8 +307,8 @@ export default function DebugPage() {
           </li>
           <li id="debug-notebook">
             <h2>真的小本子</h2>
-            <p className="post-meta">notebook-list.tsx 的 NotebookStream（示例数据，不读 KuonShin 源）：2×2 四格漫画、长竖条漫（含灯箱纵向滑读）、单图跨年、读取失败与空态</p>
-            <NotebookStream entries={sampleNotebookEntries} sampleImageSrcs={sampleNotebookSrcs} />
+            <p className="post-meta">notebook-book.tsx（示例数据，不读 KuonShin 源）：四页漫画、长竖条漫、单张照片、跨年日期、写不下一页的长文字</p>
+            <NotebookVolume entries={sampleNotebookEntries} sampleSrcs={sampleNotebookSrcs} />
             <p className="post-list-content" role="alert">真的小本子读取失败。<Link href="/debug">重试</Link></p>
             <p className="post-empty">还没有公开的记录。</p>
           </li>

@@ -1,649 +1,513 @@
-/* 真的小本子 v2：双栏外壳与右侧方向 B 夜航头像微流卡片
-   100% 沿用 Yozora 语义令牌（零硬编码色值、双主题三色板自动适配）与 4px 网格 */
-
-.site-content:has(> .notebook-shell:not([style*="display: none"])) {
-  max-width: var(--layout-max-width);
+/* 真的小本子：摊开在夜空里的一本实物。颜色见 globals.css 的 --book-*。
+   本子里所有尺寸都用 --u（样稿里的 1px）乘出来，整本跟着屏幕一起缩放；--line 是行高，取整像素，横线才不会发虚 */
+.site-content:has(> .notebook:not([style*="display: none"])) {
+  max-width: none;
 }
 
-.notebook-tnum {
-  font-variant-numeric: tabular-nums;
+.notebook {
+  container-type: inline-size;
+  color: var(--book-ink);
+  font-family: "Xiaolai SC", "LXGW WenKai", var(--font-cjk-sans), sans-serif;
 }
 
-/* 共享滑动背板（notebook-glide.ts）：常驻 DOM，data-shown 控制淡入淡出；
-   data-gliding 才对位移与尺寸做过渡，所以第一次出现只会原地淡入，不会飞进来 */
-.notebook-glide {
+.notebook-book-stage {
+  /* 先保证宽度放得下，再尽量让整本在一屏里；窗口很矮时不再缩小，往下滚 */
+  --line: round(down, min(36 * (100cqw - 3rem) / 1372, max(1.5rem, 36 * (100dvh - 9.5rem) / 806), 2.5rem), 1px);
+  --u: calc(var(--line) / 36);
+  --turn: 620ms cubic-bezier(0.45, 0.05, 0.25, 1);
+  --open: 900ms cubic-bezier(0.45, 0.05, 0.25, 1) 500ms;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: calc(100dvh - var(--header-height));
+  overflow-x: clip;
+}
+
+.notebook-book {
+  position: relative;
+  width: calc(1240 * var(--u));
+  height: calc(776 * var(--u));
+  margin: calc(16 * var(--u)) 0 calc(14 * var(--u));
+  perspective: calc(4200 * var(--u));
+  perspective-origin: 50% 40%;
+  font-size: calc(23 * var(--u));
+  line-height: var(--line);
+}
+
+.notebook-book:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: calc(16 * var(--u));
+  border-radius: var(--radius-sm);
+}
+
+/* 硬皮封底，比书页大一圈 */
+.notebook-board {
   position: absolute;
-  top: 0;
+  top: calc(-10 * var(--u));
+  bottom: calc(-10 * var(--u));
+  width: calc(632 * var(--u));
+  background: var(--book-cover);
+  box-shadow: 0 calc(30 * var(--u)) calc(60 * var(--u)) calc(-18 * var(--u)) var(--book-shadow), 0 calc(6 * var(--u)) calc(14 * var(--u)) var(--book-shadow);
+}
+
+.notebook-board[data-side="left"] {
+  right: 50%;
+  border-radius: calc(12 * var(--u)) 0 0 calc(12 * var(--u));
+}
+
+.notebook-board[data-side="right"] {
+  left: 50%;
+  border-radius: 0 calc(12 * var(--u)) calc(12 * var(--u)) 0;
+}
+
+/* 书口：露出几页的边，翻到哪儿两边厚薄跟着变 */
+.notebook-edge {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: calc(12 * var(--u));
+  background: repeating-linear-gradient(90deg, var(--book-paper-edge) 0 1px, var(--book-paper) 1px 3px);
+  transition: translate 0.3s var(--ease-out);
+}
+
+.notebook-edge[data-side="left"] {
   left: 0;
-  z-index: 0;
-  opacity: 0;
+  translate: calc(-1 * min(var(--sheets), 8) * var(--u));
+  border-radius: calc(4 * var(--u)) 0 0 calc(4 * var(--u));
+}
+
+.notebook-edge[data-side="right"] {
+  right: 0;
+  translate: calc(min(var(--sheets), 8) * var(--u));
+  border-radius: 0 calc(4 * var(--u)) calc(4 * var(--u)) 0;
+}
+
+.notebook-page {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  width: 50%;
+  height: 100%;
+  overflow: clip;
+  background:
+    repeating-linear-gradient(transparent 0 calc(var(--line) - 1px), var(--book-rule) calc(var(--line) - 1px) var(--line)) 0 calc(84 * var(--u)) / 100% calc(17 * var(--line)) no-repeat,
+    var(--book-paper);
+  backface-visibility: hidden;
+}
+
+.notebook-page[data-side="left"] {
+  left: 0;
+  border-radius: calc(4 * var(--u)) 0 0 calc(4 * var(--u));
+  transform-origin: 100% 50%;
+}
+
+.notebook-page[data-side="right"] {
+  left: 50%;
+  border-radius: 0 calc(4 * var(--u)) calc(4 * var(--u)) 0;
+  transform-origin: 0 50%;
+}
+
+/* 纸在中缝处弯下去；月光从右上来，左下暗一点 */
+.notebook-page::after {
+  content: "";
+  position: absolute;
+  inset: 0;
   pointer-events: none;
-  will-change: transform, opacity;
-  transition: opacity 150ms ease;
 }
 
-.notebook-glide[data-shown] {
-  opacity: 1;
+.notebook-page[data-side="left"]::after {
+  background: linear-gradient(270deg, var(--book-fold), transparent 4%), linear-gradient(225deg, transparent 60%, var(--book-fold) 190%);
 }
 
-.notebook-glide[data-gliding] {
-  transition:
-    transform 200ms var(--ease-out),
-    width 200ms var(--ease-out),
-    height 200ms var(--ease-out),
-    opacity 150ms ease;
+.notebook-page[data-side="right"]::after {
+  background: linear-gradient(90deg, var(--book-fold), transparent 5%);
 }
 
-/* 小本子同路由换筛选（notebook-workspace.tsx 的 markShallowNavigation）：整页过渡不播动画，只换右侧内容 */
-html[data-notebook-shallow]::view-transition-old(.page-switch),
-html[data-notebook-shallow]::view-transition-new(.page-switch) {
-  animation: none;
+/* 翻页：往后翻时旧右页转出去、新左页转进来，往前翻反过来；背对着人的那面不显示，看起来就是一张纸 */
+.notebook-page[data-motion="hidden"] {
+  visibility: hidden;
 }
 
-/* 选中背板在页面打开时直接落位（接替服务端渲染的选中样式），不淡入 */
-.notebook-view-active:not([data-gliding]),
-.notebook-sky-active:not([data-gliding]),
-.notebook-tag-active:not([data-gliding]) {
-  transition: none;
+.notebook-page[data-motion="in"],
+.notebook-page[data-motion="out"] {
+  z-index: 3;
 }
 
-.notebook-shell {
+.notebook-page[data-side="right"][data-motion="out"] { animation: notebook-turn-right-out var(--turn) both; }
+.notebook-page[data-side="left"][data-motion="in"] { animation: notebook-turn-left-in var(--turn) both; }
+.notebook-page[data-side="left"][data-motion="out"] { animation: notebook-turn-left-out var(--turn) both; }
+.notebook-page[data-side="right"][data-motion="in"] { animation: notebook-turn-right-in var(--turn) both; }
+
+@keyframes notebook-turn-right-out { from { transform: rotateY(0); } to { transform: rotateY(-180deg); } }
+@keyframes notebook-turn-left-in { from { transform: rotateY(180deg); } to { transform: rotateY(0); } }
+@keyframes notebook-turn-left-out { from { transform: rotateY(0); } to { transform: rotateY(180deg); } }
+@keyframes notebook-turn-right-in { from { transform: rotateY(-180deg); } to { transform: rotateY(0); } }
+
+/* 进来时本子合着、摆在正中，自己翻开：封面转出去，左页和左半边封底跟着转进来，整本往右挪回原位 */
+.notebook-cover {
+  position: absolute;
+  z-index: 4;
+  inset: calc(-10 * var(--u)) calc(-12 * var(--u)) calc(-10 * var(--u)) 50%;
   display: grid;
-  grid-template-columns: 16rem minmax(0, 1fr);
-  gap: var(--space-8);
-  align-items: start;
-  width: 100%;
-  max-width: 68rem;
-  margin-inline: auto;
-  padding: var(--space-8) var(--space-6) var(--space-12);
+  place-items: center;
+  padding-left: calc(44 * var(--u));
+  border-radius: calc(4 * var(--u)) calc(12 * var(--u)) calc(12 * var(--u)) calc(4 * var(--u));
+  background: linear-gradient(90deg, var(--book-cover-dark) calc(44 * var(--u)), transparent 0), linear-gradient(225deg, var(--book-cover-light), var(--book-cover) 45%);
+  transform-origin: 0 50%;
+  backface-visibility: hidden;
+  pointer-events: none;
+  animation: notebook-turn-right-out var(--open) both;
 }
 
-.notebook-aside-avatar,
-.notebook-row-avatar {
+.notebook-cover svg {
+  width: calc(176 * var(--u));
+  fill: var(--book-star);
+  stroke: var(--book-star-edge);
+  stroke-width: 5;
+  stroke-linejoin: round;
+}
+
+[data-opening] .notebook-book {
+  animation: notebook-settle var(--open) both;
+}
+
+[data-opening] .notebook-board[data-side="left"] {
+  backface-visibility: hidden;
+  transform-origin: 100% 50%;
+}
+
+[data-opening] :is(.notebook-board, .notebook-page:not([data-motion]))[data-side="left"] {
+  animation: notebook-turn-left-in var(--open) both;
+}
+
+[data-opening] :is(.notebook-edge[data-side="left"], .notebook-tab),
+[data-opening] .notebook-turner {
+  animation: notebook-appear 0.2s ease 1.35s both;
+}
+
+@keyframes notebook-settle { from { translate: -25% 0; } to { translate: 0 0; } }
+@keyframes notebook-appear { from { opacity: 0; } to { opacity: 1; } }
+
+/* 书口的索引贴：翻过去的在左边，还没翻到的在右边 */
+.notebook-tab {
+  position: absolute;
+  top: calc((48 + 100 * var(--row)) * var(--u));
+  width: calc(52 * var(--u));
+  height: calc(88 * var(--u));
+  display: grid;
+  place-items: center;
+  writing-mode: vertical-rl;
+  letter-spacing: 0.12em;
+  font-size: calc(20 * var(--u));
+  color: var(--book-ink);
+  background: var(--book-tab-1);
+  cursor: pointer;
+  transition: width 0.2s var(--ease-out);
+}
+
+.notebook-tab:nth-child(2) { background: var(--book-tab-2); }
+.notebook-tab:nth-child(3) { background: var(--book-tab-3); }
+
+.notebook-tab[data-side="left"] {
+  right: calc(100% + 2 * var(--u));
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+
+.notebook-tab[data-side="right"] {
+  left: calc(100% + 2 * var(--u));
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+.notebook-tab:is(:hover, [aria-current]) {
+  width: calc(60 * var(--u));
+}
+
+/* 纸上的字：每行正好一格。写不下时排成下一栏，续页把第二栏挪进来 */
+.notebook-sheet {
+  position: absolute;
+  inset: calc(56 * var(--u)) calc(60 * var(--u)) calc(72 * var(--u));
+  overflow: clip;
+  overflow-clip-margin: calc(40 * var(--u));
+}
+
+.notebook-sheet:has(> .notebook-flow) {
+  overflow-clip-margin: 0px;
+}
+
+.notebook-flow {
+  height: 100%;
+  columns: calc(500 * var(--u));
+  column-gap: calc(120 * var(--u));
+  column-fill: auto;
+  translate: calc(var(--part, 0) * -620 * var(--u));
+}
+
+.notebook .notebook-date {
+  height: calc(2 * var(--line));
+  margin: 0 0 var(--line);
+  font-size: 1.65em;
+  font-weight: 400;
+  line-height: calc(2 * var(--line));
+  white-space: nowrap;
+}
+
+.notebook .notebook-date small {
+  margin-left: 0.3em;
+  color: var(--book-ink-soft);
+  font-size: 0.48em;
+}
+
+.notebook-body :is(p, ul, ol, blockquote, pre, hr) {
+  margin: 0 0 var(--line);
+}
+
+.notebook-body p {
+  text-align: justify;
+  overflow-wrap: anywhere;
+}
+
+.notebook-body :is(ul, ol) {
+  padding-left: 1.4em;
+  list-style: "· ";
+}
+
+.notebook-body ol { list-style: decimal; }
+.notebook-body blockquote { padding-left: 1em; color: var(--book-ink-soft); }
+.notebook-body strong { font-weight: 400; color: var(--book-pen); }
+.notebook-body code { font-family: inherit; color: var(--book-pen); }
+.notebook-body pre { white-space: pre-wrap; }
+.notebook-body hr { height: 0; border: 0; }
+.notebook-body a { text-decoration: underline; text-decoration-color: var(--book-pen); text-underline-offset: 0.2em; }
+.notebook :is(a, .notebook-copy):hover { color: var(--book-pen); }
+
+.notebook-contents {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notebook-contents a {
+  display: grid;
+  grid-template-columns: 4em minmax(0, 1fr);
+}
+
+.notebook-contents time { color: var(--book-ink-soft); }
+
+.notebook-contents span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notebook-foot,
+.notebook-number {
+  position: absolute;
+  bottom: calc(22 * var(--u));
+  min-height: calc(40 * var(--u));
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  color: var(--book-ink-soft);
+  font-size: calc(18 * var(--u));
+  line-height: 1.3;
+}
+
+.notebook-foot {
+  inset-inline: calc(120 * var(--u)) calc(60 * var(--u));
+  justify-content: flex-end;
+}
+
+.notebook-page[data-side="right"] .notebook-foot {
+  inset-inline: calc(60 * var(--u)) calc(120 * var(--u));
+  justify-content: flex-start;
+}
+
+.notebook-page[data-side="left"] .notebook-number { left: calc(60 * var(--u)); }
+.notebook-page[data-side="right"] .notebook-number { right: calc(60 * var(--u)); }
+
+.notebook-copy {
   flex: none;
-  display: block;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-full);
-  background: var(--muted);
-  object-fit: cover;
+  min-height: inherit;
+  cursor: pointer;
 }
 
-.notebook-row-avatar {
-  width: 2.5rem;
-  height: 2.5rem;
+.notebook-tags {
+  overflow: hidden;
+  color: var(--book-pen);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notebook-unwritten {
+  display: grid;
+  place-items: center;
+  height: 88%;
+  margin: 0;
+  color: var(--book-ink-soft);
+}
+
+/* 封面内侧 */
+.notebook-page[data-kind="inside"] {
+  display: grid;
+  place-items: center;
+  background: var(--book-cover-light);
+}
+
+.notebook-owner {
+  width: calc(340 * var(--u));
+  padding: calc(40 * var(--u));
+  background: var(--book-paper);
+  text-align: center;
+}
+
+.notebook-owner p { margin: 0; color: var(--book-ink-soft); }
+
+.notebook-owner b {
+  display: block;
+  color: var(--book-ink);
+  font-size: 1.55em;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.notebook-owner-avatar {
+  width: calc(112 * var(--u));
+  height: calc(112 * var(--u));
+  margin: 0 auto calc(16 * var(--u));
+  border-radius: var(--radius-full);
+  object-fit: cover;
 }
 
 .notebook-avatar-fallback {
   display: grid;
   place-items: center;
-  color: var(--muted-foreground);
-  font-size: var(--text-sm);
-  font-weight: 600;
+  background: var(--book-tab-1);
 }
 
-/* ---------- 右侧主列（方向 B 微流卡片，仅右侧随筛选平滑更新） ---------- */
-.notebook-main {
-  display: grid;
-  gap: var(--space-4);
-  min-width: 0;
-}
-
-.notebook-topbar {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-}
-
-.notebook-topbar-title {
-  margin: 0;
-  color: var(--foreground);
-  font-size: var(--text-base);
-  font-weight: 600;
-  line-height: var(--leading-tight);
-}
-
-.notebook-topbar-title:focus {
-  outline: none;
-}
-
-.notebook-topbar-title:focus-visible {
-  border-radius: var(--radius-sm);
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
-.notebook-topbar-count {
-  color: var(--muted-foreground);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-}
-
-.notebook-active-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  max-width: 100%;
-}
-
-.notebook-active-filters .active-filter {
-  min-width: 0;
-  max-width: 100%;
-  margin: 0;
-  border-color: color-mix(in srgb, var(--primary) 26%, transparent);
-  background: color-mix(in srgb, var(--primary) 9%, transparent);
-  font-size: var(--text-xs);
-}
-
-.notebook-active-filters .active-filter > span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.notebook-clear-all {
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
-  color: var(--muted-foreground);
-  font-size: var(--text-xs);
-  transition: background-color var(--duration-fast), color var(--duration-fast);
-}
-
-@media (hover: hover) {
-  .notebook-clear-all:hover {
-    background: color-mix(in srgb, var(--foreground) 6%, transparent);
-    color: var(--primary);
-  }
-}
-
-.notebook-clear-all:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
-.notebook-stage {
-  min-width: 0;
-}
-
-/* 右侧换内容：从略淡、低 6px 处轻轻落定。两个同样的关键帧交替使用，才能每次切换都重播；
-   只填充起始帧（backwards），播完不留 transform，避免给图片灯箱等子元素造成新的包含块 */
-@keyframes notebook-stage-in-a {
-  from {
-    opacity: 0.4;
-    translate: 0 6px;
-  }
-}
-
-@keyframes notebook-stage-in-b {
-  from {
-    opacity: 0.4;
-    translate: 0 6px;
-  }
-}
-
-.notebook-stage[data-switch="a"] {
-  animation: notebook-stage-in-a 180ms var(--ease-out) backwards;
-}
-
-.notebook-stage[data-switch="b"] {
-  animation: notebook-stage-in-b 180ms var(--ease-out) backwards;
-}
-
-.notebook-stream {
-  display: grid;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.notebook-entry-item {
-  min-width: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-}
-
-.notebook-entry-item:last-child {
-  border-bottom: 0;
-}
-
-.notebook-entry {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3);
-  padding: var(--space-6) 0;
-  min-width: 0;
-}
-
-.notebook-entry-item:first-child .notebook-entry {
-  padding-top: var(--space-2);
-}
-
-.notebook-entry[data-has-avatar] {
-  grid-template-columns: 2.5rem minmax(0, 1fr);
-}
-
-.notebook-entry-main {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-}
-
-.notebook-entry-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-2);
-  min-width: 0;
-  line-height: var(--leading-tight);
-}
-
-.notebook-author {
-  color: var(--foreground);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-.notebook-handle,
-.notebook-head-dot {
-  color: var(--muted-foreground);
-  font-size: var(--text-xs);
-}
-
-.notebook-time {
-  color: var(--muted-foreground);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  transition: color var(--duration-fast);
-}
-
-@media (hover: hover) {
-  .notebook-time:hover {
-    color: var(--primary);
-    text-decoration: underline;
-    text-underline-offset: var(--space-1);
-  }
-}
-
-.notebook-time:focus-visible {
-  border-radius: var(--radius-sm);
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
-/* Markdown 正文 */
-.notebook-body {
-  min-width: 0;
-  color: var(--foreground);
-  font-size: var(--text-base);
-  font-weight: 400;
-  line-height: var(--leading-relaxed);
-  overflow-wrap: anywhere;
-}
-
-.notebook-body > * {
-  margin: 0;
-}
-
-.notebook-body > * + * {
-  margin-top: var(--space-3);
-}
-
-.notebook-body ul,
-.notebook-body ol {
-  padding-left: var(--space-6);
-}
-
-.notebook-body ul {
-  list-style: disc;
-}
-
-.notebook-body ol {
-  list-style: decimal;
-}
-
-.notebook-body li + li {
-  margin-top: var(--space-1);
-}
-
-.notebook-body blockquote {
-  padding-left: var(--space-4);
-  border-left: 2px solid var(--border-strong);
-  color: var(--muted-foreground);
-}
-
-.notebook-body code {
-  padding: 0 var(--space-1);
-  border-radius: var(--radius-sm);
-  background: var(--muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-}
-
-.notebook-body pre {
-  overflow-x: auto;
-  padding: var(--space-4);
-  border-radius: var(--radius-sm);
-  background: var(--muted);
-}
-
-.notebook-body pre code {
-  padding: 0;
-  background: none;
-}
-
-.notebook-body a {
-  color: var(--link);
-  text-decoration: underline;
-  text-underline-offset: 0.25rem;
-}
-
-.notebook-body a:focus-visible {
-  border-radius: var(--radius-sm);
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
-.notebook-body hr {
-  border: 0;
-  border-top: 1px solid var(--border);
-}
-
-/* 配图与无缝 2×2 四格漫画（透明缝隙呼吸在画布上，左边缘与正文对齐） */
-.notebook-media {
-  display: grid;
-  gap: var(--space-1);
-  width: 100%;
-  min-width: 0;
-}
-
-.notebook-media[data-layout="strip"] {
-  max-width: min(100%, 24rem);
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.notebook-media[data-layout="single"] {
-  max-width: min(100%, 28rem);
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.notebook-media[data-layout="grid-2"] {
-  max-width: min(100%, 34rem);
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.notebook-media[data-layout="grid-3"] {
-  max-width: min(100%, 38rem);
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.notebook-media[data-layout="grid-4"] {
-  max-width: min(100%, 32rem);
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.notebook-media[data-layout^="grid-"] {
-  gap: var(--space-1);
-  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
-  border-radius: var(--radius-md);
-  background: transparent;
-  overflow: hidden;
-}
-
-.notebook-zoom {
+/* 用胶带贴上去的图 */
+.notebook-print {
+  position: relative;
   display: block;
-  width: 100%;
-  min-width: 0;
-  padding: 0;
-  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
-  border-radius: var(--radius-md);
-  background: var(--muted);
-  overflow: hidden;
+  width: min(100%, calc(600 * var(--u) * var(--ratio, 1)));
+  margin: calc(40 * var(--u)) auto 0;
+  background: var(--book-print);
+  box-shadow: 0 1px 2px var(--book-fold), 0 calc(8 * var(--u)) calc(16 * var(--u)) calc(-8 * var(--u)) var(--book-fold);
   cursor: zoom-in;
-  transition: border-color var(--duration-fast);
 }
 
-.notebook-media[data-layout^="grid-"] .notebook-zoom {
-  border: 0;
-  border-radius: 0;
-}
-
-@media (hover: hover) {
-  .notebook-zoom:hover {
-    border-color: var(--border-strong);
-  }
-
-  .notebook-zoom:hover .notebook-image {
-    transform: scale(1.015);
-  }
-}
-
-.notebook-zoom:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
-}
-
-.notebook-image {
+.notebook-print img {
   display: block;
   width: 100%;
   height: auto;
-  transition: transform var(--duration-base) var(--ease-out);
+  max-height: calc(600 * var(--u));
+  object-fit: contain;
 }
 
-.notebook-media[data-layout="grid-2"] .notebook-zoom {
-  aspect-ratio: 4 / 3;
-}
-
-.notebook-media[data-layout="grid-3"] .notebook-zoom,
-.notebook-media[data-layout="grid-4"] .notebook-zoom {
-  aspect-ratio: 1 / 1;
-}
-
-.notebook-media[data-layout="grid-2"] .notebook-image,
-.notebook-media[data-layout="grid-3"] .notebook-image,
-.notebook-media[data-layout="grid-4"] .notebook-image {
-  height: 100%;
-  object-fit: cover;
-}
-
-.notebook-media-error {
-  display: grid;
-  justify-items: center;
-  align-content: center;
-  gap: var(--space-2);
-  min-height: 8rem;
-  margin: 0;
-  padding: var(--space-4);
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-md);
-  background: var(--muted);
-  color: var(--muted-foreground);
-  text-align: center;
-}
-
-.notebook-media[data-layout^="grid-"] .notebook-media-error {
-  border: 0;
-  border-radius: 0;
-}
-
-.notebook-media-error-title {
-  font-size: var(--text-sm);
-}
-
-.notebook-media-error-alt {
-  max-width: 100%;
-  font-size: var(--text-xs);
-  overflow-wrap: anywhere;
-}
-
-/* 底行操作栏：左 #标签，右 N张图 / 单条 / 复制直链（统一高度与圆角 + 共享悬浮背板） */
-.notebook-entry-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-4);
-  min-width: 0;
-  max-width: 100%;
-  padding-top: var(--space-1);
-}
-
-/* 标签与操作按钮自带水平内边距，外层用负边距抵消，让文字与正文左右边缘对齐 */
-.notebook-entry-tags {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  max-width: calc(100% + var(--space-2));
-  margin: 0 0 0 calc(var(--space-2) * -1);
-  padding: 0;
-  list-style: none;
-}
-
-.notebook-entry-tags li {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.notebook-entry-tag {
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-  height: 1.75rem;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-sm);
-  color: color-mix(in srgb, var(--primary) 84%, var(--muted-foreground));
-  font-size: var(--text-xs);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transition: background-color var(--duration-fast), color var(--duration-fast);
-}
-
-@media (hover: hover) {
-  .notebook-entry-tag:hover {
-    background: color-mix(in srgb, var(--primary) 10%, transparent);
-    color: var(--primary);
-  }
-}
-
-.notebook-entry-tag[aria-current="page"] {
-  background: color-mix(in srgb, var(--primary) 13%, transparent);
-  color: var(--primary);
-}
-
-.notebook-entry-tag:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
-.notebook-entry-actions {
-  position: relative;
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1);
-  margin-right: calc(var(--space-2) * -1);
-  margin-left: auto;
-}
-
-.notebook-act-slot {
-  display: inline-flex;
-}
-
-.notebook-act-hover {
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--foreground) 6%, transparent);
-}
-
-.notebook-act-btn {
-  position: relative;
+.notebook-print::before {
+  content: "";
+  position: absolute;
   z-index: 1;
-  display: inline-flex;
+  top: calc(-13 * var(--u));
+  left: calc(50% - 52 * var(--u));
+  width: calc(104 * var(--u));
+  height: calc(26 * var(--u));
+  background: color-mix(in srgb, var(--book-star) 62%, transparent);
+}
+
+.notebook-print[data-loose] {
+  padding: calc(12 * var(--u));
+  rotate: 1.2deg;
+}
+
+.notebook-print[data-loose]::before { rotate: -3deg; }
+
+.notebook-print-failed {
+  display: grid;
+  margin: calc(2 * var(--line)) 0 0;
+  color: var(--book-ink-soft);
+}
+
+.notebook-turner {
+  display: flex;
   align-items: center;
-  gap: var(--space-1);
-  height: 1.75rem;
-  padding: 0 var(--space-2);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
+  justify-content: center;
+  gap: var(--space-4);
+  min-height: 2.75rem;
   color: var(--muted-foreground);
-  font: inherit;
-  font-size: var(--text-xs);
-  white-space: nowrap;
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.notebook-turner button {
+  min-width: 5.5rem;
+  min-height: 2.5rem;
+  color: var(--foreground);
   cursor: pointer;
-  transition: color var(--duration-fast);
 }
 
-.notebook-act-icon {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 1rem;
-  height: 1rem;
+.notebook-turner button:hover { color: var(--primary); }
+.notebook-turner button:disabled { color: var(--muted-foreground); opacity: 0.4; cursor: default; }
+.notebook-turner > span { min-width: 7rem; text-align: center; }
+
+.notebook-measure {
+  position: absolute;
+  width: calc(620 * var(--u));
+  height: calc(776 * var(--u));
+  overflow: clip;
+  visibility: hidden;
+  pointer-events: none;
+  font-size: calc(23 * var(--u));
+  line-height: var(--line);
 }
 
-@media (hover: hover) {
-  .notebook-act-btn:hover {
-    color: var(--foreground);
-  }
-}
+/* 窄屏：一条一张长页，左边露出硬皮的书脊 */
+.notebook-paper { display: none; }
 
-.notebook-act-btn:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
-.notebook-copy-btn[data-status="copied"] {
-  color: var(--success);
-}
-
-.notebook-copy-btn[data-status="failed"] {
-  color: var(--danger);
-}
-
-.notebook-copy-text {
-  white-space: nowrap;
-}
-
-/* ---------- 移动端与窄屏（≤1023px）主列收敛 ---------- */
 @media (max-width: 63.9375rem) {
-  .notebook-shell {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-6);
-    padding: var(--space-6) var(--space-4) var(--space-12);
+  .notebook-book-stage { display: none; }
+
+  .notebook-paper {
+    --line: 2rem;
+    --u: 1px;
+    display: block;
+    max-width: 40rem;
+    margin-inline: auto;
+    padding: var(--space-2) var(--space-2) 0;
+    font-size: 1.125rem;
+    line-height: var(--line);
   }
 
-  .notebook-entry {
-    padding: var(--space-4) 0;
+  .notebook-leaf {
+    min-height: calc(100dvh - var(--header-height) - 5rem);
+    padding: var(--space-6);
+    border: solid var(--book-cover);
+    border-width: 0.5rem 0.5rem 0.5rem 1.125rem;
+    border-radius: 0.25rem var(--radius-md) var(--radius-md) 0.25rem;
+    background: var(--book-paper);
   }
 
-  .notebook-entry[data-has-avatar] {
-    grid-template-columns: 2.25rem minmax(0, 1fr);
+  .notebook .notebook-date { height: auto; margin-bottom: var(--space-4); }
+  .notebook-body :is(p, ul, ol, blockquote, pre) { margin-bottom: var(--space-4); }
+  .notebook-body p { text-align: start; }
+  .notebook-print { width: 100%; margin-top: var(--space-8); }
+  .notebook-print img { max-height: 70dvh; }
+  .notebook-owner { width: 100%; margin-bottom: var(--space-6); background: none; }
+  .notebook-contents a { padding-block: 0.375rem; }
+
+  .notebook-foot {
+    position: static;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    margin-top: var(--space-6);
+    font-size: var(--text-base);
   }
 
-  .notebook-row-avatar {
-    width: 2.25rem;
-    height: 2.25rem;
-  }
+  .notebook-copy { min-height: 2.5rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .notebook-clear-all,
-  .notebook-time,
-  .notebook-zoom,
-  .notebook-image,
-  .notebook-entry-tag,
-  .notebook-glide,
-  .notebook-glide[data-gliding],
-  .notebook-act-btn {
-    transition: none !important;
-  }
-
-  .notebook-stage[data-switch="a"],
-  .notebook-stage[data-switch="b"] {
-    animation: none !important;
-  }
+  .notebook-book-stage, .notebook-book-stage * { animation: none !important; transition: none !important; }
+  .notebook-cover { display: none; }
 }

@@ -1,11 +1,11 @@
 "use client";
 
-import { Check, Link2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { localizeHref } from "../lib/i18n/config";
+import { notebookHref } from "../lib/notebook";
 import { useLocale, useT } from "./locale-provider";
 
-// 单条永久直链复制按钮（底行右侧轻量次级按钮，复制后展示 2s 瞬态反馈）
+// 页脚的“复制这页的链接”，复制后文字换成结果，2 秒后换回来
 export default function NotebookCopyLink({ id }: { id: string }) {
   const locale = useLocale();
   const t = useT().notebook;
@@ -19,7 +19,7 @@ export default function NotebookCopyLink({ id }: { id: string }) {
   }, []);
 
   const copy = async () => {
-    const href = localizeHref(`/notebook?id=${encodeURIComponent(id)}`, locale);
+    const href = localizeHref(notebookHref(id), locale);
     const fullUrl = `${window.location.origin}${href}`;
     try {
       if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
@@ -35,20 +35,8 @@ export default function NotebookCopyLink({ id }: { id: string }) {
   const label = status === "copied" ? t.copied : status === "failed" ? t.copyFailed : t.copyLink;
 
   return (
-    <button
-      type="button"
-      className="notebook-act-btn notebook-copy-btn"
-      data-status={status !== "idle" ? status : undefined}
-      onClick={copy}
-      aria-label={label}
-      title={label}
-    >
-      <span className="notebook-act-icon" aria-hidden="true">
-        {status === "copied" ? <Check size={15} strokeWidth={1.5} /> : <Link2 size={15} strokeWidth={1.5} />}
-      </span>
-      <span className="notebook-copy-text" aria-live="polite">
-        {label}
-      </span>
+    <button type="button" className="notebook-copy" data-status={status === "idle" ? undefined : status} onClick={copy} aria-live="polite">
+      {label}
     </button>
   );
 }

@@ -33,43 +33,6 @@ export type NotebookIndex = {
   entries: NotebookEntry[];
 };
 
-export type NotebookMediaLayout = "strip" | "single" | "grid-2" | "grid-3" | "grid-4";
-
-export const NOTEBOOK_PAGE_SIZE = 20;
-
-export type NotebookMediaView = "all" | "media" | "comic";
-
-export type NotebookFilterState = {
-  view: NotebookMediaView;
-  tag?: string;
-  day?: string;
-  id?: string;
-  page: number;
-};
-
-export type NotebookActivityDay = {
-  date: string;
-  count: number;
-  hasMedia: boolean;
-  hasComic: boolean;
-  latestEntryId?: string;
-};
-
-export type NotebookActivitySummary = {
-  days: NotebookActivityDay[];
-  activeDays: number;
-  totalEntries: number;
-};
-
-export type NotebookPagination = {
-  currentPage: number;
-  totalPage: number;
-  size: number;
-  total: number;
-  hasPrevPage: boolean;
-  hasNextPage: boolean;
-};
-
 export type NotebookErrorCode =
   | "source_unconfigured"
   | "source_invalid_config"
@@ -100,11 +63,8 @@ const PROFILE_HANDLE_RE = /^@[a-zA-Z0-9._-]{1,40}$/;
 const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
 const BIO_CONTROL_CHAR_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 const SCHEME_RE = /^[a-zA-Z][a-zA-Z\d+.-]*:/;
-const SHANGHAI_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ISO_TIMESTAMP_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|([+-])(\d{2}):(\d{2}))$/;
 const INVALID_XML_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
-const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const NOTEBOOK_IMAGE_MIME: Readonly<Record<string, string>> = {
   ".png": "image/png",
@@ -370,213 +330,10 @@ export function isTallVerticalStrip(image: Pick<NotebookImage, "width" | "height
   return Boolean(image.width && image.height && image.height / image.width > 2);
 }
 
-// 前端纯按图片数量与自然宽高比自动排版，无需数据模型手工指定布局
-export function notebookImageLayout(images: readonly Pick<NotebookImage, "width" | "height">[]): NotebookMediaLayout {
-  if (images.length === 1) {
-    return isTallVerticalStrip(images[0]) ? "strip" : "single";
-  }
-  if (images.length === 2) return "grid-2";
-  if (images.length === 3) return "grid-3";
-  return "grid-4";
-}
-
-export function parseNotebookMediaView(value: string | undefined): NotebookMediaView | null {
-  if (value === undefined || value === "" || value === "all") return "all";
-  if (value === "media" || value === "comic") return value;
-  return null;
-}
-
 // 仅严格 4 张四格漫画或单张长竖条漫归入 comic，5 张及以上普通配图不归入 comic
 export function isNotebookComicEntry(entry: Pick<NotebookEntry, "images">): boolean {
   if (entry.images.length === 4) return true;
   return entry.images.length === 1 && isTallVerticalStrip(entry.images[0]);
-}
-
-export function matchesNotebookMediaView(entry: Pick<NotebookEntry, "images">, view: NotebookMediaView): boolean {
-  switch (view) {
-    case "all":
-      return true;
-    case "media":
-      return entry.images.length > 0;
-    case "comic":
-      return isNotebookComicEntry(entry);
-    default: {
-      const _exhaustive: never = view;
-      return _exhaustive;
-    }
-  }
-}
-
-export function filterNotebookByView(entries: readonly NotebookEntry[], view: NotebookMediaView): NotebookEntry[] {
-  return view === "all" ? [...entries] : entries.filter((entry) => matchesNotebookMediaView(entry, view));
-}
-
-export function countNotebookViews(entries: readonly NotebookEntry[]): Record<NotebookMediaView, number> {
-  let media = 0;
-  let comic = 0;
-  for (const entry of entries) {
-    if (entry.images.length > 0) media += 1;
-    if (isNotebookComicEntry(entry)) comic += 1;
-  }
-  return { all: entries.length, media, comic };
-}
-
-function formatUtcDateKey(ms: number): string {
-  const shifted = new Date(ms + SHANGHAI_OFFSET_MS);
-  const year = shifted.getUTCFullYear();
-  const month = String(shifted.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(shifted.getUTCDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function isValidCalendarDate(year: number, month: number, day: number): boolean {
-  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
-  const check = new Date(Date.UTC(year, month - 1, day));
-  return check.getUTCFullYear() === year && check.getUTCMonth() === month - 1 && check.getUTCDate() === day;
-}
-
-export function parseNotebookDay(value: string | undefined): string | null {
-  if (!value) return null;
-  const match = SHANGHAI_DATE_RE.exec(value);
-  if (!match) return null;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  return isValidCalendarDate(year, month, day) ? value : null;
-}
-
-// 仅接受东八区自然日 YYYY-MM-DD、严格带时区 ISO 8601、Date 或 epoch 毫秒，彻底杜绝宿主时区漂移
-export function toShanghaiDateKey(value: string | Date | number): string {
-  if (typeof value === "string") {
-    if (SHANGHAI_DATE_RE.test(value)) {
-      const validDay = parseNotebookDay(value);
-      if (!validDay) throw new RangeError(`Invalid calendar date: ${value}`);
-      return validDay;
-    }
-    const instant = parseIsoTimestampParts(value, (msg) => new RangeError(msg), "timestamp");
-    return formatUtcDateKey(instant.epochSec * 1000);
-  }
-  const ms = typeof value === "number" ? value : Object.prototype.toString.call(value) === "[object Date]" ? value.getTime() : Number.NaN;
-  if (!Number.isFinite(ms)) throw new RangeError(`Invalid timestamp: ${String(value)}`);
-  return formatUtcDateKey(ms);
-}
-
-// 按东八区日期聚合近 N 日（默认 14 日）星点活跃度，使用纯 UTC+8 日历算术不受运行环境时区影响
-export function computeNotebookActivity(
-  entries: readonly NotebookEntry[],
-  { days = 14, endDate }: { days?: number; endDate?: string | Date | number } = {},
-): NotebookActivitySummary {
-  if (!Number.isInteger(days) || days < 1) {
-    throw new RangeError(`Notebook activity days must be a positive integer: ${String(days)}`);
-  }
-  const endKey = toShanghaiDateKey(endDate ?? Date.now());
-  const [endYear, endMonth, endDay] = endKey.split("-").map(Number);
-  const endUtcMs = Date.UTC(endYear, endMonth - 1, endDay);
-  const startUtcMs = endUtcMs - (days - 1) * DAY_MS;
-
-  const byDay = new Map<
-    string,
-    { count: number; hasMedia: boolean; hasComic: boolean; latestEntryId: string; latestInstant: ParsedIsoInstant }
-  >();
-
-  for (const entry of entries) {
-    let instant: ParsedIsoInstant;
-    try {
-      instant = parseIsoTimestampParts(entry.publishedAt, (msg) => new RangeError(msg), "publishedAt");
-    } catch {
-      continue;
-    }
-    const key = formatUtcDateKey(instant.epochSec * 1000);
-    const [year, month, day] = key.split("-").map(Number);
-    const dayUtcMs = Date.UTC(year, month - 1, day);
-    if (dayUtcMs < startUtcMs || dayUtcMs > endUtcMs) continue;
-
-    const hasMedia = entry.images.length > 0;
-    const hasComic = isNotebookComicEntry(entry);
-    const bucket = byDay.get(key);
-    if (!bucket) {
-      byDay.set(key, { count: 1, hasMedia, hasComic, latestEntryId: entry.id, latestInstant: instant });
-    } else {
-      bucket.count += 1;
-      if (hasMedia) bucket.hasMedia = true;
-      if (hasComic) bucket.hasComic = true;
-      const cmp = compareParsedInstants(instant, bucket.latestInstant);
-      if (cmp > 0 || (cmp === 0 && entry.id.localeCompare(bucket.latestEntryId) < 0)) {
-        bucket.latestEntryId = entry.id;
-        bucket.latestInstant = instant;
-      }
-    }
-  }
-
-  const resultDays: NotebookActivityDay[] = [];
-  let activeDays = 0;
-  let totalEntries = 0;
-
-  for (let offset = days - 1; offset >= 0; offset--) {
-    const current = new Date(endUtcMs - offset * DAY_MS);
-    const date = `${current.getUTCFullYear()}-${String(current.getUTCMonth() + 1).padStart(2, "0")}-${String(current.getUTCDate()).padStart(2, "0")}`;
-    const bucket = byDay.get(date);
-    if (bucket) {
-      activeDays += 1;
-      totalEntries += bucket.count;
-      resultDays.push({
-        date,
-        count: bucket.count,
-        hasMedia: bucket.hasMedia,
-        hasComic: bucket.hasComic,
-        latestEntryId: bucket.latestEntryId,
-      });
-    } else {
-      resultDays.push({ date, count: 0, hasMedia: false, hasComic: false });
-    }
-  }
-
-  return { days: resultDays, activeDays, totalEntries };
-}
-
-export function collectNotebookTags(entries: readonly NotebookEntry[]): { name: string; count: number }[] {
-  const counts = new Map<string, number>();
-  for (const entry of entries) {
-    for (const tag of entry.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
-  }
-  return [...counts.entries()]
-    .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "zh-CN"));
-}
-
-export function paginateNotebookEntries(
-  entries: readonly NotebookEntry[],
-  {
-    page = 1,
-    size = 20,
-    tag,
-    view = "all",
-    day,
-    id,
-  }: { page?: number; size?: number; tag?: string; view?: NotebookMediaView; day?: string; id?: string } = {},
-): { data: NotebookEntry[]; pagination: NotebookPagination } {
-  const filtered = id
-    ? entries.filter((entry) => entry.id === id)
-    : entries.filter(
-        (entry) =>
-          matchesNotebookMediaView(entry, view) &&
-          (!tag || entry.tags.includes(tag)) &&
-          (!day || toShanghaiDateKey(entry.publishedAt) === day),
-      );
-  const total = filtered.length;
-  const totalPage = Math.max(1, Math.ceil(total / size));
-  const start = (page - 1) * size;
-  return {
-    data: filtered.slice(start, start + size),
-    pagination: {
-      currentPage: page,
-      totalPage,
-      size,
-      total,
-      hasPrevPage: page > 1,
-      hasNextPage: page < totalPage,
-    },
-  };
 }
 
 export function notebookEntryTitle(entry: Pick<NotebookEntry, "content" | "publishedAt">): string {
@@ -636,118 +393,51 @@ export function safeNotebookLinkHref(value: string | undefined): { href: string;
   return { href: `${parsed.pathname}${parsed.search}${parsed.hash}`, external: false };
 }
 
-export function notebookHref({
-  tag,
-  view,
-  day,
-  id,
-  page = 1,
-}: {
-  tag?: string;
-  view?: NotebookMediaView;
-  day?: string;
-  id?: string;
-  page?: number;
-}): string {
-  if (id) return `/notebook?id=${encodeURIComponent(id)}`;
-  const params = new URLSearchParams();
-  if (view && view !== "all") params.set("view", view);
-  if (day) params.set("day", day);
-  if (tag) params.set("tag", tag);
-  if (page > 1) params.set("page", String(page));
-  const query = params.toString();
-  return query ? `/notebook?${query}` : "/notebook";
+export function notebookHref(id?: string): string {
+  return id ? `/notebook?id=${encodeURIComponent(id)}` : "/notebook";
 }
 
-export function parseNotebookSearch(
-  search: string,
-  validEntryIds?: ReadonlySet<string>,
-): NotebookFilterState {
-  const params = new URLSearchParams(search);
-  const rawId = params.get("id")?.trim();
-  if (rawId && isNotebookId(rawId) && (!validEntryIds || validEntryIds.has(rawId))) {
-    return { view: "all", id: rawId, page: 1 };
-  }
-  const parsedView = parseNotebookMediaView(params.get("view") ?? undefined) ?? "all";
-  const parsedDay = parseNotebookDay(params.get("day") ?? undefined) ?? undefined;
-  const rawTag = params.get("tag")?.trim() || undefined;
-  const rawPage = params.get("page");
-  const parsedPage = rawPage && /^[1-9]\d*$/.test(rawPage) ? Number(rawPage) : 1;
-  return {
-    view: parsedView,
-    ...(rawTag ? { tag: rawTag } : {}),
-    ...(parsedDay ? { day: parsedDay } : {}),
-    page: Number.isSafeInteger(parsedPage) && parsedPage >= 1 ? parsedPage : 1,
-  };
-}
-
-// 严格查询参数校验（供 proxy.ts 与服务端 NotebookList 共用）：任何非法/空/重复参数均返回 null 触发真实 HTTP 404
-export function parseNotebookStrictQuery(
+// 地址里只认 ?id=（打开本子翻到哪一条）；写错、重复时返回 null 触发真实 HTTP 404，其他参数不管（旧的筛选链接照样打开本子）
+export function parseNotebookQuery(
   input: URLSearchParams | Readonly<Record<string, string | string[] | undefined>>,
-): NotebookFilterState | null {
-  const readSingle = (key: string): { ok: true; value: string | undefined } | { ok: false } => {
-    if (input instanceof URLSearchParams) {
-      const values = input.getAll(key);
-      if (values.length === 0) return { ok: true, value: undefined };
-      if (values.length > 1) return { ok: false };
-      return { ok: true, value: values[0] };
-    }
-    const raw = input[key];
-    if (raw === undefined) return { ok: true, value: undefined };
-    if (typeof raw !== "string") return { ok: false };
-    return { ok: true, value: raw };
+): { id?: string } | null {
+  const values = input instanceof URLSearchParams ? input.getAll("id") : input.id === undefined ? [] : [input.id].flat();
+  if (values.length === 0) return {};
+  return values.length === 1 && isNotebookId(values[0]) ? { id: values[0] } : null;
+}
+
+export type NotebookPage = { key: string } & (
+  | { kind: "inside" } // 封面内侧：这本子是谁的
+  | { kind: "contents"; from: number }
+  | { kind: "text"; entry: number; part: number }
+  | { kind: "image"; entry: number; image: number }
+  | { kind: "unwritten" } // 写到的最后一页之后
+  | { kind: "blank" }
+);
+
+export const NOTEBOOK_CONTENTS_ROWS = 14;
+
+// 把条目（从早到晚）排进一页页纸：偶数下标是左页，奇数是右页。
+// 有图的条目从左页开始，字和图面对面；纯文字的接着往下写。一条的字写不下时占几页由 textParts 给出（浏览器里量）
+export function layoutNotebook(
+  entries: readonly { id: string; images: readonly unknown[] }[],
+  textParts: Readonly<Record<string, number>> = {},
+): NotebookPage[] {
+  const pages: NotebookPage[] = [{ kind: "inside", key: "inside" }];
+  const padToLeft = () => {
+    if (pages.length % 2 === 1) pages.push({ kind: "blank", key: `after:${pages[pages.length - 1].key}` });
   };
-
-  const pageParam = readSingle("page");
-  if (!pageParam.ok) return null;
-  const rawPage = pageParam.value ?? "1";
-  if (!/^[1-9]\d*$/.test(rawPage)) return null;
-  const page = Number(rawPage);
-  if (!Number.isSafeInteger(page)) return null;
-
-  const idParam = readSingle("id");
-  if (!idParam.ok) return null;
-  let id: string | undefined;
-  if (idParam.value !== undefined) {
-    if (!isNotebookId(idParam.value) || page !== 1) return null;
-    id = idParam.value;
+  for (let from = 0; from === 0 || from < entries.length; from += NOTEBOOK_CONTENTS_ROWS) {
+    pages.push({ kind: "contents", from, key: `contents:${from}` });
   }
-
-  const viewParam = readSingle("view");
-  if (!viewParam.ok) return null;
-  let view: NotebookMediaView = "all";
-  if (viewParam.value !== undefined) {
-    if (!viewParam.value) return null;
-    const parsedView = parseNotebookMediaView(viewParam.value);
-    if (!parsedView) return null;
-    view = parsedView;
-  }
-
-  const dayParam = readSingle("day");
-  if (!dayParam.ok) return null;
-  let day: string | undefined;
-  if (dayParam.value !== undefined) {
-    const parsedDay = parseNotebookDay(dayParam.value);
-    if (!parsedDay) return null;
-    day = parsedDay;
-  }
-
-  const tagParam = readSingle("tag");
-  if (!tagParam.ok) return null;
-  let tag: string | undefined;
-  if (tagParam.value !== undefined) {
-    const trimmed = tagParam.value.trim();
-    if (!trimmed) return null;
-    tag = trimmed;
-  }
-
-  if (id) return { view: "all", id, page: 1 };
-  return {
-    view,
-    ...(tag ? { tag } : {}),
-    ...(day ? { day } : {}),
-    page,
-  };
+  entries.forEach(({ id, images }, entry) => {
+    if (images.length > 0) padToLeft();
+    for (let part = 0; part < (textParts[id] ?? 1); part++) pages.push({ kind: "text", entry, part, key: `text:${id}:${part}` });
+    images.forEach((_, image) => pages.push({ kind: "image", entry, image, key: `image:${id}:${image}` }));
+  });
+  pages.push({ kind: "unwritten", key: "unwritten" });
+  padToLeft();
+  return pages;
 }
 
 export function notebookImagesFeedHtml(images: readonly NotebookImage[], siteUrl: string): string {

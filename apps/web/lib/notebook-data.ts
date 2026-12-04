@@ -3,11 +3,9 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { connection } from "next/server";
 import {
-  NOTEBOOK_PAGE_SIZE,
   NotebookError,
-  paginateNotebookEntries,
   parseNotebookIndex,
-  parseNotebookStrictQuery,
+  parseNotebookQuery,
   type NotebookErrorCode,
   type NotebookImage,
   type NotebookIndex,
@@ -304,22 +302,12 @@ async function evaluateNotebookProxyRequest(
   searchParams: URLSearchParams,
   recordFailure: boolean,
 ): Promise<{ notFound: boolean; failureToken?: string }> {
-  if ([...searchParams.keys()].length === 0) return { notFound: false };
-  const parsed = parseNotebookStrictQuery(searchParams);
+  const parsed = parseNotebookQuery(searchParams);
   if (!parsed) return { notFound: true };
-  if (!parsed.id && parsed.page === 1) return { notFound: false };
+  if (!parsed.id) return { notFound: false };
 
   try {
-    const { index, entryIds } = await readNotebookSnapshot();
-    if (parsed.id) return { notFound: !entryIds.has(parsed.id) };
-    const { pagination } = paginateNotebookEntries(index.entries, {
-      page: parsed.page,
-      size: NOTEBOOK_PAGE_SIZE,
-      tag: parsed.tag,
-      view: parsed.view,
-      day: parsed.day,
-    });
-    return { notFound: parsed.page > pagination.totalPage };
+    return { notFound: !(await readNotebookSnapshot()).entryIds.has(parsed.id) };
   } catch (err) {
     if (!recordFailure) return { notFound: false };
     const serialized = toSerializedError(err, "Notebook 数据读取失败");
@@ -327,7 +315,7 @@ async function evaluateNotebookProxyRequest(
   }
 }
 
-// 供 Next 16 proxy.ts 在 PPR 壳发流前拦截非法/超界/不存在条目的 /notebook 查询参数，并在读取失败时透传同请求一次性失败凭据
+// 供 Next 16 proxy.ts 在 PPR 壳发流前拦截 /notebook?id= 写错或不存在的条目，并在读取失败时透传同请求一次性失败凭据
 export async function checkNotebookProxyRequest(
   searchParams: URLSearchParams,
 ): Promise<{ notFound: boolean; failureToken?: string }> {

@@ -80,12 +80,6 @@ for (const [label, invalid] of [
   assert.throws(() => notebook.parseNotebookIndex(invalid), `parseNotebookIndex should reject: ${label}`);
 }
 
-assert.equal(notebook.notebookImageLayout([{ width: 600, height: 1500 }]), "strip");
-assert.equal(notebook.notebookImageLayout([{ width: 800, height: 800 }]), "single");
-assert.equal(notebook.notebookImageLayout([{}, {}]), "grid-2");
-assert.equal(notebook.notebookImageLayout([{}, {}, {}]), "grid-3");
-assert.equal(notebook.notebookImageLayout([{}, {}, {}, {}]), "grid-4");
-
 assert.equal(notebook.resolveFeedHttpUrl("/posts", "https://sin6626.me/notebook?id=a"), "https://sin6626.me/posts");
 assert.equal(notebook.resolveFeedHttpUrl("//evil.com/x", "https://sin6626.me/notebook?id=a"), undefined);
 assert.equal(notebook.resolveFeedHttpUrl("irc://irc.libera.chat/#x", "https://sin6626.me/notebook?id=a"), undefined);
@@ -100,7 +94,7 @@ for (const badHref of ["javascript:alert(1)", "data:text/html,1", "irc://irc.lib
   assert.equal(notebook.safeNotebookLinkHref(badHref), null, `safeNotebookLinkHref should reject ${badHref}`);
 }
 
-// 1b. NotebookBody SSR safety + NotebookList 101-char tag/404/sanitized LoadError + CSS/lightbox static guards
+// 1b. NotebookBody SSR safety + NotebookList 404/sanitized LoadError + CSS/lightbox static guards
 const { default: NotebookBody } = loadTs(
   "../apps/web/components/notebook-body.tsx",
   {
@@ -128,33 +122,21 @@ assert.ok(renderedBody.includes('<a href="/posts">相对</a>'), "NotebookBody mu
 assert.ok(renderedBody.includes('<a href="/posts">站内</a>') && renderedBody.includes('href="https://example.com/docs"') && renderedBody.includes('rel="noopener noreferrer"'));
 assert.equal(renderToStaticMarkup(React.createElement(NotebookBody, { content: "   " })), "");
 
-const longTag = "长".repeat(101);
 const NOT_FOUND_ERR = new Error("NEXT_NOT_FOUND");
 let mockIndexResult = {
   version: 1,
   generatedAt: "2026-11-30T10:00:00+08:00",
   entries: [
-    { id: "long-tag-entry", publishedAt: "2026-11-30T09:00:00+08:00", tags: [longTag], content: "命中长标签", images: [] },
+    { id: "some-entry", publishedAt: "2026-11-30T09:00:00+08:00", tags: [], content: "ok", images: [] },
   ],
 };
 let mockIndexError = null;
 const loggedErrors = [];
 const zhMsgMod = loadTs("../apps/web/lib/i18n/msg.ts");
 const zhMessages = loadTs("../apps/web/lib/i18n/messages/zh.ts", { "../msg": zhMsgMod }).default;
-const listFiltersMock = {
-  ActiveFilter: ({ label, clearHref }) => React.createElement("p", { "data-filter": clearHref }, label),
-  Pagination: () => null,
-  listHref: (base, filter, page) => {
-    const p = new URLSearchParams(filter);
-    if (page > 1) p.set("page", String(page));
-    const q = p.toString();
-    return q ? `${base}?${q}` : base;
-  },
-};
 const notebookListMod = loadTs(
   "../apps/web/components/notebook-list.tsx",
   {
-    "lucide-react": { Images: () => null, Maximize2: () => null, Rss: () => null },
     "next/navigation": {
       notFound: () => {
         throw NOT_FOUND_ERR;
@@ -164,7 +146,6 @@ const notebookListMod = loadTs(
       },
     },
     "next/headers": { headers: async () => new Headers() },
-    "../lib/date": dateMod,
     "../lib/i18n/config": { htmlLang: () => "zh-CN" },
     "../lib/i18n/server": { getLocale: async () => "zh", getT: async () => zhMessages },
     "../lib/notebook": notebook,
@@ -176,23 +157,9 @@ const notebookListMod = loadTs(
         return mockIndexResult;
       },
     },
-    "./image-lightbox": { __esModule: true, default: ({ children }) => React.createElement("div", null, children) },
-    "./list-filters": listFiltersMock,
     "./load-error": { __esModule: true, default: ({ what, href }) => React.createElement("p", { role: "alert", "data-retry": href }, `${what}读取失败`) },
-    "./locale-provider": { __esModule: true, default: ({ href, children, ...rest }) => React.createElement("a", { href, ...rest }, children), useLocale: () => "zh" },
-    "./notebook-aside": { __esModule: true, default: () => null },
-    "./notebook-avatar": { __esModule: true, default: () => null },
     "./notebook-body": { __esModule: true, default: NotebookBody },
-    "./notebook-copy-link": { __esModule: true, default: () => null },
-    "./notebook-media": {
-      __esModule: true,
-      default: () => null,
-      NotebookEntryMediaScope: ({ children }) => React.createElement(React.Fragment, null, children),
-      NotebookGalleryButton: () => null,
-    },
-    "./notebook-workspace": { __esModule: true, default: (props) => React.createElement("div", { "data-workspace": "true", ...props }) },
-    "./details-sidebar.css": {},
-    "./notebook.css": {},
+    "./notebook-book": { __esModule: true, default: () => null },
   },
   {
     console: { ...console, error: (...args) => loggedErrors.push(args.map(String).join(" ")) },
@@ -200,33 +167,8 @@ const notebookListMod = loadTs(
   true,
 );
 
-// 101-char tag matches exact entry without truncation
-const longTagTree = await notebookListMod.default({ searchParams: Promise.resolve({ tag: longTag }) });
-assert.equal(longTagTree.props.initialFilter?.tag, longTag, "101-char valid tag must be preserved in initialFilter without truncation");
-const longTagMatches = notebook.paginateNotebookEntries(longTagTree.props.allEntries, { tag: longTagTree.props.initialFilter.tag }).data;
-assert.equal(longTagMatches.length, 1);
-assert.equal(longTagMatches[0].id, "long-tag-entry");
-
-// Invalid, empty, or duplicated query params call notFound() synchronously before streaming
-for (const badParams of [
-  { id: "INVALID!" },
-  { id: "missing-entry" },
-  { id: ["long-tag-entry", "other-entry"] },
-  { page: "0" },
-  { page: "2" },
-  { page: ["1", "2"] },
-  { id: "long-tag-entry", page: "2" },
-  { tag: "" },
-  { tag: "   " },
-  { tag: ["a", "b"] },
-  { view: "" },
-  { view: "video" },
-  { view: ["media", "comic"] },
-  { day: "" },
-  { day: "2026-02-30" },
-  { day: "2026-11-30T10:00:00" },
-  { day: ["2026-11-30", "2026-12-01"] },
-]) {
+// ?id= 写错、不存在或重复时在发流前就 notFound()
+for (const badParams of [{ id: "INVALID!" }, { id: "missing-entry" }, { id: ["some-entry", "other-entry"] }]) {
   await assert.rejects(() => notebookListMod.default({ searchParams: Promise.resolve(badParams) }), (err) => err === NOT_FOUND_ERR, `must notFound on ${JSON.stringify(badParams)}`);
 }
 
@@ -243,10 +185,7 @@ mockIndexError = null;
 const notebookPageSrc = readFileSync(new URL("../apps/web/app/[locale]/notebook/page.tsx", import.meta.url), "utf8");
 assert.ok(notebookPageSrc.includes("export const instant = false") && !notebookPageSrc.includes("<Suspense"), "notebook/page.tsx must avoid outer Suspense 200 shell so invalid params return real HTTP 404");
 
-const notebookMediaSrc = readFileSync(new URL("../apps/web/components/notebook-media.tsx", import.meta.url), "utf8");
-assert.ok(notebookMediaSrc.includes("img.complete") && notebookMediaSrc.includes("img.naturalHeight / img.naturalWidth"), "notebook-media.tsx must detect natural strip ratio when width/height omitted");
-
-for (const cssRel of ["../apps/web/components/notebook.css", "../apps/web/components/notebook-aside.css"]) {
+for (const cssRel of ["../apps/web/components/notebook.css"]) {
   const css = readFileSync(new URL(cssRel, import.meta.url), "utf8");
   assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(css) && !/\brgba?\(|\bhsla?\(/.test(css), `${cssRel} must not hardcode colors`);
   assert.ok(!css.includes("prefers-color-scheme"), `${cssRel} must not nest prefers-color-scheme`);
