@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import sharp from "sharp";
 import { openBrowser, sleep } from "../headless-browser.mjs";
 
 const base = process.env.WEB_URL ?? "http://127.0.0.1:2323";
@@ -40,19 +41,58 @@ const click = async (selector) => {
   for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await browser.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
 };
 const key = (name) => browser.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, code: name });
+const enter = () => browser.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+const calm = (on) => browser.send("Emulation.setEmulatedMedia", { features: on ? [{ name: "prefers-reduced-motion", value: "reduce" }] : [] });
+const center = (selector) => browser.evaluate(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.checkVisibility({ visibilityProperty: true })); el.scrollIntoView({ block: "nearest", behavior: "instant" }); const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+const press = async (x, y) => {
+  await browser.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+  await browser.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
+};
+// 记下看大图那张图每一帧在哪儿，直到 stop
+const trackPhoto = `window.__photo = []; window.__tracking = true; (function tick() { const r = document.querySelector(".lightbox-image")?.getBoundingClientRect(); if (r) window.__photo.push([r.x, r.y, r.width]); if (window.__tracking) requestAnimationFrame(tick); })()`;
 
 try {
   // 2. 进来时本子合着，自己翻开到最新一条；整本在一屏里
   await browser.setViewport(1920, 991);
   await browser.goto(`${base}/notebook`, 50);
   assert.equal((await open()).cover, true, "一开始合着，看得到封面");
+  // 连翻几张时，叠在右边的纸上面的压着下面的，而且隔开够远：两条贴得不到 0.1px 时浏览器当成同一个面，
+  // 后画的那张会盖上来（2026-12-04 开本子时目录上闪出一条漫画）
+  await browser.evaluate(`window.__stack = { pairs: 0, wrong: 0 }; (function tick() {
+    const leaves = [...document.querySelectorAll(".notebook-turning")].map((leaf) => {
+      const strip = leaf.firstElementChild;
+      const [, z, angle] = /,\\s*([-\\d.]+)px\\)\\s*rotateY\\(([-\\d.]+)rad/.exec(strip.style.transform);
+      return { at: Number(strip.querySelector(".notebook-page").dataset.page), z: Number(z) + Number(/translateZ\\(([-\\d.]+)px/.exec(leaf.style.transform)?.[1] ?? 0), flat: Number(angle) === 0 };
+    }).sort((a, b) => a.at - b.at);
+    leaves.forEach((leaf, i) => { const under = leaves[i + 1]; if (!under?.flat || !leaf.flat) return; window.__stack.pairs++; if (leaf.z - under.z < 0.2) window.__stack.wrong++; });
+    if (document.querySelector(".notebook-cover, .notebook-turning")) requestAnimationFrame(tick);
+  })()`);
+  // 封面内侧那页跟着硬皮一起转进来，不是硬皮转完了它才突然冒出来：转到一半时小卡片那里已经是纸的颜色
+  const [cx, cy] = await browser.evaluate(`new Promise((done) => (function wait() {
+    const page = document.querySelector('.notebook-scene > .notebook-page[data-page="0"]');
+    if (new DOMMatrix(getComputedStyle(page).transform).m11 < 0.6) return requestAnimationFrame(wait);
+    const r = page.querySelector(".notebook-owner").getBoundingClientRect();
+    done([r.x + r.width / 2, r.y + r.height * 0.85]);
+  })())`);
+  const inside = await sharp(Buffer.from((await browser.send("Page.captureScreenshot", { format: "png", clip: { x: cx - 30, y: cy - 20, width: 60, height: 40, scale: 1 } })).result.data, "base64")).stats();
+  assert.ok(inside.channels[0].max > 180, `封面翻开时内侧那页跟着转进来：小卡片处最亮 ${inside.channels[0].max}`);
   await sleep(4500);
+  const stack = await browser.evaluate("window.__stack");
+  assert.ok(stack.pairs > 0 && stack.wrong === 0, `连翻时上面的纸压着下面的：${JSON.stringify(stack)}`);
   let now = await open();
   assert.equal(now.cover, false, "翻开后封面拿掉");
   assert.ok(now.left.text.includes(firstWords(latest)), `停在最新一条：${now.left.text.slice(0, 40)}`);
   const box = await browser.evaluate(`(() => { const r = document.querySelector(".notebook-turner").getBoundingClientRect(); return { bottom: r.bottom, height: innerHeight, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }; })()`);
   assert.ok(box.bottom <= box.height && box.overflow <= 0, `整本在一屏里：${JSON.stringify(box)}`);
   assert.match(await browser.evaluate(`document.fonts.check('20px "Xiaolai SC"', "小本子") ? getComputedStyle(document.querySelector(".notebook-body")).fontFamily : "没有读到"`), /Xiaolai SC/, "用小赖手写");
+
+  // 点“复制这页的链接”：结果的字短一些，这 2 秒里按钮和旁边的标签都不挪地方
+  const foot = () => browser.evaluate(`(() => { const [copy, tags] = [".notebook-copy", ".notebook-tags"].map((part) => document.querySelector(".notebook-scene > .notebook-page:not([data-motion]) " + part)); return [copy.textContent, ...[copy.getBoundingClientRect().x, copy.getBoundingClientRect().width, tags.getBoundingClientRect().x].map(Math.round)]; })()`);
+  const idle = await foot();
+  await click(".notebook-scene > .notebook-page:not([data-motion]) .notebook-copy");
+  await sleep(300);
+  const copied = await foot();
+  assert.ok(copied[0] !== idle[0] && String(copied.slice(1)) === String(idle.slice(1)), `复制后按钮和标签不挪地方：${JSON.stringify({ idle, copied })}`);
 
   // 横线在每行字的脚下：正文行高等于横线间距
   const grid = await browser.evaluate(`(() => { const page = document.querySelector(".notebook-scene > .notebook-page:not([data-motion]) .notebook-body p"); return { line: parseFloat(getComputedStyle(page).lineHeight), u: document.querySelector(".notebook-page").clientHeight / 776 }; })()`);
@@ -82,8 +122,26 @@ try {
   await mouse("mouseMoved", gx, gy);
   await sleep(700);
   assert.equal((await open()).flying, 1, "鼠标靠近页边，纸边翘起来");
+  // 拿起来的纸和躺着的页一个像素不差：整本和切成的每一条都落在整像素上（不然鼠标一靠近页边整页字糊一下），外侧两个角也一样圆
+  const fit = await browser.evaluate(`(() => {
+    const page = document.querySelector(".notebook-scene > .notebook-page[data-side=right]:not([data-motion])");
+    const box = page.getBoundingClientRect();
+    const strips = [...document.querySelectorAll(".notebook-strip")];
+    return { whole: [box.x, box.y, box.width, box.height, ...strips.map((strip) => parseFloat(strip.style.width))].every(Number.isInteger), corners: [getComputedStyle(strips.at(-1).querySelector("[data-side=right] > .notebook-clip")).borderTopRightRadius, getComputedStyle(page).borderTopRightRadius] };
+  })()`);
+  assert.ok(fit.whole && fit.corners[0] === fit.corners[1] && parseFloat(fit.corners[0]) > 0, `拿起来的纸和躺着的页对得上：${JSON.stringify(fit)}`);
   assert.deepEqual(await look('.notebook-face[data-side="right"] > .notebook-tab'), lying, "索引贴跟着纸走时样子不变");
   await mouse("mousePressed", gx, gy, true);
+  // 按在本子上不是按夜空：背景夜空不挖“星井”（原来按住页边时，本子边上露出半圈井）。无头浏览器里安静夜空是静止的，挖了井才会重画
+  const skyDraws = await browser.evaluate(`(async () => {
+    let count = 0;
+    const proto = WebGLRenderingContext.prototype, original = proto.drawArrays;
+    proto.drawArrays = function (...args) { count++; return original.apply(this, args); };
+    await new Promise((done) => setTimeout(done, 300));
+    proto.drawArrays = original;
+    return count;
+  })()`);
+  assert.equal(skyDraws, 0, "按住页边时夜空不挖井");
   for (let i = 1; i <= 10; i++) { await mouse("mouseMoved", gx - i * 110, gy, true); await sleep(16); }
   await browser.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: gx - 1100, y: gy, button: "left", buttons: 0, clickCount: 1 });
   await sleep(1600);
@@ -93,10 +151,42 @@ try {
   await browser.evaluate(`(() => { const [older, newer] = [...document.querySelectorAll(".notebook-book-stage .notebook-turner button")]; newer.click(); newer.click(); older.click(); })()`);
   await sleep(2400);
   assert.deepEqual([(await open()).flying, (await open()).label !== now.label], [0, true], "连着快翻不会卡住");
+  // 靠近页边 → 挪开 → 马上回来点一下：纸刚放下还没落稳，也翻得过去（原来这一下点了没反应）
+  const [lx, ly] = await browser.evaluate(`(() => { const r = document.querySelector('.notebook-grip[data-side="left"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height * 0.8]; })()`);
+  now = await open();
+  await mouse("mouseMoved", lx, ly);
+  await sleep(600);
+  await mouse("mouseMoved", lx + 150, ly);
+  await sleep(100);
+  await mouse("mouseMoved", lx, ly);
+  await sleep(30);
+  await press(lx, ly);
+  await sleep(1500);
+  assert.deepEqual([(await open()).flying, (await open()).label !== now.label], [0, true], "纸还没落稳时回来点一下也翻过去");
+  // 翻过去以后鼠标还停在页边：一动，这一面的纸边也翘起来
+  await mouse("mouseMoved", lx + 3, ly + 3);
+  await sleep(600);
+  assert.equal((await open()).flying, 1, "翻过去以后在页边动一下，纸边又翘起来");
+  // 拖着时切到别的窗口松了手，这边收不到松开：回来一动鼠标（没按着键）纸就放下，不会粘在鼠标上
+  await mouse("mousePressed", lx + 3, ly + 3, true);
+  for (let i = 1; i <= 5; i++) { await mouse("mouseMoved", lx + 3 + i * 6, ly + 3, true); await sleep(30); }
+  await mouse("mouseMoved", lx + 160, ly + 3);
+  await sleep(1200);
+  assert.equal((await open()).flying, 0, "没收到松手时，鼠标一动纸就放下");
+  await browser.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: lx + 160, y: ly + 3, button: "left", buttons: 0, clickCount: 1 });
+  await mouse("mouseMoved", lx + 300, ly);
+  await sleep(700);
 
-  // 4. 目录：点一条翻到那一条；四格每页贴一张，不裁边
-  await browser.evaluate(`document.querySelector(".notebook-tab").click()`);
-  await sleep(2200);
+  // 4. 目录：点一条翻到那一条；四格每页贴一张，不裁边。这回用键盘：索引贴的焦点圈是站里那种（原来是浏览器自带的蓝圈），
+  //    回车后索引贴跟着纸走、藏起来了，焦点交给本子，不是丢掉
+  await browser.evaluate(`document.querySelector(".notebook-book").focus()`);
+  await key("Tab");
+  await sleep(100);
+  assert.deepEqual(await browser.evaluate(`[document.activeElement.textContent, getComputedStyle(document.activeElement).outlineStyle]`), [await browser.evaluate(`document.querySelector(".notebook-tab").textContent`), "solid"], "Tab 到第一张索引贴，焦点圈是实线");
+  await enter();
+  await sleep(300);
+  assert.equal(await browser.evaluate(`document.activeElement.className`), "notebook-book", "索引贴跟着纸走时焦点交给本子");
+  await sleep(1900);
   if (index.profile) assert.ok((await open()).left.text.includes(index.profile.name), "封面内侧写着这本子是谁的");
   await click(`.notebook-scene > .notebook-page:not([data-motion]) .notebook-contents a[href$="id=${comic.id}"]`);
   await sleep(2200);
@@ -112,6 +202,13 @@ try {
   await browser.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape" });
   await sleep(600);
   assert.equal((await open()).label, now.label, "看大图时按方向键不翻页");
+  // 鼠标还停在图上时按键翻页：空中那张纸上的图和眼下一样是抬起来的，不会先掉回去一下
+  await mouse("mouseMoved", ...(await center(".notebook-scene > .notebook-page[data-side=right]:not([data-motion]) .notebook-print")));
+  await sleep(500);
+  const lifted = await browser.evaluate(`getComputedStyle(document.querySelector(".notebook-scene > .notebook-page[data-side=right]:not([data-motion]) .notebook-print")).translate`);
+  await key("ArrowRight");
+  await sleep(60);
+  assert.deepEqual([lifted === "none", await browser.evaluate(`document.querySelector(".notebook-turning .notebook-print").style.translate`)], [false, lifted], "空中那张纸上的图保持悬停的样子");
 
   // 5. 单条链接直接打开那一条；减少动态效果时不演开本子、翻页直接换
   await browser.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
@@ -135,6 +232,49 @@ try {
   const rest = await written();
   assert.ok(start.includes("第 1 段") && !start.includes("第 6 段") && rest.includes("第 6 段") && !rest.includes("第 1 段"), `长文字接到下一页：${start} → ${rest}`);
 
+  // 6b. 贴歪的单张照片（调试页示例的第一面）
+  const photo = "#debug-notebook .notebook-scene > .notebook-page[data-side=right]:not([data-motion]) .notebook-print[data-loose]";
+  await calm(true);
+  for (const button of [".notebook-tab", ".notebook-book-stage .notebook-turner button:last-child"]) {
+    await browser.evaluate(`document.querySelector("#debug-notebook ${button}").click()`);
+    await sleep(200);
+  }
+  await calm(false);
+  await center(photo); // 滚到这儿以后上面有内容才读好、会把本子往下顶，等它停了再量
+  await sleep(500);
+  const [px, py] = await center(photo);
+  // 歪出纸上那一栏的两个角没有被切平（原来用的 overflow-clip-margin 在 Chrome 里算成 0）
+  assert.equal(await browser.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(photo)}).getBoundingClientRect(); return Array.from({ length: 40 }, (_, i) => document.elementFromPoint(r.right - 0.6, r.top + i)).some((el) => el?.closest(".notebook-print")); })()`), true, "歪着的照片右上角没被裁掉");
+  // 点开再关：飞回去时歪成和原处一样，落下才对得上
+  await mouse("mouseMoved", px, py);
+  await sleep(400);
+  await press(px, py);
+  await sleep(800);
+  const tilt = await browser.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(photo)})).rotate`);
+  const home = await browser.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(photo)} + " img").getBoundingClientRect(); return [r.x, r.y, r.width]; })()`);
+  await press(px, py);
+  await sleep(60);
+  const landing = await browser.evaluate(`document.querySelector(".lightbox-image").getAnimations()[0].effect.getKeyframes().at(-1).transform`);
+  assert.ok(tilt.endsWith("deg") && landing.includes(`rotate(${tilt})`), `大图飞回去时和原处一样歪：${tilt} / ${landing}`);
+  await sleep(700);
+  // 双击（还在飞过来就关）：从半路飞回原处，不是落偏了再跳回去
+  await browser.evaluate(trackPhoto);
+  await press(px, py);
+  await sleep(140);
+  await press(px, py);
+  await sleep(800);
+  const last = await browser.evaluate(`(() => { window.__tracking = false; return window.__photo.at(-1); })()`);
+  assert.ok(last.every((value, i) => Math.abs(value - home[i]) < 12), `双击后大图落回原处：${JSON.stringify({ last, home })}`);
+  // 减少动态效果：图不飞，关上就没了，不会遮罩先没、大图还在半空停一会儿
+  await calm(true);
+  await press(px, py);
+  await sleep(500);
+  await key("Escape");
+  await browser.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape" });
+  await sleep(120);
+  assert.equal(await browser.evaluate(`Boolean(document.querySelector(".lightbox-image"))`), false, "减少动态效果时大图关上就没了");
+  await calm(false);
+
   // 7. 手机：一条一张长页，不横向溢出，能往前翻、能看目录
   await browser.setViewport(390, 844, 2);
   await browser.goto(`${base}/notebook`, 2500);
@@ -156,12 +296,29 @@ try {
   await touch("touchEnd");
   await sleep(1500);
   assert.ok((await phone()).text.includes(firstWords(latest)) && await browser.evaluate(`document.querySelectorAll(".notebook-peel").length`) === 0, "往左划翻到下一条");
+  // 触屏上没有悬停：点过的按钮会一直算“悬停着”，所以悬停色只给有鼠标的设备（这里直接让“往前翻”进入悬停状态）
+  await browser.send("DOM.enable");
+  await browser.send("CSS.enable");
+  const { root } = (await browser.send("DOM.getDocument")).result;
+  const { nodeId } = (await browser.send("DOM.querySelector", { nodeId: root.nodeId, selector: ".notebook-paper .notebook-turner button:first-child" })).result;
+  await browser.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: ["hover"] });
+  const colors = await browser.evaluate(`[matchMedia("(hover: none)").matches, ...[...document.querySelectorAll(".notebook-paper .notebook-turner button")].slice(0, 2).map((button) => getComputedStyle(button).color)]`);
+  await browser.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
+  assert.ok(colors[0] && colors[1] === colors[2], `触屏上点过的按钮不留悬停色：${colors}`);
   await browser.send("Emulation.setTouchEmulationEnabled", { enabled: false });
 
   // 8. 外文页面：中文内容都标了语言
   await browser.setViewport(1920, 991);
   await browser.goto(`${base}/en/notebook`, 4000);
   assert.equal(await browser.evaluate(`[...document.querySelectorAll(".notebook-body, .notebook-tags, .notebook-contents span, .notebook-owner b")].every((el) => el.lang === "zh-CN")`), true, "中文内容标了 lang=zh-CN");
+  // 英文的索引贴竖着也写得下：Contents 原来超出贴纸被下一张盖住，4-panel 折成两行跑到贴纸外
+  const labels = await browser.evaluate(`[...document.querySelectorAll(".notebook-scene > nav > .notebook-tab")].map((tab) => {
+    const range = document.createRange();
+    range.selectNodeContents(tab);
+    const [text, box] = [range.getBoundingClientRect(), tab.getBoundingClientRect()];
+    return [tab.textContent, text.top >= box.top && text.bottom <= box.bottom && text.left >= box.left && text.right <= box.right];
+  })`);
+  assert.ok(labels.length > 1 && labels.every(([, fits]) => fits), `英文索引贴的字都在贴纸里：${JSON.stringify(labels)}`);
 
   assert.deepEqual(browser.errors, [], `页面报错：${browser.errors.join("\n")}`);
   console.log(`PASS 真的小本子：${entries.length} 条，自己翻开、翻页、目录、单条链接、四格不裁边、长文字分页、手机长页、减少动态效果、真实 404`);

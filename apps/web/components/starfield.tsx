@@ -261,6 +261,7 @@ const noWell = [
   "a[href]", "button", "input", "textarea", "select", "label", "summary", "[contenteditable='true']", "[tabindex]:not([tabindex='-1'])",
   "[role='button']", "[role='link']", "[role='menuitem']", "[role='menuitemradio']", "[role='menuitemcheckbox']", "[role='option']",
   "[role='tab']", "[role='checkbox']", "[role='radio']", "[role='switch']", "[role='slider']", "[role='menu']", "[role='dialog']", "[role='listbox']",
+  "[data-no-well]", // 盖在夜空上的实物（小本子）：按它不是按夜空，井只会从它边上露出半圈
 ].join(", ");
 
 function heroInView() {

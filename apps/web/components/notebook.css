@@ -14,6 +14,10 @@
   /* 先保证宽度放得下，再尽量让整本在一屏里；窗口很矮时不再缩小，往下滚 */
   --line: round(down, min(36 * (100cqw - 3rem) / 1372, max(1.5rem, 36 * (100dvh - 9.5rem) / 806), 2.5rem), 1px);
   --u: calc(var(--line) / 36);
+  /* 整本落在整像素上（宽取偶数，中缝也在整像素）：不然躺着的页和刚拿起来的那张纸差半个像素，鼠标一靠近页边整页字就糊一下。
+     高往上取整，一页还是放得下 18 行；量字数的那份（.notebook-measure）用同样的尺寸 */
+  --wide: round(calc(1240 * var(--u)), 2px);
+  --tall: round(up, calc(776 * var(--u)), 1px);
   --open: 900ms cubic-bezier(0.45, 0.05, 0.25, 1) 500ms;
   display: flex;
   flex-direction: column;
@@ -23,10 +27,12 @@
 }
 
 .notebook-book {
+  --side: calc((100cqw - var(--wide)) / 2);
   position: relative;
-  width: calc(1240 * var(--u));
-  height: calc(776 * var(--u));
-  margin: calc(16 * var(--u)) 0 calc(14 * var(--u));
+  left: calc(round(down, var(--side), 1px) - var(--side)); /* 居中多出的半个像素 */
+  width: var(--wide);
+  height: var(--tall);
+  margin: round(calc(16 * var(--u)), 1px) 0 calc(14 * var(--u));
   perspective: calc(4200 * var(--u));
   perspective-origin: 50% 40%;
   font-size: calc(23 * var(--u));
@@ -37,6 +43,17 @@
   outline: 2px solid var(--ring);
   outline-offset: calc(16 * var(--u));
   border-radius: var(--radius-sm);
+}
+
+/* 键盘焦点：本子里的按钮和链接用同一种圈（按钮原来是浏览器自带的蓝圈）；纸上换成另一支笔的颜色，淡紫在米白纸上看不清 */
+.notebook :is(.notebook-tab, .notebook-copy, .notebook-print, .notebook-turner button):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.notebook-page,
+.notebook-leaf {
+  --ring: var(--book-pen);
 }
 
 /* 书页、封面和翻动的纸在同一个立体空间里，谁高谁盖住谁 */
@@ -164,6 +181,10 @@
   border-radius: 0;
 }
 
+/* 纸的外侧两个角和躺着的书页一样圆：纸一拿起来角不会变方 */
+.notebook-strip:last-child > [data-side="right"] > .notebook-clip { border-radius: 0 calc(4 * var(--u)) calc(4 * var(--u)) 0; }
+.notebook-strip:last-child > [data-side="left"] > .notebook-clip { border-radius: calc(4 * var(--u)) 0 0 calc(4 * var(--u)); }
+
 .notebook-shade,
 .notebook-clip > .notebook-shade {
   position: absolute;
@@ -228,6 +249,7 @@
 [data-opening] .notebook-board[data-side="left"] {
   backface-visibility: hidden;
   transform-origin: 100% 50%;
+  translate: 0 0 -1px; /* 和左页一起转时退后一点，不然同一个面上硬皮会盖住左页，转完才突然露出来 */
 }
 
 [data-opening] .notebook-scene > :is(.notebook-board, .notebook-page:not([data-motion]))[data-side="left"] {
@@ -260,6 +282,13 @@
   transition: filter var(--duration-fast);
 }
 
+/* 横着写的文字（英文等）竖过来比汉字占地方：Contents 写不下会被下一张贴纸盖住，4-panel 在连字符处折行、跑到贴纸外面 */
+.notebook-tab:not(:lang(zh), :lang(ja), :lang(ko)) {
+  font-size: calc(15 * var(--u));
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
 .notebook-tab[data-tone="1"] { background: var(--book-tab-2); }
 .notebook-tab[data-tone="2"] { background: var(--book-tab-3); }
 
@@ -275,20 +304,21 @@
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
 
-.notebook-tab:hover {
-  filter: brightness(1.06);
+/* 悬停样式只给有鼠标的：触屏点过以后它会一直留着 */
+@media (hover: hover) {
+  .notebook-tab:hover { filter: brightness(1.06); }
 }
 
 /* 纸上的字：每行正好一格。写不下时排成下一栏，续页把第二栏挪进来 */
 .notebook-sheet {
   position: absolute;
   inset: calc(56 * var(--u)) calc(60 * var(--u)) calc(72 * var(--u));
-  overflow: clip;
-  overflow-clip-margin: calc(40 * var(--u));
 }
 
+/* 只裁分栏的正文（续页那几栏排在纸外）。贴的图歪着、带影子，目录的焦点圈也要出格，都不裁：
+   原来想用 overflow-clip-margin 留出余量，但 Chrome 不认带 var() 的长度，算成 0，歪着的照片两个角被切平了 */
 .notebook-sheet:has(> .notebook-flow) {
-  overflow-clip-margin: 0px;
+  overflow: clip;
 }
 
 .notebook-flow {
@@ -296,7 +326,7 @@
   columns: calc(500 * var(--u));
   column-gap: calc(120 * var(--u));
   column-fill: auto;
-  translate: calc(var(--part, 0) * -620 * var(--u));
+  translate: calc(var(--part, 0) * var(--wide) / -2);
 }
 
 .notebook .notebook-date {
@@ -335,7 +365,7 @@
 .notebook-body pre { white-space: pre-wrap; }
 .notebook-body hr { height: 0; border: 0; }
 .notebook-body a { text-decoration: underline; text-decoration-color: var(--book-pen); text-underline-offset: 0.2em; }
-.notebook :is(a, .notebook-copy):hover { color: var(--book-pen); }
+@media (hover: hover) { .notebook :is(a, .notebook-copy):hover { color: var(--book-pen); } }
 
 .notebook-contents {
   margin: 0;
@@ -418,7 +448,7 @@
   text-align: center;
 }
 
-.notebook-owner p { margin: 0; color: var(--book-ink-soft); }
+.notebook-owner p { margin: 0; color: var(--book-ink-soft); text-wrap: balance; }
 
 .notebook-owner b {
   display: block;
@@ -517,14 +547,14 @@
   cursor: pointer;
 }
 
-.notebook-turner button:hover { color: var(--primary); }
+@media (hover: hover) { .notebook-turner button:hover { color: var(--primary); } }
 .notebook-turner button:disabled { color: var(--muted-foreground); opacity: 0.4; cursor: default; }
 .notebook-turner > span { min-width: 7rem; text-align: center; }
 
 .notebook-measure {
   position: absolute;
-  width: calc(620 * var(--u));
-  height: calc(776 * var(--u));
+  width: calc(var(--wide) / 2);
+  height: var(--tall);
   overflow: clip;
   visibility: hidden;
   pointer-events: none;

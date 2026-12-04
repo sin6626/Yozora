@@ -45,12 +45,12 @@ export class Leaf {
   left = 0; // 纸现在伸到中缝左边、右边多远，抬起多高：影子按这个画
   right = 0;
   lifted = 0;
-  private strips: { el: HTMLElement; shades: HTMLElement[] }[] = [];
-  private step: number;
+  private strips: { el: HTMLElement; shades: HTMLElement[]; width: number }[] = [];
 
   constructor(readonly width: number, count: number, front: HTMLElement | null, back: HTMLElement | null, private fromLeft: boolean, tabs: HTMLElement[] = []) {
-    this.step = width / count;
     this.el.inert = true;
+    // 每条切在整像素上：躺平时和下面真的那页一个像素不差，纸一拿起来字不会糊一下
+    const cut = (i: number) => (i === count ? width : Math.round((width * i) / count));
     for (let i = 0; i < count; i++) {
       const shades: HTMLElement[] = [];
       const outer = i === count - 1;
@@ -63,6 +63,13 @@ export class Leaf {
           copy.removeAttribute("data-motion");
           copy.style.left = `${side === "right" ? at : at + overlap}px`;
           copy.style.width = `${width}px`;
+          // 鼠标正停在图上时按键翻页：克隆的图没有悬停的样子，照眼下的抄过去，图才不会先掉回去一下
+          const prints = page.querySelectorAll<HTMLElement>(".notebook-print");
+          copy.querySelectorAll<HTMLElement>(".notebook-print").forEach((print, n) => {
+            if (!prints[n].matches(":hover")) return;
+            const { translate, rotate, boxShadow } = getComputedStyle(prints[n]);
+            Object.assign(print.style, { translate, rotate, boxShadow });
+          });
           clip.append(copy);
         }
         const shade = div("notebook-shade");
@@ -81,9 +88,9 @@ export class Leaf {
         }
         return el;
       };
-      const el = div("notebook-strip", face("right", front, -i * this.step), face("left", back, (i + 1) * this.step - width));
-      el.style.width = `${this.step}px`;
-      this.strips.push({ el, shades });
+      const el = div("notebook-strip", face("right", front, -cut(i)), face("left", back, cut(i + 1) - width));
+      el.style.width = `${cut(i + 1) - cut(i)}px`;
+      this.strips.push({ el, shades, width: cut(i + 1) - cut(i) });
       this.el.append(el);
     }
   }
@@ -93,7 +100,7 @@ export class Leaf {
   }
 
   edge(p: number) {
-    return this.strips.reduce((x, _, i) => x + this.step * Math.cos(this.angle(p, (i + 0.5) / this.strips.length)), 0);
+    return this.strips.reduce((x, { width }, i) => x + width * Math.cos(this.angle(p, (i + 0.5) / this.strips.length)), 0);
   }
 
   // 纸的外边缘要落在 x 时翻到几成：手拖到哪，纸边就跟到哪
@@ -107,21 +114,23 @@ export class Leaf {
     return (low + high) / 2;
   }
 
-  pose(p: number, height: number) {
+  // right、left：这张纸躺在右边、左边时离下面的页多高（同时翻几张时谁压着谁）。
+  // 每条按自己转了多少来算：靠中缝的几条转得晚，整张一起降的话会被下面那张盖住（2026-12-04 连翻时闪出下一页的一条）
+  pose(p: number, right: number, left = right) {
     const count = this.strips.length;
     let [x, z] = [0, 0];
     this.left = this.right = 0;
     this.lifted = Math.sin(Math.PI * p);
-    this.el.style.transform = `translateZ(${height}px)`;
-    this.strips.forEach(({ el, shades }, i) => {
+    this.strips.forEach(({ el, shades, width }, i) => {
       const angle = this.angle(p, (i + 0.5) / count);
-      el.style.transform = `translate3d(${x.toFixed(2)}px, 0, ${z.toFixed(2)}px) rotateY(${-angle.toFixed(4)}rad)`;
+      const height = right + ((left - right) * angle) / Math.PI;
+      el.style.transform = `translate3d(${x.toFixed(2)}px, 0, ${(z + height).toFixed(2)}px) rotateY(${-angle.toFixed(4)}rad)`;
       const [near, far] = [i, i + 1].map((edge) => Math.sin(this.angle(p, edge / count)));
       const shade = (amount: number) => `color-mix(in srgb, var(--book-shade) ${(amount * 100).toFixed(1)}%, transparent)`;
       shades[0].style.background = `linear-gradient(90deg, ${shade(near * 0.46)}, ${shade(far * 0.46)})`;
       shades[1].style.background = `linear-gradient(270deg, ${shade(near * 0.24)}, ${shade(far * 0.24)})`;
-      x += this.step * Math.cos(angle);
-      z += this.step * Math.sin(angle);
+      x += width * Math.cos(angle);
+      z += width * Math.sin(angle);
       this.left = Math.max(this.left, -x);
       this.right = Math.max(this.right, x);
     });
@@ -176,8 +185,8 @@ export class PageTurner {
 
   // 鼠标靠近页边：纸角先翘起来，离开就放回去
   peek(spread: number, forward: boolean) {
-    if (this.flights.length) return;
-    const flight = this.pick(spread, forward);
+    const flight = this.loose(spread, forward);
+    if (!flight || flight.held || flight.to !== Number(!forward)) return;
     this.fly(flight, forward ? 0.14 : 0.86, { quick: true });
     flight.held = true;
   }
@@ -189,8 +198,8 @@ export class PageTurner {
 
   // 捏住页边拖：x 是离中缝多远
   grab(spread: number, forward: boolean, x: number, time: number) {
-    if (this.flights.some((flight) => !flight.held)) return false;
-    const flight = this.flights[0] ?? this.pick(spread, forward);
+    const flight = this.loose(spread, forward);
+    if (!flight) return false;
     flight.held = true;
     if (flight.tween) running.delete(flight.tween);
     this.drag = { flight, spread, offset: flight.leaf!.edge(flight.p) - x, start: x, x, time, speed: 0, moved: 0 };
@@ -244,6 +253,13 @@ export class PageTurner {
     return this.flights[0];
   }
 
+  // 这一边能捏的那张纸：还躺着就拿起来；它正独自在空中（刚放下还没落稳、正翻着）也接得住，不会点了没反应
+  private loose(spread: number, forward: boolean) {
+    if (!this.flights.length) return this.pick(spread, forward);
+    const [flight] = this.flights;
+    return this.flights.length === 1 && flight.b === flight.a + 1 && flight.a === (forward ? spread : spread - 1) ? flight : null;
+  }
+
   // 把纸拿到空中：before 现在躺在左边，after 躺在右边
   private raise(before: { a: number; b: number }[], after: { a: number; b: number }[]) {
     const lying = (p: number) => ({ p, to: p, held: false, landed: false });
@@ -253,7 +269,8 @@ export class PageTurner {
     for (const flight of this.flights) {
       if (flight.leaf) continue;
       const front = this.book.page(flight.a, "right");
-      flight.leaf = new Leaf(this.air.clientWidth / 2, count, front, this.book.page(flight.b, "left"), flight.p === 1, this.book.tabs(flight.a, flight.b));
+      // 宽度不取整：克隆的页和真的页排版差零点几像素，纸一拿起来字会挪一下
+      flight.leaf = new Leaf(this.air.getBoundingClientRect().width / 2, count, front, this.book.page(flight.b, "left"), flight.p === 1, this.book.tabs(flight.a, flight.b));
       this.air.append(flight.leaf.el);
       this.draw(flight, flight.p);
     }
@@ -287,7 +304,7 @@ export class PageTurner {
     flight.p = p;
     const order = this.flights.indexOf(flight);
     // 右边上面的纸压着下面的，翻到左边反过来
-    flight.leaf!.pose(p, 0.3 + 0.3 * ((this.flights.length - order) * (1 - p) + order * p));
+    flight.leaf!.pose(p, 0.3 * (1 + this.flights.length - order), 0.3 * (1 + order));
     this.cast();
   }
 

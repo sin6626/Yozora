@@ -153,4 +153,9 @@
   .lightbox-image {
     transition: none;
   }
+
+  /* 图不飞回去，就不用等它：不然遮罩先没了，大图还在半空停 0.3 秒 */
+  .lightbox[data-lift][data-ending-style] {
+    transition: none;
+  }
 }

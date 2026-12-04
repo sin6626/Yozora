@@ -85,20 +85,26 @@ function Grip({ turner, spread, forward }: { turner: RefObject<PageTurner | null
     const { left, width } = event.currentTarget.parentElement!.getBoundingClientRect();
     return event.clientX - left - width / 2;
   };
+  const peek = (event: PointerEvent) => event.pointerType !== "touch" && !calm() && turner.current?.peek(spread, forward);
   return (
     <div
       className="notebook-grip"
       data-side={forward ? "right" : "left"}
       aria-hidden="true"
-      onPointerEnter={(event) => event.pointerType !== "touch" && !calm() && turner.current?.peek(spread, forward)}
+      onPointerEnter={peek}
       onPointerLeave={() => turner.current?.rest()}
       onPointerDown={(event) => {
         if (event.button !== 0 || calm() || !turner.current?.grab(spread, forward, fromFold(event), event.timeStamp)) return;
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
-      onPointerMove={(event) => turner.current?.move(fromFold(event), event.timeStamp)}
+      onPointerMove={(event) => {
+        peek(event); // 翻过去以后鼠标还停在页边：一动，下一张的纸边也翘起来
+        turner.current?.move(fromFold(event), event.timeStamp);
+      }}
       onPointerUp={() => turner.current?.drop()}
       onPointerCancel={() => turner.current?.drop()}
+      // 拖着时切到别的窗口再松手，这边收不到松开；回来一动鼠标浏览器就收走指针，这时把纸放下，不然它一直悬在半空
+      onLostPointerCapture={() => turner.current?.drop()}
     />
   );
 }
@@ -126,9 +132,12 @@ function Spreads({ entries, profile, openId }: { entries: NotebookBookEntry[]; p
   const turn = (to: number) => {
     if (to === spread || to < 0 || to > lastSpread) return;
     // 点的目录条目会跟着旧页一起消失，先把焦点交给本子，键盘还能接着翻
-    if (document.activeElement?.closest(".notebook-page")) book.current?.focus({ preventScroll: true });
+    const active = document.activeElement;
+    if (active?.closest(".notebook-page")) book.current?.focus({ preventScroll: true });
     setLeftKey(pages[to * 2].key);
     if (!calm()) turner.current?.turn(spread, to);
+    // 跟着纸走的索引贴这会儿藏着，焦点也交给本子
+    if (active?.matches(".notebook-tab") && !active.checkVisibility({ visibilityProperty: true })) book.current?.focus({ preventScroll: true });
   };
   const goTo: GoTo = (id) => (event) => {
     if (!plainClick(event)) return;
@@ -265,7 +274,7 @@ function Spreads({ entries, profile, openId }: { entries: NotebookBookEntry[]; p
   return (
     <div className="notebook-book-stage" data-opening={opening ? "" : undefined}>
       <ImageLightbox itemSelector=".notebook-print" groupSelector=".notebook-page" lift>
-        <div className="notebook-book" ref={book} tabIndex={-1} role="group" aria-label={t.title}>
+        <div className="notebook-book" ref={book} tabIndex={-1} role="group" aria-label={t.title} data-no-well>
           <div className="notebook-scene" ref={scene}>
             <div className="notebook-board" data-side="left" />
             <div className="notebook-board" data-side="right" />
@@ -388,7 +397,7 @@ function Paper({ entries, profile, openId }: { entries: NotebookBookEntry[]; pro
       onPointerCancel={end}
     >
       <ImageLightbox itemSelector=".notebook-print" groupSelector=".notebook-paper" lift>
-        <article className="notebook-leaf">
+        <article className="notebook-leaf" data-no-well>
           {entry ? (
             <>
               <Writing entry={entry} />

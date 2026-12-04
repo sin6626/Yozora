@@ -124,12 +124,19 @@ export default function ImageLightbox({
 
   // 原处那张图现在的位置，换算成大图的起点（或终点）
   const fly = (img: HTMLImageElement, id: string, back: boolean) => {
-    const source = sources.current.get(id)?.querySelector("img");
+    const item = sources.current.get(id);
+    const source = item?.querySelector("img");
     const from = source?.getBoundingClientRect();
+    if (!item || !source || !from?.width || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    // 还在飞过来的路上就关（双击）：从眼下的位置往回飞，终点仍按落定后的位置算，不然会落偏了再跳回去
+    const now = getComputedStyle(img).transform;
+    for (const flight of img.getAnimations()) flight.cancel();
     const to = img.getBoundingClientRect();
-    if (!from?.width || !to.width || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const away = { transform: `translate(${from.x + from.width / 2 - to.x - to.width / 2}px, ${from.y + from.height / 2 - to.y - to.height / 2}px) scale(${from.width / to.width})` };
-    img.animate(back ? [{}, away] : [away, {}], { duration: back ? 300 : 420, easing: back ? "cubic-bezier(0.4, 0, 0.3, 1)" : "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: back ? "forwards" : "none" });
+    if (!to.width) return;
+    // 原处那张贴歪了多少（rotate），飞的这张也歪多少，落回去才严丝合缝
+    const tilt = getComputedStyle(item).rotate;
+    const away = `translate(${from.x + from.width / 2 - to.x - to.width / 2}px, ${from.y + from.height / 2 - to.y - to.height / 2}px) rotate(${tilt.endsWith("deg") && !tilt.includes(" ") ? tilt : "0deg"}) scale(${parseFloat(getComputedStyle(source).width) / to.width})`;
+    img.animate({ transform: back ? [now, away] : [away, "none"] }, { duration: back ? 300 : 420, easing: back ? "cubic-bezier(0.4, 0, 0.3, 1)" : "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: back ? "forwards" : "none" });
   };
   const markLifted = (id: string | null) => {
     for (const [key, element] of sources.current) element.toggleAttribute("data-lifted", key === id);
