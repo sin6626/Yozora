@@ -14,7 +14,6 @@
   /* 先保证宽度放得下，再尽量让整本在一屏里；窗口很矮时不再缩小，往下滚 */
   --line: round(down, min(36 * (100cqw - 3rem) / 1372, max(1.5rem, 36 * (100dvh - 9.5rem) / 806), 2.5rem), 1px);
   --u: calc(var(--line) / 36);
-  --turn: 620ms cubic-bezier(0.45, 0.05, 0.25, 1);
   --open: 900ms cubic-bezier(0.45, 0.05, 0.25, 1) 500ms;
   display: flex;
   flex-direction: column;
@@ -40,6 +39,13 @@
   border-radius: var(--radius-sm);
 }
 
+/* 书页、封面和翻动的纸在同一个立体空间里，谁高谁盖住谁 */
+.notebook-scene {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+}
+
 /* 硬皮封底，比书页大一圈 */
 .notebook-board {
   position: absolute;
@@ -60,31 +66,8 @@
   border-radius: 0 calc(12 * var(--u)) calc(12 * var(--u)) 0;
 }
 
-/* 书口：露出几页的边，翻到哪儿两边厚薄跟着变 */
-.notebook-edge {
-  position: absolute;
-  top: 1px;
-  bottom: 1px;
-  width: calc(12 * var(--u));
-  background: repeating-linear-gradient(90deg, var(--book-paper-edge) 0 1px, var(--book-paper) 1px 3px);
-  transition: translate 0.3s var(--ease-out);
-}
-
-.notebook-edge[data-side="left"] {
-  left: 0;
-  translate: calc(-1 * min(var(--sheets), 8) * var(--u));
-  border-radius: calc(4 * var(--u)) 0 0 calc(4 * var(--u));
-}
-
-.notebook-edge[data-side="right"] {
-  right: 0;
-  translate: calc(min(var(--sheets), 8) * var(--u));
-  border-radius: 0 calc(4 * var(--u)) calc(4 * var(--u)) 0;
-}
-
 .notebook-page {
   position: absolute;
-  z-index: 1;
   top: 0;
   width: 50%;
   height: 100%;
@@ -123,30 +106,101 @@
   background: linear-gradient(90deg, var(--book-fold), transparent 5%);
 }
 
-/* 翻页：往后翻时旧右页转出去、新左页转进来，往前翻反过来；背对着人的那面不显示，看起来就是一张纸 */
 .notebook-page[data-motion="hidden"] {
   visibility: hidden;
 }
 
-.notebook-page[data-motion="in"],
-.notebook-page[data-motion="out"] {
-  z-index: 3;
+/* 正在翻的纸（notebook-turner.ts）：一条一条的，合起来是弯的 */
+.notebook-air,
+.notebook-turning,
+.notebook-strip {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  transform-style: preserve-3d;
 }
 
-.notebook-page[data-side="right"][data-motion="out"] { animation: notebook-turn-right-out var(--turn) both; }
-.notebook-page[data-side="left"][data-motion="in"] { animation: notebook-turn-left-in var(--turn) both; }
-.notebook-page[data-side="left"][data-motion="out"] { animation: notebook-turn-left-out var(--turn) both; }
-.notebook-page[data-side="right"][data-motion="in"] { animation: notebook-turn-right-in var(--turn) both; }
+.notebook-air {
+  left: 0;
+  width: 100%;
+}
 
-@keyframes notebook-turn-right-out { from { transform: rotateY(0); } to { transform: rotateY(-180deg); } }
-@keyframes notebook-turn-left-in { from { transform: rotateY(180deg); } to { transform: rotateY(0); } }
-@keyframes notebook-turn-left-out { from { transform: rotateY(0); } to { transform: rotateY(180deg); } }
-@keyframes notebook-turn-right-in { from { transform: rotateY(-180deg); } to { transform: rotateY(0); } }
+.notebook-air,
+.notebook-turning {
+  pointer-events: none;
+}
 
-/* 进来时本子合着、摆在正中，自己翻开：封面转出去，左页和左半边封底跟着转进来，整本往右挪回原位 */
+.notebook-turning {
+  left: 50%;
+  width: 0;
+}
+
+.notebook-strip {
+  left: 0;
+  transform-origin: 0 50%;
+  will-change: transform;
+}
+
+.notebook-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+}
+
+.notebook-face[data-side="left"] {
+  transform: rotateY(180deg);
+}
+
+.notebook-clip {
+  position: absolute;
+  overflow: hidden;
+  background: var(--book-paper);
+}
+
+.notebook-clip > :first-child {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  border-radius: 0;
+}
+
+.notebook-shade,
+.notebook-clip > .notebook-shade {
+  position: absolute;
+  inset: 0;
+}
+
+/* 翻动的纸落在下面两页上的影子 */
+.notebook-cast {
+  position: absolute;
+  top: 0;
+  width: 50%;
+  height: 100%;
+  opacity: 0;
+}
+
+.notebook-cast[data-side="right"] {
+  left: 50%;
+}
+
+/* 捏纸的地方：两边的页边空白 */
+.notebook-grip {
+  position: absolute;
+  top: 0;
+  width: calc(56 * var(--u));
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.notebook-grip[data-side="left"] { left: 0; }
+.notebook-grip[data-side="right"] { right: 0; }
+.notebook-grip:active { cursor: grabbing; }
+
+/* 进来时本子合着、摆在正中，自己翻开：封面转出去，左页和左半边封底跟着转进来，整本往右挪回原位；
+   里面的纸接着翻到最新一页（notebook-book.tsx） */
 .notebook-cover {
   position: absolute;
-  z-index: 4;
   inset: calc(-10 * var(--u)) calc(-12 * var(--u)) calc(-10 * var(--u)) 50%;
   display: grid;
   place-items: center;
@@ -176,15 +230,16 @@
   transform-origin: 100% 50%;
 }
 
-[data-opening] :is(.notebook-board, .notebook-page:not([data-motion]))[data-side="left"] {
+[data-opening] .notebook-scene > :is(.notebook-board, .notebook-page:not([data-motion]))[data-side="left"] {
   animation: notebook-turn-left-in var(--open) both;
 }
 
-[data-opening] :is(.notebook-edge[data-side="left"], .notebook-tab),
 [data-opening] .notebook-turner {
   animation: notebook-appear 0.2s ease 1.35s both;
 }
 
+@keyframes notebook-turn-right-out { from { transform: rotateY(0); } to { transform: rotateY(-180deg); } }
+@keyframes notebook-turn-left-in { from { transform: rotateY(180deg); } to { transform: rotateY(0); } }
 @keyframes notebook-settle { from { translate: -25% 0; } to { translate: 0 0; } }
 @keyframes notebook-appear { from { opacity: 0; } to { opacity: 1; } }
 
@@ -192,7 +247,7 @@
 .notebook-tab {
   position: absolute;
   top: calc((48 + 100 * var(--row)) * var(--u));
-  width: calc(52 * var(--u));
+  width: calc(56 * var(--u));
   height: calc(88 * var(--u));
   display: grid;
   place-items: center;
@@ -202,24 +257,26 @@
   color: var(--book-ink);
   background: var(--book-tab-1);
   cursor: pointer;
-  transition: width 0.2s var(--ease-out);
+  transition: filter var(--duration-fast);
 }
 
-.notebook-tab:nth-child(2) { background: var(--book-tab-2); }
-.notebook-tab:nth-child(3) { background: var(--book-tab-3); }
+.notebook-tab[data-tone="1"] { background: var(--book-tab-2); }
+.notebook-tab[data-tone="2"] { background: var(--book-tab-3); }
 
 .notebook-tab[data-side="left"] {
-  right: calc(100% + 2 * var(--u));
+  right: calc(100% - 4 * var(--u));
+  padding-right: calc(14 * var(--u)); /* 压在纸和硬皮下面的那一截不放字 */
   border-radius: var(--radius-sm) 0 0 var(--radius-sm);
 }
 
 .notebook-tab[data-side="right"] {
-  left: calc(100% + 2 * var(--u));
+  left: calc(100% - 4 * var(--u));
+  padding-left: calc(14 * var(--u));
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
 
-.notebook-tab:is(:hover, [aria-current]) {
-  width: calc(60 * var(--u));
+.notebook-tab:hover {
+  filter: brightness(1.06);
 }
 
 /* 纸上的字：每行正好一格。写不下时排成下一栏，续页把第二栏挪进来 */
@@ -394,7 +451,20 @@
   background: var(--book-print);
   box-shadow: 0 1px 2px var(--book-fold), 0 calc(8 * var(--u)) calc(16 * var(--u)) calc(-8 * var(--u)) var(--book-fold);
   cursor: zoom-in;
+  transition: translate 0.25s var(--ease-out), rotate 0.25s var(--ease-out), box-shadow 0.25s var(--ease-out);
 }
+
+@media (hover: hover) {
+  .notebook-print:hover {
+    translate: 0 calc(-5 * var(--u));
+    box-shadow: 0 1px 2px var(--book-fold), 0 calc(22 * var(--u)) calc(26 * var(--u)) calc(-12 * var(--u)) var(--book-fold);
+  }
+
+  .notebook-print[data-loose]:hover { rotate: 0.2deg; }
+}
+
+/* 正拿在眼前看（灯箱），纸上那张先不见 */
+.notebook-print[data-lifted] { visibility: hidden; }
 
 .notebook-print img {
   display: block;
@@ -471,6 +541,7 @@
   .notebook-paper {
     --line: 2rem;
     --u: 1px;
+    position: relative;
     display: block;
     max-width: 40rem;
     margin-inline: auto;
@@ -487,6 +558,27 @@
     border-radius: 0.25rem var(--radius-md) var(--radius-md) 0.25rem;
     background: var(--book-paper);
   }
+
+  .notebook-leaf { touch-action: pan-y pinch-zoom; }
+
+  /* 正在翻的那张纸（notebook-peel.ts）：绕过书脊的部分收到背面 */
+  .notebook-peel {
+    position: absolute;
+    z-index: 1;
+    perspective: 90rem;
+    clip-path: inset(-3rem -3rem -3rem 0);
+  }
+
+  .notebook-peel .notebook-turning { left: 0; }
+
+  .notebook-copy-sheet {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--book-paper);
+  }
+
+  .notebook-copy-sheet > .notebook-leaf { border-radius: 0; }
 
   .notebook .notebook-date { height: auto; margin-bottom: var(--space-4); }
   .notebook-body :is(p, ul, ol, blockquote, pre) { margin-bottom: var(--space-4); }
@@ -509,5 +601,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .notebook-book-stage, .notebook-book-stage * { animation: none !important; transition: none !important; }
+  .notebook-print { transition: none; }
   .notebook-cover { display: none; }
+
+  /* 不演翻开：脚本到之前就先摆出最新那两页 */
+  [data-opening] .notebook-page { visibility: hidden; }
+  [data-opening] .notebook-page[data-first] { visibility: visible; }
 }

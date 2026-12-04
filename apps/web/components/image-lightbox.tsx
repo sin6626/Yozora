@@ -86,14 +86,18 @@ function detectTall(element: Element, img: HTMLImageElement | null): { explicitT
 export default function ImageLightbox({
   itemSelector,
   groupSelector,
+  lift = false,
   children,
 }: {
   itemSelector: string;
   groupSelector: string;
+  lift?: boolean; // 图从原来的位置飞到眼前，关上时飞回去；原处那张标 data-lifted，由用它的地方决定藏不藏
   children: ReactNode;
 }) {
   const [session, setSession] = useState<{ open: boolean; shown: LightboxState | null }>({ open: false, shown: null });
   const popupRef = useRef<HTMLDivElement>(null);
+  const sources = useRef(new Map<string, Element>());
+  const flown = useRef(false);
   const t = useT().lightbox;
   const { open, shown } = session;
   const image = shown?.images[shown.index];
@@ -118,7 +122,22 @@ export default function ImageLightbox({
     });
   }, [open]);
 
+  // 原处那张图现在的位置，换算成大图的起点（或终点）
+  const fly = (img: HTMLImageElement, id: string, back: boolean) => {
+    const source = sources.current.get(id)?.querySelector("img");
+    const from = source?.getBoundingClientRect();
+    const to = img.getBoundingClientRect();
+    if (!from?.width || !to.width || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const away = { transform: `translate(${from.x + from.width / 2 - to.x - to.width / 2}px, ${from.y + from.height / 2 - to.y - to.height / 2}px) scale(${from.width / to.width})` };
+    img.animate(back ? [{}, away] : [away, {}], { duration: back ? 300 : 420, easing: back ? "cubic-bezier(0.4, 0, 0.3, 1)" : "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: back ? "forwards" : "none" });
+  };
+  const markLifted = (id: string | null) => {
+    for (const [key, element] of sources.current) element.toggleAttribute("data-lifted", key === id);
+  };
+
   const setOpen = (nextOpen: boolean) => {
+    const img = popupRef.current?.querySelector<HTMLImageElement>(".lightbox-image");
+    if (lift && !nextOpen && open && img && image) fly(img, image.id, true);
     setSession((current) => (current.open === nextOpen ? current : { ...current, open: nextOpen }));
   };
 
@@ -142,6 +161,8 @@ export default function ImageLightbox({
       .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
     if (validEntries.length === 0) return;
     const images = validEntries.map((entry) => entry.item);
+    sources.current = new Map(validEntries.map((entry) => [entry.item.id, entry.element]));
+    flown.current = false;
     const requested = trigger
       ? Number(trigger.getAttribute("data-lightbox-open"))
       : validEntries.findIndex((entry) => entry.element === item);
@@ -173,7 +194,11 @@ export default function ImageLightbox({
       <Dialog.Root
         open={open}
         onOpenChange={setOpen}
-        onOpenChangeComplete={(isOpen) => !isOpen && setSession((current) => (current.open ? current : { open: false, shown: null }))}
+        onOpenChangeComplete={(isOpen) => {
+          if (isOpen) return;
+          if (lift) markLifted(null);
+          setSession((current) => (current.open ? current : { open: false, shown: null }));
+        }}
       >
         <Dialog.Portal>
           <Dialog.Backdrop className="lightbox-backdrop" />
@@ -181,6 +206,7 @@ export default function ImageLightbox({
             ref={popupRef}
             className="lightbox"
             data-tall={isTall ? "" : undefined}
+            data-lift={lift ? "" : undefined}
             aria-label={t.view}
             onKeyDown={(event) => {
               if (!many) return;
@@ -217,6 +243,12 @@ export default function ImageLightbox({
                 onLoad={(event) => {
                   const { naturalWidth, naturalHeight } = event.currentTarget;
                   if (naturalWidth <= 0) return;
+                  if (lift) {
+                    event.currentTarget.dataset.ready = "";
+                    if (!flown.current) fly(event.currentTarget, image.id, false);
+                    flown.current = true;
+                    markLifted(image.id);
+                  }
                   const measuredTall = naturalHeight / naturalWidth > TALL_IMAGE_RATIO;
                   const loadedId = image.id;
                   setSession((current) => {

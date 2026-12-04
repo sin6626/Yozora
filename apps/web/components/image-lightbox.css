@@ -61,6 +61,27 @@
   scale: 0.96;
 }
 
+/* 从原处飞过来的图：不再叠加淡入和缩放；图读好之前先不显示；关上时等它飞回去再收 */
+.lightbox[data-lift] .lightbox-image {
+  border-radius: 0;
+  opacity: 1;
+  scale: 1;
+  transition: none;
+}
+
+.lightbox[data-lift] .lightbox-image:not([data-ready]) {
+  visibility: hidden;
+}
+
+.lightbox[data-lift][data-ending-style] {
+  opacity: 0.99;
+  transition: opacity 0.3s;
+}
+
+.lightbox[data-lift][data-ending-style] :is(.lightbox-button, .lightbox-count) {
+  visibility: hidden;
+}
+
 /* 控件在深色底上使用岛色语义令牌（浅/深双主题下始终高对比度）；fixed 确保长竖图滚动时按钮留在视口内 */
 .lightbox-button {
   position: fixed;

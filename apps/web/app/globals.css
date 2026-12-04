@@ -79,7 +79,6 @@
   --book-cover-dark: #15121f;
   --book-star: #e9c47c;
   --book-star-edge: #f7ecd2;
-  --book-ribbon: #8d5a96;
   --book-paper: light-dark(#fbf6ec, #e8dfd0);
   --book-paper-edge: light-dark(#e2d8c8, #cfc4b2);
   --book-print: #fffdf7;                               /*照片、漫画的白边*/
@@ -87,6 +86,7 @@
   --book-ink-soft: #5d5273;
   --book-pen: #8a3f7f;                                 /*另一支笔：标签、悬停*/
   --book-rule: rgb(84 66 120 / 15%);
+  --book-shade: rgb(40 24 54);                         /*翻动的纸上和纸下的暗部*/
   --book-fold: rgb(52 32 62 / 26%);                    /*中缝的阴影*/
   --book-shadow: light-dark(rgb(60 36 80 / 30%), rgb(0 0 0 / 60%));
   --book-tab-1: #d9c6e4;

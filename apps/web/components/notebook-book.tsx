@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type AnimationEvent, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { layoutNotebook, notebookHref, NOTEBOOK_CONTENTS_ROWS, type NotebookPage, type NotebookProfile } from "../lib/notebook";
 import { rich } from "../lib/i18n/rich";
 import ImageLightbox from "./image-lightbox";
@@ -8,6 +9,8 @@ import Link, { useT } from "./locale-provider";
 import NotebookAvatar from "./notebook-avatar";
 import NotebookCopyLink from "./notebook-copy-link";
 import NotebookPrint, { type NotebookPrintImage } from "./notebook-print";
+import { PageTurner, type InAir } from "./notebook-turner";
+import { peelPaper, type Peel } from "./notebook-peel";
 import "@chinese-fonts/xiaolai/dist/Xiaolai/result.css";
 import "./notebook.css";
 
@@ -74,35 +77,88 @@ function Writing({ entry }: { entry: NotebookBookEntry }) {
 
 const Tags = ({ tags }: { tags: string[] }) => <span className="notebook-tags" lang="zh-CN">{tags.map((tag) => `#${tag}`).join(" ")}</span>;
 
-// 摊开的一本（宽屏）。左右两页是两个普通元素；翻页时旧页和新页各自绕中缝转半圈，转过 90 度就看不见旧页、看见新页（样式见 notebook.css）
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// 捏纸的地方（两边的页边空白）：鼠标靠近，纸边先翘起来；按住拖，纸边跟着手走。键盘和读屏用翻页按钮，这里不念
+function Grip({ turner, spread, forward }: { turner: RefObject<PageTurner | null>; spread: number; forward: boolean }) {
+  const fromFold = (event: PointerEvent) => {
+    const { left, width } = event.currentTarget.parentElement!.getBoundingClientRect();
+    return event.clientX - left - width / 2;
+  };
+  return (
+    <div
+      className="notebook-grip"
+      data-side={forward ? "right" : "left"}
+      aria-hidden="true"
+      onPointerEnter={(event) => event.pointerType !== "touch" && !calm() && turner.current?.peek(spread, forward)}
+      onPointerLeave={() => turner.current?.rest()}
+      onPointerDown={(event) => {
+        if (event.button !== 0 || calm() || !turner.current?.grab(spread, forward, fromFold(event), event.timeStamp)) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onPointerMove={(event) => turner.current?.move(fromFold(event), event.timeStamp)}
+      onPointerUp={() => turner.current?.drop()}
+      onPointerCancel={() => turner.current?.drop()}
+    />
+  );
+}
+
+// 摊开的一本（宽屏）。左右两页是两个普通元素；翻动的纸由 notebook-turner.ts 从这些页面克隆出来画
 function Spreads({ entries, profile, openId }: { entries: NotebookBookEntry[]; profile?: NotebookProfile; openId?: string }) {
   const { notebook: t } = useT();
   const [textParts, setTextParts] = useState<Record<string, number>>({});
   const pages = layoutNotebook(entries, textParts);
   const lastId = openId ?? entries.at(-1)?.id;
-  // 记住的是左页那张纸，不是页码：字体到了重新分页、有了新的一条时还停在原处
-  const [leftKey, setLeftKey] = useState(lastId ? `text:${lastId}:0` : "inside");
-  const [turningFrom, setTurningFrom] = useState<number | null>(null);
+  const startKey = lastId ? `text:${lastId}:0` : "inside";
   const [opening, setOpening] = useState(!openedBefore);
+  // 记住的是左页那张纸，不是页码：字体到了重新分页、有了新的一条时还停在原处
+  const [leftKey, setLeftKey] = useState(opening ? "inside" : startKey);
+  const [air, setAir] = useState<InAir>(null);
   const book = useRef<HTMLDivElement>(null);
+  const scene = useRef<HTMLDivElement>(null);
   const measure = useRef<HTMLDivElement>(null);
+  const turner = useRef<PageTurner>(null);
 
   const spreadOf = (key: string) => Math.max(0, Math.floor(pages.findIndex((page) => page.key === key) / 2));
   const spread = spreadOf(leftKey);
   const lastSpread = pages.length / 2 - 1;
 
   const turn = (to: number) => {
-    if (to === spread || to < 0 || to > lastSpread || opening) return;
+    if (to === spread || to < 0 || to > lastSpread) return;
     // 点的目录条目会跟着旧页一起消失，先把焦点交给本子，键盘还能接着翻
     if (document.activeElement?.closest(".notebook-page")) book.current?.focus({ preventScroll: true });
-    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) setTurningFrom(spread);
     setLeftKey(pages[to * 2].key);
+    if (!calm()) turner.current?.turn(spread, to);
   };
   const goTo: GoTo = (id) => (event) => {
     if (!plainClick(event)) return;
     event.preventDefault();
     turn(spreadOf(`text:${id}:0`));
   };
+  // 给只建一次的翻页器和计时器用：总是调到最新的那一份
+  const latestRef = useRef({ turn, land: (to: number) => setLeftKey(pages[to * 2].key), start: 0 });
+  useEffect(() => {
+    latestRef.current = { turn, land: (to) => setLeftKey(pages[to * 2].key), start: spreadOf(startKey) };
+  });
+
+  useEffect(() => {
+    const root = scene.current!;
+    const made = new PageTurner(root.querySelector<HTMLElement>(".notebook-air")!, {
+      page: (at, side) => root.querySelector<HTMLElement>(`:scope > [data-page="${at * 2 + (side === "left" ? 0 : 1)}"]`),
+      tabs: (a, b) => [...root.querySelectorAll<HTMLElement>(":scope > nav > .notebook-tab")].filter((tab) => Number(tab.dataset.to) >= a && Number(tab.dataset.to) < b),
+      sync: (next) => flushSync(() => setAir(next)),
+      land: (to) => latestRef.current.land(to),
+    });
+    turner.current = made;
+    const stop = () => made.clear();
+    window.addEventListener("resize", stop);
+    return () => {
+      window.removeEventListener("resize", stop);
+      made.destroy();
+      setAir(null);
+      turner.current = null;
+    };
+  }, []);
 
   // 量每条的字要占几页：隐藏的一份按同样的纸排成多栏，有几栏就是几页
   useEffect(() => {
@@ -110,14 +166,12 @@ function Spreads({ entries, profile, openId }: { entries: NotebookBookEntry[]; p
     if (!root) return;
     const count = () => {
       if (!root.clientWidth) return;
-      setTextParts((current) => {
-        const next = Object.fromEntries([...root.children].map((sheet) => {
-          const flow = sheet.firstElementChild!;
-          const gap = parseFloat(getComputedStyle(flow).columnGap);
-          return [(sheet as HTMLElement).dataset.id!, Math.max(1, Math.round((flow.scrollWidth + gap) / (flow.clientWidth + gap)))];
-        }));
-        return Object.keys(next).every((id) => next[id] === (current[id] ?? 1)) ? current : next;
-      });
+      const next = Object.fromEntries([...root.children].map((sheet) => {
+        const flow = sheet.firstElementChild!;
+        const gap = parseFloat(getComputedStyle(flow).columnGap);
+        return [(sheet as HTMLElement).dataset.id!, Math.max(1, Math.round((flow.scrollWidth + gap) / (flow.clientWidth + gap)))];
+      }));
+      setTextParts((current) => (Object.keys(next).every((id) => next[id] === (current[id] ?? 1)) ? current : next));
     };
     const observer = new ResizeObserver(count);
     observer.observe(root);
@@ -128,16 +182,22 @@ function Spreads({ entries, profile, openId }: { entries: NotebookBookEntry[]; p
     };
   }, [entries]);
 
-  // 打开动画是纯 CSS，可能在水合之前就播完了，所以等动画对象而不是等事件
+  // 进来时：封面自己翻开（纯 CSS，脚本没到也会开），开到一半时里面的纸跟着翻到最新一页。
+  // 水合可能比封面晚，所以按封面动画走到哪儿来算还要等多久
   useEffect(() => {
     if (!opening) return;
-    let left = false;
-    const cover = book.current?.querySelector(".notebook-cover");
-    Promise.all(cover?.getAnimations().map((animation) => animation.finished) ?? []).then(
-      () => { if (!left) { openedBefore = true; setOpening(false); } },
-      () => {}, // 没播完就走开了：下次再播
-    );
-    return () => { left = true; };
+    const cover = scene.current!.querySelector(".notebook-cover")!.getAnimations()[0];
+    const { delay = 0, duration = 0 } = (cover?.effect?.getTiming() ?? {}) as { delay?: number; duration?: number };
+    const passed = Number(cover?.currentTime ?? 0);
+    const riffle = setTimeout(() => latestRef.current.turn(latestRef.current.start), Math.max(0, delay + duration * 0.42 - passed));
+    const done = setTimeout(() => {
+      openedBefore = true;
+      setOpening(false);
+    }, Math.max(0, delay + duration - passed));
+    return () => {
+      clearTimeout(riffle);
+      clearTimeout(done);
+    };
   }, [opening]);
 
   useEffect(() => {
@@ -151,16 +211,18 @@ function Spreads({ entries, profile, openId }: { entries: NotebookBookEntry[]; p
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const forward = turningFrom !== null && spread > turningFrom;
-  // 前后各一面提前放进页面（藏着），图先读好，翻过去不会空一下
-  const mounted = new Set([spread - 1, spread, spread + 1, ...(turningFrom === null ? [] : [turningFrom])]);
   const firstPage = pages.findIndex((page) => page.kind === "text" || page.kind === "unwritten");
-  const motion = (index: number) => {
-    const at = Math.floor(index / 2);
-    if (at === spread) return turningFrom !== null && (index % 2 === 0) === forward ? "in" : undefined;
-    if (at === turningFrom) return (index % 2 === 1) === forward ? "out" : undefined;
-    return "hidden";
-  };
+  const latest = entries.length ? spreadOf(`text:${entries.at(-1)!.id}:0`) : 0;
+  const comic = entries.findLast((entry) => entry.comic);
+  const comicSpread = comic ? spreadOf(`text:${comic.id}:0`) : latest;
+  const tabs = [
+    { label: t.contents, to: 0 },
+    ...(comicSpread === latest ? [] : [{ label: t.comic, to: comicSpread }]),
+    ...(latest > 0 ? [{ label: t.latest, to: latest }] : []),
+  ];
+  // 看得见的是这两页；前后各一面、索引贴指的那几面、正在翻的也放进页面（藏着），图先读好，翻过去不会空一下
+  const [leftAt, rightAt] = [air?.left ?? spread, air?.right ?? spread];
+  const mounted = new Set([spread - 1, spread, spread + 1, leftAt, rightAt, ...(air?.spreads ?? []), ...tabs.map((tab) => tab.to), spreadOf(startKey)]);
 
   const content = (page: NotebookPage): ReactNode => {
     switch (page.kind) {
@@ -199,48 +261,58 @@ function Spreads({ entries, profile, openId }: { entries: NotebookBookEntry[]; p
   };
 
   const number = (index: number) => index - firstPage + 1;
-  const latest = lastId ? spreadOf(`text:${entries.at(-1)!.id}:0`) : 0;
-  const comic = entries.findLast((entry) => entry.comic);
-  const comicSpread = comic ? spreadOf(`text:${comic.id}:0`) : latest;
-  const tabs = [
-    { label: t.contents, to: 0 },
-    ...(comicSpread === latest ? [] : [{ label: t.comic, to: comicSpread }]),
-    ...(latest > 0 ? [{ label: t.latest, to: latest }] : []),
-  ];
 
   return (
     <div className="notebook-book-stage" data-opening={opening ? "" : undefined}>
-      <ImageLightbox itemSelector=".notebook-print" groupSelector=".notebook-page">
+      <ImageLightbox itemSelector=".notebook-print" groupSelector=".notebook-page" lift>
         <div className="notebook-book" ref={book} tabIndex={-1} role="group" aria-label={t.title}>
-          <div className="notebook-board" data-side="left" />
-          <div className="notebook-board" data-side="right" />
-          <div className="notebook-edge" data-side="left" style={{ "--sheets": spread + 1 } as CSSProperties} />
-          <div className="notebook-edge" data-side="right" style={{ "--sheets": lastSpread - spread + 1 } as CSSProperties} />
-          <nav aria-label={t.tabs}>
-            {tabs.map((tab, index) => (
-              <button key={tab.label} type="button" className="notebook-tab" data-side={tab.to < spread ? "left" : "right"} aria-current={tab.to === spread || undefined} style={{ "--row": index } as CSSProperties} onClick={() => turn(tab.to)}>
-                {tab.label}
-              </button>
-            ))}
-          </nav>
-          {pages.map((page, index) => mounted.has(Math.floor(index / 2)) && (
-            <section
-              key={page.key}
-              className="notebook-page"
-              data-side={index % 2 === 0 ? "left" : "right"}
-              data-kind={page.kind}
-              data-motion={motion(index)}
-              onAnimationEnd={(event: AnimationEvent) => event.target === event.currentTarget && event.animationName.startsWith("notebook-turn") && setTurningFrom(null)}
-            >
-              {content(page)}
-              {index >= firstPage && <span className="notebook-number">{number(index)}</span>}
-            </section>
-          ))}
-          {opening && (
-            <div className="notebook-cover" aria-hidden="true">
-              <svg viewBox="0 0 100 96"><path d="M50 5 62.5 34.5 94.5 37.3 70.2 58.3 77.5 89.6 50 73 22.5 89.6 29.8 58.3 5.5 37.3 37.5 34.5Z" /></svg>
-            </div>
-          )}
+          <div className="notebook-scene" ref={scene}>
+            <div className="notebook-board" data-side="left" />
+            <div className="notebook-board" data-side="right" />
+            <nav aria-label={t.tabs}>
+              {tabs.map((tab, index) => (
+                <button
+                  key={tab.label}
+                  type="button"
+                  className="notebook-tab"
+                  data-to={tab.to}
+                  data-tone={index}
+                  data-side={tab.to < leftAt ? "left" : "right"}
+                  aria-current={tab.to === spread || undefined}
+                  // 粘在空中那张纸上的，这会儿跟着纸走
+                  style={{ "--row": index, visibility: tab.to >= leftAt && tab.to < rightAt ? "hidden" : undefined } as CSSProperties}
+                  onClick={() => turn(tab.to)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </nav>
+            {pages.map((page, index) => {
+              const at = Math.floor(index / 2);
+              return mounted.has(at) && (
+                <section
+                  key={page.key}
+                  className="notebook-page"
+                  data-page={index}
+                  data-side={index % 2 === 0 ? "left" : "right"}
+                  data-kind={page.kind}
+                  data-motion={at === (index % 2 === 0 ? leftAt : rightAt) ? undefined : "hidden"}
+                  data-first={opening && at === spreadOf(startKey) ? "" : undefined}
+                >
+                  {content(page)}
+                  {index >= firstPage && <span className="notebook-number">{number(index)}</span>}
+                </section>
+              );
+            })}
+            {spread > 0 && !opening && <Grip turner={turner} spread={spread} forward={false} />}
+            {spread < lastSpread && !opening && <Grip turner={turner} spread={spread} forward />}
+            <div className="notebook-air" />
+            {opening && (
+              <div className="notebook-cover" aria-hidden="true">
+                <svg viewBox="0 0 100 96"><path d="M50 5 62.5 34.5 94.5 37.3 70.2 58.3 77.5 89.6 50 73 22.5 89.6 29.8 58.3 5.5 37.3 37.5 34.5Z" /></svg>
+              </div>
+            )}
+          </div>
         </div>
       </ImageLightbox>
       <div className="notebook-turner">
@@ -257,26 +329,65 @@ function Spreads({ entries, profile, openId }: { entries: NotebookBookEntry[]; p
   );
 }
 
-// 手机和窄屏：一条记录就是一张长页
+// 手机和窄屏：一条记录就是一张长页，横着划就翻
 function Paper({ entries, profile, openId }: { entries: NotebookBookEntry[]; profile?: NotebookProfile; openId?: string }) {
   const { notebook: t } = useT();
-  const indexOf = (id?: string) => entries.findIndex((entry) => entry.id === id);
   const [id, setId] = useState(openId ?? entries.at(-1)?.id);
-  const top = useRef<HTMLDivElement>(null);
-  const index = indexOf(id); // -1 是目录
+  const paper = useRef<HTMLDivElement>(null);
+  const peel = useRef<Peel>(null);
+  const swipe = useRef<{ x: number; y: number; on: boolean } | null>(null);
+  const index = entries.findIndex((entry) => entry.id === id); // -1 是目录
   const entry = entries[index];
-  const show = (next?: string) => {
-    setId(next);
-    top.current?.scrollIntoView({ block: "start" });
-  };
+
+  // 换成第 next 条（-1 是目录），返回盖在上面的那张正在翻的纸
+  const start = useCallback((next: number) => {
+    if (peel.current || next === index || next < -1 || next >= entries.length) return null;
+    const show = (to: number) => flushSync(() => setId(entries[to]?.id));
+    if (calm()) {
+      show(next);
+      paper.current!.scrollIntoView({ block: "start" });
+      return null;
+    }
+    peel.current = peelPaper(paper.current!, next > index, (back) => show(back ? index : next), () => { peel.current = null; });
+    return peel.current;
+  }, [entries, index]);
+  const show = (next: number) => start(next)?.finish(true);
   const goTo: GoTo = (next) => (event) => {
     if (!plainClick(event)) return;
     event.preventDefault();
-    show(next);
+    show(entries.findIndex((item) => item.id === next));
   };
+  useEffect(() => () => peel.current?.remove(), []);
+
+  const end = () => {
+    if (swipe.current?.on) peel.current?.release();
+    swipe.current = null;
+  };
+
   return (
-    <div className="notebook-paper" ref={top}>
-      <ImageLightbox itemSelector=".notebook-print" groupSelector=".notebook-paper">
+    <div
+      className="notebook-paper"
+      ref={paper}
+      onPointerDown={(event) => { swipe.current = event.pointerType === "mouse" || peel.current ? null : { x: event.clientX, y: event.clientY, on: false }; }}
+      onPointerMove={(event) => {
+        const from = swipe.current;
+        if (!from) return;
+        const [dx, dy] = [event.clientX - from.x, event.clientY - from.y];
+        if (!from.on) {
+          if (Math.hypot(dx, dy) < 10) return;
+          if (Math.abs(dy) > Math.abs(dx) || !start(index + (dx < 0 ? 1 : -1))) {
+            swipe.current = null;
+            return;
+          }
+          from.on = true;
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
+        peel.current?.follow(event.clientX, from.x, event.timeStamp);
+      }}
+      onPointerUp={end}
+      onPointerCancel={end}
+    >
+      <ImageLightbox itemSelector=".notebook-print" groupSelector=".notebook-paper" lift>
         <article className="notebook-leaf">
           {entry ? (
             <>
@@ -294,9 +405,9 @@ function Paper({ entries, profile, openId }: { entries: NotebookBookEntry[]; pro
         </article>
       </ImageLightbox>
       <div className="notebook-turner">
-        <button type="button" disabled={index < 0} onClick={() => show(entries[index - 1]?.id)}>{t.older}</button>
-        <button type="button" disabled={index < 0} onClick={() => show()}>{t.contents}</button>
-        <button type="button" disabled={index === entries.length - 1} onClick={() => show(entries[index + 1].id)}>{t.newer}</button>
+        <button type="button" disabled={index < 0} onClick={() => show(index - 1)}>{t.older}</button>
+        <button type="button" disabled={index < 0} onClick={() => show(-1)}>{t.contents}</button>
+        <button type="button" disabled={index === entries.length - 1} onClick={() => show(index + 1)}>{t.newer}</button>
       </div>
     </div>
   );
