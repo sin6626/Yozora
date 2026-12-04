@@ -17,6 +17,7 @@ import {
   canLexicalDiff,
   diffTextOf,
   formatChangeNotice,
+  isLegacyLexicalRecoveryBlocked,
 } from '~/utils/plate-text'
 
 function countDeltaOps(delta: any): { added: number; removed: number } {
@@ -80,6 +81,8 @@ export const DraftRecoveryModal = defineComponent({
       contentFormat?: 'markdown' | 'lexical' | 'plate'
       content?: string
     } | null>(null)
+    const isLoadingSelectedVersion = ref(false)
+    let selectRequestSeq = 0
 
     type VersionContent = {
       text: string
@@ -200,6 +203,8 @@ export const DraftRecoveryModal = defineComponent({
     watch(
       () => props.show,
       (show) => {
+        selectRequestSeq++
+        isLoadingSelectedVersion.value = false
         if (show) {
           selectedVersion.value = props.draft.version
           selectedVersionContent.value = {
@@ -208,12 +213,17 @@ export const DraftRecoveryModal = defineComponent({
             contentFormat: props.draft.contentFormat,
             content: props.draft.content,
           }
-          // Seed cache with current draft
-          versionContentCache.value.set(props.draft.version, {
-            text: props.draft.text,
-            content: props.draft.content,
-            contentFormat: props.draft.contentFormat,
-          })
+          // Seed a fresh cache with current draft so switching drafts never leaks stale entries
+          versionContentCache.value = new Map([
+            [
+              props.draft.version,
+              {
+                text: props.draft.text,
+                content: props.draft.content,
+                contentFormat: props.draft.contentFormat,
+              },
+            ],
+          ])
         } else {
           cancelBatch()
         }
@@ -280,11 +290,13 @@ export const DraftRecoveryModal = defineComponent({
     const handleSelectVersion = async (
       version: number | 'published' | 'current',
     ) => {
+      const reqSeq = ++selectRequestSeq
       const actualVersion =
         version === 'current' ? props.draft.version : version
       selectedVersion.value = actualVersion
 
       if (version === 'published') {
+        isLoadingSelectedVersion.value = false
         selectedVersionContent.value = {
           title: props.publishedContent.title,
           text: props.publishedContent.text,
@@ -292,6 +304,7 @@ export const DraftRecoveryModal = defineComponent({
           content: props.publishedContent.content,
         }
       } else if (version === 'current') {
+        isLoadingSelectedVersion.value = false
         selectedVersionContent.value = {
           title: props.draft.title,
           text: props.draft.text,
@@ -302,6 +315,7 @@ export const DraftRecoveryModal = defineComponent({
         // Use cache if already fetched by batch loader
         const cached = versionContentCache.value.get(version)
         if (cached) {
+          isLoadingSelectedVersion.value = false
           const historyItem = historyData.value?.find(
             (h: any) => h.version === version,
           )
@@ -313,11 +327,14 @@ export const DraftRecoveryModal = defineComponent({
           }
           return
         }
+        selectedVersionContent.value = null
+        isLoadingSelectedVersion.value = true
         try {
           const versionData = await draftsApi.getHistoryVersion(
             props.draft.id,
             version,
           )
+          if (reqSeq !== selectRequestSeq) return
           selectedVersionContent.value = {
             title: versionData.title,
             text: versionData.text,
@@ -331,8 +348,12 @@ export const DraftRecoveryModal = defineComponent({
             contentFormat: versionData.contentFormat,
           })
           versionContentCache.value = cache
-        } catch (error) {
-          console.error('Failed to load version:', error)
+        } catch {
+          // keep selectedVersionContent empty so recovery stays disabled on load failure
+        } finally {
+          if (reqSeq === selectRequestSeq) {
+            isLoadingSelectedVersion.value = false
+          }
         }
       }
     }
@@ -349,7 +370,9 @@ export const DraftRecoveryModal = defineComponent({
           const oldJson = JSON.parse(oldContent)
           const newJson = JSON.parse(newContent)
           return countDeltaOps(jsonDiff(oldJson, newJson))
-        } catch {}
+        } catch {
+          // invalid Lexical JSON falls back to plain-text length diff
+        }
       }
       const oldLen = oldText.length
       const newLen = newText.length
@@ -368,6 +391,19 @@ export const DraftRecoveryModal = defineComponent({
       selectedVersionContent.value
         ? formatChangeNotice(props.publishedContent, selectedVersionContent.value)
         : null,
+    )
+    const isSelectedVersionBlocked = computed(() =>
+      isLegacyLexicalRecoveryBlocked(
+        props.publishedContent,
+        selectedVersionContent.value,
+      ),
+    )
+    const canRecoverSelected = computed(
+      () =>
+        selectedVersion.value !== 'published' &&
+        !isLoadingSelectedVersion.value &&
+        !!selectedVersionContent.value &&
+        !isSelectedVersionBlocked.value,
     )
 
     const diffStats = computed(() => {
@@ -412,23 +448,38 @@ export const DraftRecoveryModal = defineComponent({
     const handleRecoverSelected = async () => {
       if (selectedVersion.value === 'published') {
         props.onRecover('published')
+        props.onClose()
+        return
+      }
+      if (!canRecoverSelected.value) {
+        return
+      }
+      const reqSeq = selectRequestSeq
+      const version = selectedVersion.value as number
+      let versionData: DraftModel
+      if (version === props.draft.version) {
+        versionData = props.draft
       } else {
-        // Load the full version data and pass it
-        const version =
-          selectedVersion.value === props.draft.version
-            ? props.draft.version
-            : (selectedVersion.value as number)
         try {
-          const versionData = await draftsApi.getHistoryVersion(
+          versionData = await draftsApi.getHistoryVersion(
             props.draft.id,
             version,
           )
-          props.onRecover(version, versionData)
         } catch {
-          // If loading fails, use current draft data
-          props.onRecover(version, props.draft)
+          return
         }
+        if (reqSeq !== selectRequestSeq) return
       }
+      if (isLegacyLexicalRecoveryBlocked(props.publishedContent, versionData)) {
+        selectedVersionContent.value = {
+          title: versionData.title,
+          text: versionData.text,
+          contentFormat: versionData.contentFormat,
+          content: versionData.content,
+        }
+        return
+      }
+      props.onRecover(version, versionData)
       props.onClose()
     }
 
@@ -576,7 +627,11 @@ export const DraftRecoveryModal = defineComponent({
                     </p>
                   )}
                   <div class="min-h-0 flex-1 overflow-hidden">
-                    {selectedVersionContent.value ? (
+                    {isLoadingSelectedVersion.value ? (
+                      <div class="flex h-full items-center justify-center bg-white dark:bg-neutral-900">
+                        <NSpin />
+                      </div>
+                    ) : selectedVersionContent.value ? (
                       diffStats.value?.isSame ? (
                         <div class="flex h-full flex-col items-center justify-center gap-3 bg-white dark:bg-neutral-900">
                           <div class="flex size-12 items-center justify-center rounded-full bg-neutral-100 dark:bg-neutral-800">
@@ -635,9 +690,12 @@ export const DraftRecoveryModal = defineComponent({
             <NButton
               type="primary"
               onClick={handleRecoverSelected}
-              disabled={selectedVersion.value === 'published'}
+              disabled={!canRecoverSelected.value}
+              data-testid="draft-recovery-confirm"
             >
-              恢复选中的草稿版本
+              {isSelectedVersionBlocked.value
+                ? '不可恢复旧版 Lexical'
+                : '恢复选中的草稿版本'}
             </NButton>
           </div>
         </div>
