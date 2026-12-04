@@ -5,7 +5,6 @@
 }
 
 .notebook {
-  container-type: inline-size;
   color: var(--book-ink);
   font-family: "Xiaolai SC", "LXGW WenKai", var(--font-cjk-sans), sans-serif;
 }
@@ -46,7 +45,7 @@
 }
 
 /* 键盘焦点：本子里的按钮和链接用同一种圈（按钮原来是浏览器自带的蓝圈）；纸上换成另一支笔的颜色，淡紫在米白纸上看不清 */
-.notebook :is(.notebook-tab, .notebook-copy, .notebook-print, .notebook-turner button):focus-visible {
+.notebook :is(.notebook-tab, .notebook-copy, .notebook-print, .notebook-turner button, .notebook-bar button):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
@@ -563,7 +562,13 @@
 }
 
 /* 窄屏：一条一张长页，左边露出硬皮的书脊 */
-.notebook-paper { display: none; }
+.notebook-paper,
+.notebook-bar { display: none; }
+
+/* 只有摊开的一本按容器宽度缩放；手机上不开，免得有的浏览器把固定在屏幕底部的按钮算到这个容器里 */
+@media (min-width: 64rem) {
+  .notebook { container-type: inline-size; }
+}
 
 @media (max-width: 63.9375rem) {
   .notebook-book-stage { display: none; }
@@ -580,8 +585,38 @@
     line-height: var(--line);
   }
 
+  .notebook-bar {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    height: 3.25rem;
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-full);
+    background: var(--glass-popup);
+    backdrop-filter: blur(16px);
+    box-shadow: var(--shadow-popup);
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    touch-action: manipulation; /* 连着点不会放大页面 */
+  }
+
+  /* 调试页里的示例不固定，免得盖住别的示例 */
+  .site-content > .notebook > .notebook-bar {
+    position: fixed;
+    z-index: var(--z-header);
+    inset-inline: max(0.5rem, (100% - 40rem) / 2 + 0.5rem);
+    bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .notebook-bar button { border-radius: var(--radius-full); color: var(--foreground); cursor: pointer; }
+  .notebook-bar button:active { background: var(--primary-soft); }
+  .notebook-bar button:disabled { color: var(--muted-foreground); opacity: 0.4; cursor: default; background: none; }
+  .notebook-bar [aria-current] { color: var(--primary); }
+
+  /* 滚到最底下时，页脚的字不被按钮压住 */
+  .site-shell:has(.notebook:not([style*="display: none"]) > .notebook-bar) .site-footer { padding-bottom: 5.5rem; }
+
   .notebook-leaf {
-    min-height: calc(100dvh - var(--header-height) - 5rem);
+    min-height: calc(100dvh - var(--header-height) - 5.25rem);
     padding: var(--space-6);
     border: solid var(--book-cover);
     border-width: 0.5rem 0.5rem 0.5rem 1.125rem;

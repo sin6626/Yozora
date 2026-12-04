@@ -7,6 +7,7 @@ export type Peel = {
   follow: (x: number, from: number, time: number) => void; // 纸边跟着手指
   release: () => void; // 松手：看甩的方向和翻了多少
   finish: (turned: boolean, quick?: boolean) => void;
+  skip: () => boolean; // 还在翻就又点了下一页：这一张马上翻完；正退回原页时不算
   remove: () => void;
 };
 
@@ -55,13 +56,18 @@ export function peelPaper(paper: HTMLElement, forward: boolean, show: (back: boo
   };
   draw(p);
 
+  let state: "held" | "turning" | "returning" | "gone" = "held";
   const remove = () => {
+    if (state === "gone") return;
+    state = "gone";
     under?.remove();
     over.remove();
     done();
   };
   const finish = (turned: boolean, quick = false) => {
+    state = turned ? "turning" : "returning";
     leaf.fly(p, Number(turned === forward), draw, () => {
+      if (state === "gone") return;
       if (!turned) {
         show(true);
         scrollTo({ top: scrolled, behavior: "instant" });
@@ -84,6 +90,11 @@ export function peelPaper(paper: HTMLElement, forward: boolean, show: (back: boo
       finish(speed > 0.3 || (speed > -0.3 && (forward ? 1 - covered : covered) > 0.35), true);
     },
     finish,
+    skip() {
+      if (state !== "turning") return false;
+      remove();
+      return true;
+    },
     remove,
   };
 }

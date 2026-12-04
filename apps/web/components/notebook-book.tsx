@@ -350,7 +350,7 @@ function Paper({ entries, profile, openId }: { entries: NotebookBookEntry[]; pro
 
   // 换成第 next 条（-1 是目录），返回盖在上面的那张正在翻的纸
   const start = useCallback((next: number) => {
-    if (peel.current || next === index || next < -1 || next >= entries.length) return null;
+    if (next === index || next < -1 || next >= entries.length || (peel.current && !peel.current.skip())) return null;
     const show = (to: number) => flushSync(() => setId(entries[to]?.id));
     if (calm()) {
       show(next);
@@ -374,6 +374,7 @@ function Paper({ entries, profile, openId }: { entries: NotebookBookEntry[]; pro
   };
 
   return (
+    <>
     <div
       className="notebook-paper"
       ref={paper}
@@ -413,12 +414,14 @@ function Paper({ entries, profile, openId }: { entries: NotebookBookEntry[]; pro
           )}
         </article>
       </ImageLightbox>
-      <div className="notebook-turner">
-        <button type="button" disabled={index < 0} onClick={() => show(index - 1)}>{t.older}</button>
-        <button type="button" disabled={index < 0} onClick={() => show(-1)}>{t.contents}</button>
-        <button type="button" disabled={index === entries.length - 1} onClick={() => show(index + 1)}>{t.newer}</button>
-      </div>
     </div>
+    {/* 固定在屏幕底部：页面长短、滚到哪儿，按钮都在同一个位置 */}
+    <nav className="notebook-bar" aria-label={t.title}>
+      <button type="button" disabled={index < 0} onClick={() => show(index - 1)}>{t.older}</button>
+      <button type="button" aria-current={index < 0 ? "page" : undefined} onClick={() => show(-1)}>{t.contents}</button>
+      <button type="button" disabled={index === entries.length - 1} onClick={() => show(index + 1)}>{t.newer}</button>
+    </nav>
+    </>
   );
 }
 

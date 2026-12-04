@@ -281,10 +281,34 @@ try {
   const phone = () => browser.evaluate(`({ book: document.querySelector(".notebook-book").checkVisibility(), text: document.querySelector(".notebook-leaf").innerText, overflow: document.documentElement.scrollWidth - innerWidth })`);
   let paper = await phone();
   assert.ok(!paper.book && paper.overflow <= 0 && paper.text.includes(firstWords(latest)), `手机上是一张长页：${JSON.stringify(paper).slice(0, 160)}`);
-  await click(".notebook-paper .notebook-turner button:first-child");
+  // 翻页按钮固定在屏幕底部：换页、滚动都不挪地方，不用滚到底才能翻（2026-12-04 站长：按钮总是乱飞）
+  const bar = () => browser.evaluate(`JSON.stringify([...document.querySelectorAll(".notebook-bar button")].map((button) => { const r = button.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); }))`);
+  const barHome = await bar();
+  assert.ok(JSON.parse(barHome).every(([x, y, w, h]) => x >= 0 && x + w <= 390 && y + h <= 844 && w >= 100 && h >= 44), `按钮都在屏幕里、够大：${barHome}`);
+  const spots = [];
+  for (const [name, button] of [["往前翻", 1], ["滚到中间", 0], ["目录", 2], ["往后翻", 3]]) {
+    if (button) await browser.evaluate(`document.querySelector(".notebook-bar button:nth-child(${button})").click()`); // 左下角的 Next 开发标志盖着“往前翻”，真实点击会点到它
+    else await browser.evaluate("scrollTo({ top: 900, behavior: 'instant' })");
+    await sleep(1600);
+    spots.push([name, await bar()]);
+    if (name === "往前翻") assert.ok(!(await phone()).text.includes(firstWords(latest)), "手机上往前翻");
+  }
+  for (const [name, spot] of spots) assert.equal(spot, barHome, `${name}以后按钮还在原处`);
+  // 连着点两下就翻两页，不用等上一张翻完
+  await browser.evaluate(`(() => { const newer = document.querySelector(".notebook-bar button:last-child"); const older = document.querySelector(".notebook-bar button"); while (!newer.disabled) newer.click(); older.click(); older.click(); })()`);
   await sleep(1600);
-  paper = await phone();
-  assert.ok(!paper.text.includes(firstWords(latest)), "手机上往前翻");
+  assert.ok(await browser.evaluate(`document.querySelectorAll(".notebook-peel").length === 0 && document.querySelector(".notebook-leaf .notebook-date").textContent`) !== false, "连着点不会留下没翻完的纸");
+  const expected = entries.at(-3);
+  if (expected) assert.ok((await phone()).text.includes(firstWords(expected)), "连着点两下翻两页");
+  else assert.equal(await browser.evaluate(`document.querySelector(".notebook-bar [aria-current]") !== null`), true, "连着点两下翻两页，到了目录");
+  // 滚到最底下，页脚的字不被按钮压住
+  await browser.evaluate("scrollTo({ top: 1e6, behavior: 'instant' })");
+  await sleep(400);
+  const gap = await browser.evaluate(`(() => { const texts = [...document.querySelectorAll(".site-footer a, .site-footer p, .site-footer small")].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect().bottom); return document.querySelector(".notebook-bar").getBoundingClientRect().top - Math.max(...texts); })()`);
+  assert.ok(gap >= 0, `页脚的字在按钮上面：${gap}`);
+  await browser.evaluate("scrollTo({ top: 0, behavior: 'instant' })");
+  await browser.evaluate(`document.querySelector('.notebook-bar button:last-child').click()`);
+  await sleep(1600);
   // 横着划也能翻；翻过去的纸收进书脊，不盖在书脊上再突然消失（2026-12-04 站长截图）
   await browser.send("Emulation.setTouchEmulationEnabled", { enabled: true });
   const touch = (type, x) => browser.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: 420 }] });
@@ -296,15 +320,18 @@ try {
   await touch("touchEnd");
   await sleep(1500);
   assert.ok((await phone()).text.includes(firstWords(latest)) && await browser.evaluate(`document.querySelectorAll(".notebook-peel").length`) === 0, "往左划翻到下一条");
-  // 触屏上没有悬停：点过的按钮会一直算“悬停着”，所以悬停色只给有鼠标的设备（这里直接让“往前翻”进入悬停状态）
+  // 触屏上没有悬停：点过的按钮会一直算“悬停着”，所以悬停色只给有鼠标的设备（这里直接让“复制这页的链接”进入悬停状态）
   await browser.send("DOM.enable");
   await browser.send("CSS.enable");
   const { root } = (await browser.send("DOM.getDocument")).result;
-  const { nodeId } = (await browser.send("DOM.querySelector", { nodeId: root.nodeId, selector: ".notebook-paper .notebook-turner button:first-child" })).result;
+  const copyButton = ".notebook-paper .notebook-copy";
+  const { nodeId } = (await browser.send("DOM.querySelector", { nodeId: root.nodeId, selector: copyButton })).result;
+  const color = () => browser.evaluate(`getComputedStyle(document.querySelector("${copyButton}")).color`);
+  const plain = await color();
   await browser.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: ["hover"] });
-  const colors = await browser.evaluate(`[matchMedia("(hover: none)").matches, ...[...document.querySelectorAll(".notebook-paper .notebook-turner button")].slice(0, 2).map((button) => getComputedStyle(button).color)]`);
+  const hovered = await color();
   await browser.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
-  assert.ok(colors[0] && colors[1] === colors[2], `触屏上点过的按钮不留悬停色：${colors}`);
+  assert.equal(hovered, plain, "触屏上点过的按钮不留悬停色");
   await browser.send("Emulation.setTouchEmulationEnabled", { enabled: false });
 
   // 8. 外文页面：中文内容都标了语言
