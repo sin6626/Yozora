@@ -4,6 +4,11 @@ import type { PublishedContent } from '~/components/draft/draft-recovery-modal'
 import type { DraftModel, DraftRefType } from '~/models/draft'
 import type { DraftData } from './use-server-draft'
 
+import {
+  isLegacyLexicalRecoveryBlocked,
+  shouldPromptDraftRecovery,
+} from '~/utils/plate-text'
+
 import { useServerDraft } from './use-server-draft'
 
 export interface UseWriteDraftOptions<T> {
@@ -81,6 +86,16 @@ export function useWriteDraft<T>(data: T, options: UseWriteDraftOptions<T>) {
       serverDraft.syncMemory()
       serverDraft.startAutoSave()
     } else if (versionData) {
+      if (
+        isLegacyLexicalRecoveryBlocked(
+          recoveryModalPublishedContent.value ?? getData(),
+          versionData,
+        )
+      ) {
+        serverDraft.syncMemory()
+        serverDraft.startAutoSave()
+        return
+      }
       applyDraft(versionData, data, true)
       serverDraft.syncMemory()
       serverDraft.startAutoSave()
@@ -151,7 +166,7 @@ export function useWriteDraft<T>(data: T, options: UseWriteDraftOptions<T>) {
 
       // 检查是否有关联的草稿
       const relatedDraft = await serverDraft.loadDraftByRef(refType, $id)
-      if (relatedDraft) {
+      if (relatedDraft && shouldPromptDraftRecovery(publishedContent, relatedDraft)) {
         // Show recovery modal instead of dialog
         recoveryModalDraft.value = relatedDraft
         recoveryModalPublishedContent.value = publishedContent

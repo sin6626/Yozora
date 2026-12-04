@@ -150,8 +150,8 @@ export const RichWriteEditor = defineComponent({
             title="旧版 Lexical 富文本"
             data-testid="lexical-legacy-notice"
           >
-            这篇还没迁移到新编辑器（Plate）。这里仍用旧编辑器编辑，保存后依旧是
-            Lexical 格式，不会变成 Plate。要换成新编辑器，请先用迁移工具转换，不要复制粘贴过去。
+            这篇还没迁移到新编辑器（Suzuri）。这里仍用旧编辑器编辑，保存后依旧是
+            Lexical 格式，不会变成 Suzuri。要换成新编辑器，请先用迁移工具转换，不要复制粘贴过去。
           </NAlert>
         )}
         <RichEditor
