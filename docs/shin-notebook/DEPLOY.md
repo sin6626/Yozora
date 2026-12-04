@@ -11,7 +11,7 @@
 
 | 检查项 | 当前状态 | 说明 |
 | --- | --- | --- |
-| `yozora-web` 容器 | 运行 `releases/98f270c`（已重建挂接双网络） | 已加载小本子配置并包含 `fa90214` 之后的小本子全量前端、媒体代理、Webhook 与 40 个 `notebook.*` 词条 |
+| `yozora-web` 容器 | 运行 `releases/a7b07cc`（2026-12-04 换成能翻的本子，见 docs/deploy-beta.md 文末；已挂接双网络） | 已加载小本子配置并包含 `fa90214` 之后的小本子全量前端、媒体代理、Webhook 与 40 个 `notebook.*` 词条 |
 | `mx-server`（Core） | `mx-server:98f270c` 健康运行 | 小本子零 Core / MongoDB / Admin 侵入，未做改动 |
 | 公网 7 项验通 | **2026-12-04 全部验通** | `/notebook`、`/en/notebook`、`/ja/notebook`、`/notebook/feed.xml`、媒体代理、非法日期真 `404` 及 Webhook 刷新均已验通（2026-12-03 上线前未配置数据源，呈预期 `LoadError` / `503`） |
 | `/root/mx-space/yozora-web/web.env`（`600`） | 已补齐小本子 4 个变量（共 7 个键） | 凭据仅存宿主机 `web.env`（`chmod 600`），本文档严禁写入任何密钥明文 |

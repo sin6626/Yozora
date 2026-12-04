@@ -754,3 +754,14 @@ ln -sfn $W/releases/782837b $W/current && docker rename yozora-web-pre-91774a7 y
 - 只换 Core：`/root/mx-space/core-image-86d8ee6/`（以 b9f89e9 的 `out/` 为 `--copy-dest`），镜像 `yozora/mx-server:86d8ee6`；备份 `/root/backups/yozora-86d8ee6/`（39 个集合 2.5MB，试还原通过），`backup.sh`、`switch-core.sh` 由 b9f89e9 的只换版本号生成。停机 17 秒，healthy，清了 `mx-api-cache:*`。
 - 验证：后台令牌调 `POST /ai/i18n/generate` 重跑，`created 16, failed 0`（两个作品名称和简介 × 英日 8 条，另外 8 条是之前同样没翻成的界面文字）；`/en/projects`、`/ja/projects` 上两个作品是英文、日文；切换后 Core 日志没有 i18n 失败。首页、作品页、手记、`/api/v2/ping` 200。
 - 回滚：`cp -p /root/backups/yozora-86d8ee6/compose-before.yml /root/mx-space/core/docker-compose.yml && cd /root/mx-space/core && docker compose up -d --no-deps app`（回到 `yozora/mx-server:b9f89e9`）。
+
+## 2026-12-04 已做：「真的小本子」改成一本能翻的本子（a7b07cc）
+
+站长说“认可，部署”。只换前台，Core、后台、数据都没动。
+
+- 构建：本机停掉 dev 后直接在主目录构建（Next 命令行第一次又停在升级提示上，重跑通过）。standalone 里带上了 sharp 全平台的二进制（约 165MB），运行时用不到，上传时用 `--exclude='@img+sharp-*'` 去掉。
+- 上传：解包后 `rsync -rlc -z --copy-dest=releases/98f270c`，实际传了约 22MB；再跑一次 `-n` 确认没有差异。`releases/a7b07cc` 约 209MB，其中小赖字体 15MB。
+- 切换：`/root/backups/yozora-a7b07cc/switch-web.sh`（先 create、接 `core_mx-space` 网络、再 start，失败自动换回），2 秒就绪；同目录有 `web.env.before`、容器参数。
+- 切换后 `push-i18n-source.mjs --prod`：新增 9、改过 4、删掉 28，英日译文已由 Core 生成。
+- 验证（公网）：首页、文章、手记、小本子三种语言、RSS、站点地图 200，不存在的条目 404，`data-dpl-id="a7b07cc"`；无头浏览器看过打开、翻页、封面内侧、手机固定按钮，页面无报错；容器约 228MB / 400MB，磁盘 74%。
+- 回滚：`W=/root/mx-space/yozora-web; docker stop yozora-web && docker rename yozora-web yozora-web-a7b07cc-stopped && ln -sfn $W/releases/98f270c $W/current && docker rename yozora-web-pre-a7b07cc yozora-web && docker start yozora-web`。
