@@ -385,7 +385,7 @@ export default function Starfield() {
       // 井：0.12 秒按到底；松开（快速点一下时从按下 0.15 秒后算起）以 0.45 秒的节奏弹回，松开 1.8 秒后整口井连同那圈光消失
       const seconds = now / 1000;
       presses = presses.filter((press) => press.up === null || seconds - press.up < 1.8);
-      pressData.fill(0);
+      pressData.fill(-1); // 空着的井要让着色器跳过；填 0 会被当成刚松开的井，在左下角画一圈光
       presses.forEach((press, index) => {
         const rise = Math.min(Math.max((seconds - press.down) / 0.12, 0), 1);
         const settle = press.up === null ? 1 : Math.exp(-Math.max(seconds - Math.max(press.up, press.down + 0.15), 0) / 0.45);

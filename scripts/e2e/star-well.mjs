@@ -53,6 +53,9 @@ try {
   assert.ok(Math.abs(after.lit - before.lit) < 6 && Math.abs(after.shade - before.shade) < 6, `松开后恢复：${JSON.stringify({ before, after })}`);
 
   await browser.goto(`${base}/posts`, 6000);
+  // 没人按时左下角不该有一圈光（空着的井曾被当成刚松开的，圆心在 0,0、半径 32px）：圈上和圈外的夜空一样亮（再往右是 Next 开发标志）
+  const [ring, outside] = [await patch(7 - x, 960 - y), await patch(7 - x, 880 - y)];
+  assert.ok(Math.abs(ring - outside) < 8, `左下角没有亮圈：圈上 ${ring.toFixed(1)}，旁边 ${outside.toFixed(1)}`);
   assert.equal(await drawsPerSecond(), 0, "内页安静夜空本来静止不画（软件渲染）");
   await browser.evaluate(`window.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", button: 0, clientX: 200, clientY: 500 }))`);
   assert.equal(await drawsPerSecond(), 0, "触屏的按下不挖井");
