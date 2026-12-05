@@ -775,3 +775,12 @@ ln -sfn $W/releases/782837b $W/current && docker rename yozora-web-pre-91774a7 y
 - 切换：`/root/backups/yozora-d1fe434/switch-web.sh`（同 a7b07cc 那份，NEW/OLD 换掉），用 `nohup` 跑，2 秒就绪；同目录有 `web.env.before`、`container-before.json`、`switch.log`。
 - 验证（公网）：首页、文章、手记、小本子三种语言、RSS、站点地图 200，不存在的条目 404，`data-dpl-id="d1fe434"`；无头浏览器连点左、右页边各 3 下（间隔 0.4 秒）都翻 3 页，减少动态效果点一下也翻，页面无报错。`scripts/e2e/notebook.mjs` 对线上跑，到 `/debug` 那段之前都通过（那段只有开发环境有）。容器约 196MB / 400MB，磁盘 82%（剩 5.3G）。
 - 回滚：`W=/root/mx-space/yozora-web; docker stop yozora-web && docker rename yozora-web yozora-web-d1fe434-stopped && ln -sfn $W/releases/3da66af $W/current && docker rename yozora-web-pre-d1fe434 yozora-web && docker start yozora-web`。
+
+## 2026-12-05 已做：清理服务器旧版本和旧容器
+
+站长说“清理服务器上的旧版本和旧容器”。按“只留当前和一个回滚”删，脚本和日志在 `/root/backups/cleanup-20261205.{sh,log}`（每项先查没有容器挂着、当前版本和 compose 镜像对得上，再按明确名字逐个删）。
+
+- 删了：前台版本 `a7b07cc`、`98f270c`、`808866d`、`4214422`；停着的容器 `yozora-web-pre-a7b07cc`、`yozora-web-pre-98f270c`；Core 镜像 `yozora/mx-server:86d8ee6`；Core 数据目录里 11 个旧后台目录（`admin-6.4.7-20261103`、`admin-before-*`、`admin-yozora-*`，只留 `admin/` 和 `admin-before-3da66af`）；`/root/mx-space/yozora-admin*.tgz` 三个旧上传包。腾出约 1.6GB，磁盘 82% → 76%（剩 7.0G）。
+- 留着：前台 `releases/d1fe434`（当前）、`releases/3da66af` 与容器 `yozora-web-pre-d1fe434`（回滚）；Core 镜像 `3da66af`（在跑）、`98f270c`（回滚）；后台 `admin/`、`admin-before-3da66af`（回滚：`D=/root/mx-space/core/data/mx-space; mv $D/admin $D/admin-yozora-3da66af && mv $D/admin-before-3da66af $D/admin`）；`core-image-3da66af/`、`core-image-98f270c/` 两个构建目录。
+- 注意：`scripts/deploy/core-image.Dockerfile` 写的底座 `innei/mx-server:running-20261102` 已经不在服务器上（这次之前就没了），`3da66af` 是用 `FROM yozora/mx-server:98f270c` 构建的。下次构建 Core 也要以 `98f270c`（或当时在跑的版本）为底，**删 `98f270c` 之前先换好底座**。
+- 没动：旧 Shiro 相关目录（`/root/mx-space/shiro` 1.5G、`shiro-release`、`mx-web-yun`、`beta-core`）、`/root/backups`、Docker 构建缓存（约 3.1GB，其中可回收约 1.9GB，`docker builder prune` 会整批清掉）。
