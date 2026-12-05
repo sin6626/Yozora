@@ -1,5 +1,6 @@
 import {
   Bell as BellIcon,
+  BookOpen as BookOpenIcon,
   Database as DatabaseIcon,
   FileText as FileTextIcon,
   Globe as GlobeIcon,
@@ -40,6 +41,12 @@ const staticGroupsAfter: StaticGroup[] = [
     description: '预设模板',
     icon: 'list-plus',
   },
+  {
+    key: 'notebook',
+    title: '真的小本子',
+    description: '数据源、Webhook',
+    icon: 'book-open',
+  },
 ]
 
 const iconMap: Record<string, LucideIcon> = {
@@ -51,6 +58,7 @@ const iconMap: Record<string, LucideIcon> = {
   sparkles: SparklesIcon,
   user: UserIcon,
   'list-plus': ListPlusIcon,
+  'book-open': BookOpenIcon,
   database: DatabaseIcon,
   'file-text': FileTextIcon,
 }

@@ -127,7 +127,7 @@ A05 [Main: Neon xhigh]   全链路热更新/安全回归 E2E、真机双主题�
 
 ---
 
-### - [ ] **A04 `[UI: Claude Opus 5.5 high]`：Admin 后台设置页「真的小本子」数据源与 Webhook 配置视图**
+### - [x] **A04 `[UI: Claude Opus 5.5 high]`：Admin 后台设置页「真的小本子」数据源与 Webhook 配置视图**
 
 - **目标**：在 `apps/admin` 设置页新增独立的「真的小本子」分组（`#/setting?group=notebook`），按照 PRD 完整实现三态配置总览、数据源与 Webhook 两张卡片、机密字段只读脱敏 + 留空保秘/替换/待清空可撤销交互、密码学随机 Secret 一键生成与复制、Webhook 地址一键复制、内联测试连接诊断反馈以及页内保存栏。
 - **精确改动文件范围**：

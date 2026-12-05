@@ -19,21 +19,24 @@ import { SettingsDetailPanel } from '~/layouts/settings-layout'
 import { SettingListPanel } from './components/SettingListPanel'
 import { TabAccount } from './tabs/account'
 import { TabMetaPresets } from './tabs/meta-presets'
+import { TabNotebook } from './tabs/notebook'
 import { TabSystem } from './tabs/system'
 import { TabUser } from './tabs/user'
 
-const staticGroupKeys = ['user', 'account', 'meta-preset']
+const staticGroupKeys = ['user', 'account', 'meta-preset', 'notebook']
 
 const staticGroupTitles: Record<string, string> = {
   user: '用户',
   account: '账号安全',
   'meta-preset': 'Meta 预设',
+  notebook: '真的小本子',
 }
 
 const staticComponentMap: Record<string, ReturnType<typeof defineComponent>> = {
   user: TabUser,
   account: TabAccount,
   'meta-preset': TabMetaPresets,
+  notebook: TabNotebook,
 }
 
 export default defineComponent({

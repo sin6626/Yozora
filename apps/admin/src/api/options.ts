@@ -18,6 +18,68 @@ export interface EmailTemplateResponse {
   props: any
 }
 
+export type NotebookConfigStatus = 'empty' | 'partial' | 'configured'
+
+/** GET/PATCH /options/notebook 的脱敏视图（不含密钥明文） */
+export interface NotebookOptionsView {
+  repo: string
+  ref: string
+  tokenConfigured: boolean
+  tokenMasked: string
+  webhookSecretConfigured: boolean
+  webhookSecretMasked: string
+  status: NotebookConfigStatus
+  updatedAt: string | null
+}
+
+/** 三态：不传 = 保持；非空 = 替换；clear* = 清空 */
+export interface UpdateNotebookOptionsPayload {
+  repo?: string
+  ref?: string
+  token?: string
+  clearToken?: boolean
+  webhookSecret?: string
+  clearWebhookSecret?: boolean
+}
+
+export interface TestNotebookConnectionPayload {
+  repo?: string
+  ref?: string
+  token?: string
+  clearToken?: boolean
+}
+
+export type NotebookTestErrorCode =
+  | 'missing_repo'
+  | 'invalid_repo'
+  | 'invalid_ref'
+  | 'missing_token'
+  | 'auth_failed'
+  | 'permission_denied'
+  | 'not_found'
+  | 'redirect_blocked'
+  | 'timeout'
+  | 'network_error'
+  | 'invalid_json'
+  | 'invalid_schema'
+
+export type TestNotebookConnectionResult =
+  | {
+      ok: true
+      repo: string
+      ref: string
+      entryCount: number
+      authorName?: string
+      generatedAt: string
+      latencyMs: number
+    }
+  | {
+      ok: false
+      code: NotebookTestErrorCode
+      message: string
+      latencyMs?: number
+    }
+
 export const optionsApi = {
   // 获取所有配置
   getAll: () => request.get<SystemOptions>('/options'),
@@ -34,6 +96,17 @@ export const optionsApi = {
   // 更新指定配置
   patch: (key: string, data: any) =>
     request.patch<void>(`/options/${key}`, { data }),
+
+  // 小本子数据源：专属读写口，密钥只回脱敏摘要
+  getNotebook: () => request.get<NotebookOptionsView>('/options/notebook'),
+
+  updateNotebook: (data: UpdateNotebookOptionsPayload) =>
+    request.patch<NotebookOptionsView>('/options/notebook', { data }),
+
+  testNotebookConnection: (data: TestNotebookConnectionPayload) =>
+    request.post<TestNotebookConnectionResult>('/options/notebook/test', {
+      data,
+    }),
 
   // 获取表单 DSL Schema
   getFormSchema: () => request.get<FormDSL>('/config/form-schema'),
