@@ -8,7 +8,7 @@ import { getNestExecutionContextRequest } from '~/transformers/get-req.transform
 import { getIp } from '~/utils/ip.util'
 
 // Headers getIp() reads a client IP from; a request carrying any of them is made on behalf of a reader
-const FORWARDED_IP_HEADERS = [
+export const FORWARDED_IP_HEADERS = [
   'true-client-ip',
   'cf-connecting-ip',
   'cf-connecting-ipv6',
@@ -18,7 +18,7 @@ const FORWARDED_IP_HEADERS = [
 
 // The Yozora frontend's own server (cache rebuilds) sends the shared key and no reader IP.
 // Only skips the throttle: it does not set req.user, so no drafts and the HTTP cache still applies.
-const isInternalRequest = (headers: Record<string, unknown>) => {
+export const isInternalRequest = (headers: Record<string, unknown>) => {
   const expected = YOZORA_INTERNAL.key
   const given = headers['x-yozora-internal-key']
   if (!expected || typeof given !== 'string') return false

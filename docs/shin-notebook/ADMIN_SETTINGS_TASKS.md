@@ -81,7 +81,7 @@ A05 [Main: Neon xhigh]   全链路热更新/安全回归 E2E、真机双主题�
 
 ---
 
-### - [ ] **A02 `[Main: Neon xhigh]`：Core 内网运行时配置接口与 `YozoraInternalGuard` 四重隔离防线**
+### - [x] **A02 `[Main: Neon xhigh]`：Core 内网运行时配置接口与 `YozoraInternalGuard` 四重隔离防线**
 
 - **目标**：向 `apps/web` 提供仅限 Docker 内网/本机回环调用的完整运行时配置端点 `GET /internal/notebook-config`，直接复用 `throttler.guard.ts` 既有 `isInternalRequest`，并叠加 `>= 32` 长度与底层 socket 私网/回环 IP 校验，配合 `@HttpCache.disable` 彻底隔离公网访问与缓存污染。
 - **精确改动文件范围**：
