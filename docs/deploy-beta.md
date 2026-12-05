@@ -765,3 +765,13 @@ ln -sfn $W/releases/782837b $W/current && docker rename yozora-web-pre-91774a7 y
 - 切换后 `push-i18n-source.mjs --prod`：新增 9、改过 4、删掉 28，英日译文已由 Core 生成。
 - 验证（公网）：首页、文章、手记、小本子三种语言、RSS、站点地图 200，不存在的条目 404，`data-dpl-id="a7b07cc"`；无头浏览器看过打开、翻页、封面内侧、手机固定按钮，页面无报错；容器约 228MB / 400MB，磁盘 74%。
 - 回滚：`W=/root/mx-space/yozora-web; docker stop yozora-web && docker rename yozora-web yozora-web-a7b07cc-stopped && ln -sfn $W/releases/98f270c $W/current && docker rename yozora-web-pre-a7b07cc yozora-web && docker start yozora-web`。
+
+## 2026-12-05 已做：小本子连着点页边每一下都翻（d1fe434）
+
+站长说“推送并部署”。只换前台，Core、后台、数据都没动。上一版 `3da66af`（小本子后台数据源配置）是另一个会话部署的，这里没有它的记录；它的切换没有留下 `yozora-web-pre-3da66af` 容器。
+
+- 构建：`node scripts/deploy/build-web.mjs . <输出.tgz>`，第一次又停在 Next 的安全升级提示上，重跑通过。
+- 上传：解包后 `rsync -rlc -z --exclude='@img+sharp-*' --copy-dest=releases/3da66af`，实际传了约 44MB；`-n` 复核 0 处差异。`releases/d1fe434` 约 209MB。
+- 切换：`/root/backups/yozora-d1fe434/switch-web.sh`（同 a7b07cc 那份，NEW/OLD 换掉），用 `nohup` 跑，2 秒就绪；同目录有 `web.env.before`、`container-before.json`、`switch.log`。
+- 验证（公网）：首页、文章、手记、小本子三种语言、RSS、站点地图 200，不存在的条目 404，`data-dpl-id="d1fe434"`；无头浏览器连点左、右页边各 3 下（间隔 0.4 秒）都翻 3 页，减少动态效果点一下也翻，页面无报错。`scripts/e2e/notebook.mjs` 对线上跑，到 `/debug` 那段之前都通过（那段只有开发环境有）。容器约 196MB / 400MB，磁盘 82%（剩 5.3G）。
+- 回滚：`W=/root/mx-space/yozora-web; docker stop yozora-web && docker rename yozora-web yozora-web-d1fe434-stopped && ln -sfn $W/releases/3da66af $W/current && docker rename yozora-web-pre-d1fe434 yozora-web && docker start yozora-web`。
