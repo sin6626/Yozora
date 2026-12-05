@@ -10,8 +10,9 @@
 }
 
 .notebook-book-stage {
-  /* 先保证宽度放得下，再尽量让整本在一屏里；窗口很矮时不再缩小，往下滚 */
-  --line: round(down, min(36 * (100cqw - 3rem) / 1372, max(1.5rem, 36 * (100dvh - 9.5rem) / 806), 2.5rem), 1px);
+  /* 先保证宽度放得下，再尽量让整本在一屏里；窗口很矮时不再缩小，往下滚。
+     高用 svh（地址栏出来时的视口）：用 dvh 的话，平板和手机的地址栏一收一放，整本跟着变大变小 */
+  --line: round(down, min(36 * (100cqw - 3rem) / 1372, max(1.5rem, 36 * (100svh - 9.5rem) / 806), 2.5rem), 1px);
   --u: calc(var(--line) / 36);
   /* 整本落在整像素上（宽取偶数，中缝也在整像素）：不然躺着的页和刚拿起来的那张纸差半个像素，鼠标一靠近页边整页字就糊一下。
      高往上取整，一页还是放得下 18 行；量字数的那份（.notebook-measure）用同样的尺寸 */
@@ -21,7 +22,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  min-height: calc(100dvh - var(--header-height));
+  min-height: calc(100svh - var(--header-height));
   overflow-x: clip;
 }
 
@@ -689,11 +690,12 @@
   .notebook-book-stage { display: none; }
 
   /* 一本：纸正好一屏（页头下面到索引贴上面），底下 3rem 是索引贴伸出来的地方；窗口很矮时不再缩，往下滚。
+     一屏按 svh 算（地址栏出来时的视口）：用 dvh 的话地址栏一收一放本子就跟着变高变矮，字重新分页、索引贴跟着跳。
      --sheet 是写字那块的高：纸减去书皮上下、页顶一行小字、页脚一行（量字的那份用同样的纸，量出来一致） */
   .notebook-phone {
     --line: 2rem;
     --u: 1px;
-    --book: max(30rem, calc(100dvh - var(--header-height) - var(--space-2)));
+    --book: max(30rem, calc(100svh - var(--header-height) - var(--space-2)));
     --sheet: calc(var(--book) - 3rem - 1rem - 2.5rem - 3.25rem);
     display: block;
     max-width: 40rem;
@@ -703,8 +705,10 @@
     line-height: var(--line);
   }
 
+  /* 自成一层（比页头低）：索引贴压在书皮下面，钉在屏幕底边时又盖在后面的页脚上面 */
   .notebook-phone-book {
     position: relative;
+    z-index: 1;
     height: var(--book);
     padding-bottom: 3rem;
   }
@@ -790,25 +794,37 @@
     line-height: 1.5rem;
   }
 
-  /* 索引贴：长在本子底边，压在书皮下面；正在看的（在目录时的“目录”）伸得长一点 */
+  /* 索引贴：长在本子底边，压在书皮下面；正在看的（在目录时的“目录”）伸得长一点。
+     三格：“目录”在正中，两边的贴着它；到头那一边藏起来、格子留着，翻到哪一页都不左右挪 */
   .notebook-phone-tabs {
     position: absolute;
     inset: auto 0 0;
     height: 3.25rem;
-    display: flex;
-    justify-content: center;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     gap: 0.375rem;
     touch-action: manipulation; /* 连着点不会放大页面 */
+  }
+
+  /* 屏幕放得下一整本时（竖着拿的手机）钉在屏幕底边：页面往下滚、地址栏一收一放、翻页，它都不挪；
+     本子正好到它上沿，看着还是从本子底边伸出来的。横着拿放不下一整本，钉住会盖在纸上，还是跟着本子走。
+     34.75rem = 本子最矮 30rem + 页头 + 上面留的 0.5rem。调试页里的示例不钉，免得盖住别的示例 */
+  @media (min-height: 34.75rem) {
+    .site-content > .notebook .notebook-phone-tabs { position: fixed; }
+
+    /* 滚到最底下时，页脚的字不被索引贴压住 */
+    .site-shell:has(.site-content > .notebook:not([style*="display: none"])) .site-footer { padding-bottom: 3.25rem; }
   }
 
   .notebook-phone-tab {
     display: flex;
     align-items: flex-end;
     justify-content: center;
+    justify-self: start;
     gap: 0.125rem;
-    min-width: 5rem;
+    min-width: 6rem;
     height: 2.75rem;
-    padding: 0 0.875rem 0.5rem;
+    padding: 0 0.75rem 0.5rem;
     border-radius: 0.25rem 0.25rem var(--radius-md) var(--radius-md);
     color: var(--book-ink);
     font-size: 1.0625rem;
@@ -823,7 +839,9 @@
   .notebook-phone-tab[data-tone="1"] { background: var(--book-tab-2); }
   .notebook-phone-tab[data-tone="2"] { background: var(--book-tab-3); }
   .notebook-phone-tab[aria-current] { height: 3.125rem; }
-  .notebook-phone-tab[hidden] { display: flex; visibility: hidden; }
+  .notebook-phone-tab:first-child { justify-self: end; }
+  /* 到头的那一边：用 disabled，不用 hidden（全站有一条 [hidden] { display: none !important }，格子会被收走，另外两张就挪了） */
+  .notebook-phone-tab:disabled { visibility: hidden; }
 
   /* 量字的那份：和真的纸一样大、一样排，看不见 */
   .notebook-phone .notebook-measure {

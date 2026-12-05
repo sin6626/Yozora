@@ -69,8 +69,14 @@ const bare = (root) => browser.evaluate(`document.querySelectorAll(${JSON.string
 try {
   // 2. 进来时本子合着，自己翻开到最新一条；整本在一屏里
   await browser.setViewport(1920, 991);
-  await browser.goto(`${base}/notebook`, 50);
-  assert.equal((await open()).cover, true, "一开始合着，看得到封面");
+  // 不等 load 事件：它要等外站的头像，头像慢的时候封面已经翻开了
+  await browser.send("Page.navigate", { url: `${base}/notebook` });
+  let cover = false;
+  for (let i = 0; i < 200 && !cover; i++) {
+    await sleep(25);
+    cover = await browser.evaluate(`Boolean(document.querySelector(".notebook-cover"))`).catch(() => false);
+  }
+  assert.equal(cover, true, "一开始合着，看得到封面");
   // 连翻几张时，叠在右边的纸上面的压着下面的，而且隔开够远：两条贴得不到 0.1px 时浏览器当成同一个面，
   // 后画的那张会盖上来（2026-12-04 开本子时目录上闪出一条漫画）
   await browser.evaluate(`window.__stack = { pairs: 0, wrong: 0 }; (function tick() {
@@ -479,25 +485,49 @@ try {
   const view = () => browser.evaluate(`(() => {
     const page = document.querySelector(".notebook-phone-page[data-page]:not([data-motion])");
     const stage = document.querySelector(".notebook-phone-stage").getBoundingClientRect();
-    const tabs = [...document.querySelectorAll(".notebook-phone-tab")].map((tab) => ({ text: tab.textContent.trim(), hidden: tab.hidden, current: tab.hasAttribute("aria-current"), box: [tab.getBoundingClientRect().top, tab.getBoundingClientRect().bottom].map(Math.round) }));
-    return { book: document.querySelector(".notebook-book").checkVisibility(), index: Number(page.dataset.page), kind: page.dataset.kind, text: page.innerText, page: [page.getBoundingClientRect().top, page.getBoundingClientRect().height].map(Math.round), stage: Math.round(stage.bottom), tabs, flying: document.querySelectorAll(".notebook-phone .notebook-turning").length, overflow: document.documentElement.scrollWidth - innerWidth, scroll: scrollY };
+    const tabs = [...document.querySelectorAll(".notebook-phone-tab")].map((tab) => { const box = tab.getBoundingClientRect(); return { text: tab.textContent.trim(), hidden: !tab.checkVisibility({ visibilityProperty: true }), current: tab.hasAttribute("aria-current"), box: [box.top, box.bottom].map(Math.round), across: [box.left, box.right].map(Math.round) }; });
+    return { gap: Math.round(innerHeight - document.querySelector(".notebook-phone-tabs").getBoundingClientRect().bottom), book: document.querySelector(".notebook-book").checkVisibility(), index: Number(page.dataset.page), kind: page.dataset.kind, text: page.innerText, page: [page.getBoundingClientRect().top, page.getBoundingClientRect().height].map(Math.round), stage: Math.round(stage.bottom), tabs, flying: document.querySelectorAll(".notebook-phone .notebook-turning").length, overflow: document.documentElement.scrollWidth - innerWidth, scroll: scrollY };
   })()`);
   const tab = (n) => browser.evaluate(`document.querySelector(".notebook-phone-tab:nth-child(${n})").click()`); // 左下角的 Next 开发标志盖着左边那张，真实点击会点到它
   let phone = await view();
   assert.ok(!phone.book && phone.overflow <= 0 && phone.text.includes(firstWords(latest)), `手机上打开是最新一条的第一页：${JSON.stringify(phone).slice(0, 200)}`);
   // 一屏一页：纸和底下的索引贴都在第一屏里，索引贴挂在本子底边下面
   assert.ok(phone.page[0] + phone.page[1] <= 844 && Math.max(...phone.tabs.map((t) => t.box[1])) <= 844 && phone.tabs.every((t) => t.box[0] < phone.stage + 1 && t.box[1] > phone.stage), `纸和索引贴都在第一屏、索引贴从底边伸出来：${JSON.stringify(phone)}`);
-  // 从头翻到尾：每页一样高，贴的图、页脚都不出纸，续页顶上写着“续”
+  // 索引贴钉在屏幕底边（2026-12-06 站长真机：底部的翻页按钮总是乱动）。原来长在本子底边：页面一滚就跟着走，
+  // 本子又按 100dvh 定高，地址栏一收一放它跟着跳。往下滚、滚到底、手指快速划、地址栏式的高度变化，它都贴着屏幕底边、左右不挪
+  const slots = phone.tabs.map((t) => t.across);
+  const pinned = async (when) => {
+    const now = await view();
+    assert.ok(Math.abs(now.gap) <= 1 && JSON.stringify(now.tabs.map((t) => t.across)) === JSON.stringify(slots), `${when}索引贴贴着屏幕底边、左右不挪：${JSON.stringify({ gap: now.gap, scroll: now.scroll, tabs: now.tabs.map((t) => t.across), slots })}`);
+  };
+  for (const top of [150, 1e6, 0]) {
+    await browser.evaluate(`scrollTo({ top: ${top}, behavior: "instant" })`);
+    await sleep(300);
+    await pinned(`滚到 ${top} 时`);
+  }
+  await browser.evaluate(`(() => { const nav = document.querySelector(".notebook-phone-tabs"); window.__gaps = new Set(); (function tick() { window.__gaps?.add(Math.round(innerHeight - nav.getBoundingClientRect().bottom)); if (window.__gaps) requestAnimationFrame(tick); })(); })()`);
+  await browser.send("Input.synthesizeScrollGesture", { x: 195, y: 600, yDistance: -400, speed: 4000, gestureSourceType: "touch" });
+  const fling = await browser.evaluate(`(() => { const gaps = [...window.__gaps]; window.__gaps = null; return { gaps, scrolled: scrollY }; })()`);
+  assert.ok(fling.scrolled > 100 && fling.gaps.every((gap) => Math.abs(gap) <= 1), `手指快速往下划的每一帧，索引贴都贴着屏幕底边：${JSON.stringify(fling)}`);
+  await browser.evaluate(`scrollTo({ top: 0, behavior: "instant" })`);
+  for (const height of [760, 844]) {
+    await browser.setViewport(390, height, 2);
+    await sleep(600);
+    await pinned(`视口高 ${height} 时`);
+  }
+  // 从头翻到尾：每页一样高，贴的图、页脚都不出纸，续页顶上写着“续”；三张索引贴的格子不变（到头那一边藏起来、格子留着，“目录”总在正中）
   await tab(2);
   await sleep(1600);
   phone = await view();
   assert.deepEqual([phone.kind, phone.tabs.map((t) => [t.hidden, t.current])], ["contents", [[true, false], [false, true], [false, false]]], "目录页：左边那张藏起来，“目录”那张伸长");
   assert.match(phone.tabs[2].text, /^\d+\/\d+$/, "目录往后是第一条，索引贴上写着那天的日期");
   const sizes = new Set();
+  const middles = new Set();
   const seen = [];
   for (let guard = 0; guard < 60; guard++) {
     phone = await view();
     sizes.add(phone.page.join());
+    middles.add([phone.tabs[0].across[1], ...phone.tabs[1].across, phone.tabs[2].across[0]].join());
     seen.push(phone.kind);
     const out = await browser.evaluate(`(() => {
       const page = document.querySelector(".notebook-phone-page[data-page]:not([data-motion])"), box = page.getBoundingClientRect();
@@ -510,6 +540,7 @@ try {
     await sleep(1300);
   }
   assert.equal(sizes.size, 1, `每页一样高：${[...sizes]}`);
+  assert.equal(middles.size, 1, `翻到哪一页，“目录”那张和两边贴纸靠里的边都不挪：${[...middles].join(" | ")}`);
   assert.ok(seen.includes("image") && seen.includes("text"), `翻过字和图：${seen}`);
   // 点纸不翻页（只用手势和索引贴）
   const resting = (await view()).index;
@@ -523,6 +554,14 @@ try {
   await sleep(2200);
   phone = await view();
   assert.ok(inAir >= 2 && phone.index === resting - 3 && phone.flying === 0, `连点三下：空中同时有 ${inAir} 张，停在第 ${phone.index} 页（应为 ${resting - 3}）`);
+  // 手机地址栏一收一放会来一个 resize 事件，本子并没有变大小：正翻着的纸不能因此被直接放下
+  await tab(3);
+  await sleep(200);
+  const flying = await browser.evaluate(`(() => { const flying = () => document.querySelectorAll(".notebook-phone .notebook-turning").length; const before = flying(); window.dispatchEvent(new Event("resize")); return [before, flying()]; })()`);
+  assert.deepEqual(flying, [1, 1], "只来一个 resize 事件、本子大小没变，空中的纸接着翻");
+  await sleep(1300);
+  await tab(1);
+  await sleep(1300);
   // 横着划：往左划翻到下一页；拖一点停住再松手落回原处；往右划翻回来；连着快划两下翻两页
   await browser.send("Emulation.setTouchEmulationEnabled", { enabled: true });
   const touch = (type, x, y = 420) => browser.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
@@ -551,12 +590,16 @@ try {
   await swipe(330, 80, { steps: 5 }); await sleep(60); await swipe(330, 80, { steps: 5 });
   await sleep(2000);
   assert.equal((await view()).index, here + 2, "连着快划两下翻两页");
-  // 竖着划不翻页，照常往下滚；滚到底是原来的页脚，在索引贴下面
+  // 竖着划不翻页，照常往下滚；滚到底是原来的页脚，最后一行字在钉着的索引贴上面，没被压住
   here = (await view()).index;
   await browser.evaluate("scrollTo({ top: 1e6, behavior: 'instant' })");
   await sleep(400);
-  const foot = await browser.evaluate(`(() => { const footer = document.querySelector(".site-footer").getBoundingClientRect(), tabs = Math.max(...[...document.querySelectorAll(".notebook-phone-tab")].map((t) => t.getBoundingClientRect().bottom)); return { footer: Math.round(footer.top), tabs: Math.round(tabs), seen: footer.top < innerHeight }; })()`);
-  assert.ok(foot.seen && foot.footer >= foot.tabs, `本子下面还是页脚：${JSON.stringify(foot)}`);
+  const foot = await browser.evaluate(`(() => {
+    const footer = document.querySelector(".site-footer"), tabs = Math.min(...[...document.querySelectorAll(".notebook-phone-tab")].map((t) => t.getBoundingClientRect().top));
+    const words = Math.max(...[...footer.querySelectorAll("a, p, span, small")].filter((el) => el.checkVisibility({ visibilityProperty: true }) && el.textContent.trim()).map((el) => el.getBoundingClientRect().bottom));
+    return { footer: Math.round(footer.getBoundingClientRect().top), words: Math.round(words), tabs: Math.round(tabs), stage: Math.round(document.querySelector(".notebook-phone-stage").getBoundingClientRect().bottom) };
+  })()`);
+  assert.ok(foot.footer >= foot.stage && foot.footer < foot.tabs && foot.words <= foot.tabs, `本子下面还是页脚，最后一行字没被索引贴压住：${JSON.stringify(foot)}`);
   assert.equal((await view()).index, here, "滚动不翻页");
   await browser.evaluate("scrollTo({ top: 0, behavior: 'instant' })");
   // 触屏上没有悬停：点过的按钮会一直算“悬停着”，所以悬停色只给有鼠标的设备（这里直接让“复制这页的链接”进入悬停状态）
@@ -593,6 +636,12 @@ try {
   const nameOnly = await owner(pageRoot);
   assert.ok(nameOnly.overlap.length === 0 && nameOnly.height < head.height && nameOnly.height <= 72, `手机上只有名字时页头不留空：${JSON.stringify(nameOnly)}`);
   }
+
+  // 7b. 横着拿的手机放不下一整本：索引贴钉在屏幕底边会盖住纸，这时还是长在本子底边、跟着本子走
+  await browser.setViewport(844, 390, 2);
+  await sleep(800);
+  const short = await browser.evaluate(`(() => { const stage = document.querySelector(".notebook-phone-stage").getBoundingClientRect(), tabs = [...document.querySelectorAll(".notebook-phone-tab")].map((t) => Math.round(t.getBoundingClientRect().top)); return { stage: Math.round(stage.bottom), tabs, screen: innerHeight }; })()`);
+  assert.ok(short.stage > short.screen && short.tabs.every((top) => top >= short.stage - 6), `屏幕放不下一整本时索引贴不盖在纸上：${JSON.stringify(short)}`);
 
   // 8. 外文页面：中文内容都标了语言
   await browser.setViewport(1920, 991);

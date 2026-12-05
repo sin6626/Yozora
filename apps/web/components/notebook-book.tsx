@@ -249,10 +249,11 @@ function Spreads({ entries, profile, since, openId }: BookProps) {
       land: (to) => latestRef.current.land(to),
     });
     turner.current = made;
-    const stop = () => made.clear();
-    window.addEventListener("resize", stop);
+    // 本子变了大小，空中的纸是按旧尺寸抄的，放下。只盯本子自己：手机地址栏一收一放也会来 resize 事件，本子并没有变
+    const resized = new ResizeObserver(() => made.clear());
+    resized.observe(root);
     return () => {
-      window.removeEventListener("resize", stop);
+      resized.disconnect();
       made.destroy();
       setAir(null);
       turner.current = null;
@@ -458,10 +459,11 @@ function Pages({ entries, profile, since, openId }: BookProps) {
       land: (to) => latestRef.current.land(to),
     });
     turner.current = made;
-    const stop = () => made.clear();
-    window.addEventListener("resize", stop);
+    // 本子变了大小，空中的纸是按旧尺寸抄的，放下。只盯本子自己：手机地址栏一收一放也会来 resize 事件，本子并没有变
+    const resized = new ResizeObserver(() => made.clear());
+    resized.observe(root);
     return () => {
-      window.removeEventListener("resize", stop);
+      resized.disconnect();
       made.destroy();
       setAir(null);
       turner.current = null;
@@ -597,15 +599,15 @@ function Pages({ entries, profile, since, openId }: BookProps) {
             </div>
           </div>
         </ImageLightbox>
-        {/* 三张索引贴：跨到另一条时写那天的日期，同一条里写上一页 / 下一页；到头那一边藏起来，位置留着 */}
+        {/* 三张索引贴：跨到另一条时写那天的日期，同一条里写上一页 / 下一页；到头那一边藏起来（disabled），格子留着 */}
         <nav className="notebook-phone-tabs" aria-label={t.tabs}>
-          <button type="button" className="notebook-phone-tab" data-tone={0} hidden={at === 0} aria-label={t.olderTo(label(at - 1))} onClick={() => turn(at - 1)}>
+          <button type="button" className="notebook-phone-tab" data-tone={0} disabled={at === 0} aria-label={t.olderTo(label(at - 1))} onClick={() => turn(at - 1)}>
             <ChevronLeft aria-hidden="true" />{label(at - 1)}
           </button>
           <button type="button" className="notebook-phone-tab" data-tone={1} aria-current={pages[at]?.kind === "contents" ? "page" : undefined} onClick={() => turn(0)}>
             {t.contents}
           </button>
-          <button type="button" className="notebook-phone-tab" data-tone={2} hidden={at === last} aria-label={t.newerTo(label(at + 1))} onClick={() => turn(at + 1)}>
+          <button type="button" className="notebook-phone-tab" data-tone={2} disabled={at === last} aria-label={t.newerTo(label(at + 1))} onClick={() => turn(at + 1)}>
             {label(at + 1)}<ChevronRight aria-hidden="true" />
           </button>
         </nav>
