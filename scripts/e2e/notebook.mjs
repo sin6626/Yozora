@@ -192,6 +192,30 @@ try {
   await mouse("mouseMoved", lx + 300, ly);
   await sleep(700);
 
+  // 连着点页边，每一下都翻（2026-12-05 站长：上一张还在空中时再点，这一下没反应），和连点“往前翻”停在同一页
+  const toNewest = async () => { for (let i = 0; i < 8; i++) await key("ArrowRight"); await sleep(2500); };
+  const leftGrip = () => browser.evaluate(`(() => { const r = document.querySelector('.notebook-grip[data-side="left"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height * 0.6]; })()`);
+  await toNewest();
+  const newest = (await open()).label;
+  await browser.evaluate(`(async () => { const older = document.querySelector(".notebook-book-stage .notebook-turner button"); older.click(); await new Promise((r) => setTimeout(r, 400)); older.click(); })()`);
+  await sleep(2500);
+  const byButtons = (await open()).label;
+  assert.notEqual(byButtons, newest, "最新一页往前还有两页可翻");
+  await toNewest();
+  const [ex, ey] = await leftGrip();
+  await press(ex, ey);
+  await sleep(400);
+  await press(ex, ey);
+  await sleep(2500);
+  assert.equal((await open()).label, byButtons, "连着点两下左页边，翻两页");
+  // 减少动态效果时点页边：没有翻页动画，直接换页
+  await calm(true);
+  const still = (await open()).label;
+  await press(...(await leftGrip()));
+  await sleep(600);
+  assert.notEqual((await open()).label, still, "减少动态效果时点页边也翻");
+  await calm(false);
+
   // 4. 目录：点一条翻到那一条；四格每页贴一张，不裁边。这回用键盘：索引贴的焦点圈是站里那种（原来是浏览器自带的蓝圈），
   //    回车后索引贴跟着纸走、藏起来了，焦点交给本子，不是丢掉
   await browser.evaluate(`document.querySelector(".notebook-book").focus()`);
@@ -207,7 +231,13 @@ try {
   await sleep(2200);
   now = await open();
   assert.ok(now.left.text.includes(firstWords(comic)), "翻到目录里点的那一条");
-  assert.deepEqual(now.right.img, { ok: true, cropped: false }, "右页贴着第一页漫画，没有裁边");
+  // 字多的那条（如《七百块》）右页先接着写，漫画贴在后面几页
+  for (let i = 0; i < 3 && !now.right.img; i++) {
+    await key("ArrowRight");
+    await sleep(1600);
+    now = await open();
+  }
+  assert.deepEqual(now.right.img, { ok: true, cropped: false }, "右页贴着漫画，没有裁边");
   assert.equal(await browser.evaluate("location.search"), "", "翻页不改地址");
   await click(".notebook-scene > .notebook-page[data-side=right]:not([data-motion]) .notebook-print");
   await sleep(500);

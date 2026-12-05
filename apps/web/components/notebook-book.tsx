@@ -116,7 +116,7 @@ const Tags = ({ tags }: { tags: string[] }) => <span className="notebook-tags" l
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // 捏纸的地方（两边的页边空白）：鼠标靠近，纸边先翘起来；按住拖，纸边跟着手走。键盘和读屏用翻页按钮，这里不念
-function Grip({ turner, spread, forward }: { turner: RefObject<PageTurner | null>; spread: number; forward: boolean }) {
+function Grip({ turner, spread, forward, onTurn }: { turner: RefObject<PageTurner | null>; spread: number; forward: boolean; onTurn: () => void }) {
   const fromFold = (event: PointerEvent) => {
     const { left, width } = event.currentTarget.parentElement!.getBoundingClientRect();
     return event.clientX - left - width / 2;
@@ -130,7 +130,9 @@ function Grip({ turner, spread, forward }: { turner: RefObject<PageTurner | null
       onPointerEnter={peek}
       onPointerLeave={() => turner.current?.rest()}
       onPointerDown={(event) => {
-        if (event.button !== 0 || calm() || !turner.current?.grab(spread, forward, fromFold(event), event.timeStamp)) return;
+        if (event.button !== 0) return;
+        // 上一张还在空中、或者不要动画：捏不住纸，就当按了翻页按钮
+        if (calm() || !turner.current?.grab(spread, forward, fromFold(event), event.timeStamp)) return onTurn();
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
       onPointerMove={(event) => {
@@ -349,8 +351,8 @@ function Spreads({ entries, profile, since, openId }: BookProps) {
                 </section>
               );
             })}
-            {spread > 0 && !opening && <Grip turner={turner} spread={spread} forward={false} />}
-            {spread < lastSpread && !opening && <Grip turner={turner} spread={spread} forward />}
+            {spread > 0 && !opening && <Grip turner={turner} spread={spread} forward={false} onTurn={() => turn(spread - 1)} />}
+            {spread < lastSpread && !opening && <Grip turner={turner} spread={spread} forward onTurn={() => turn(spread + 1)} />}
             <div className="notebook-air" />
             {opening && (
               <div className="notebook-cover" aria-hidden="true">
