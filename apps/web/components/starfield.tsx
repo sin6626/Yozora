@@ -440,11 +440,22 @@ export default function Starfield() {
     window.addEventListener("pointercancel", release, { passive: true });
     window.addEventListener("blur", release);
 
+    // 换大小时缓冲区被清空：当场画好，不然要到下一拍（安静夜空最多等 66 毫秒）才重画，中间露出一块黑
     const resizeObserver = new ResizeObserver(() => {
       resize();
+      draw(performance.now());
       wake();
     });
     resizeObserver.observe(canvas);
+    // 这个宽度下见过的最高的视口（starfield.css 用它定画布的高）：视口只变矮时夜空不重排，宽度变了才重新算
+    let tallest = { width: 0, height: 0 };
+    const pin = () => {
+      const { clientWidth: width, clientHeight: height } = document.documentElement;
+      tallest = { width, height: width === tallest.width ? Math.max(height, tallest.height) : height };
+      canvas.style.setProperty("--sky-tallest", `${tallest.height}px`);
+    };
+    window.addEventListener("resize", pin);
+    pin();
     document.addEventListener("visibilitychange", wake);
     // 主题或配色变了，天空和页面底色跟着变（换的那一下整页在做 0.6 秒的视图过渡，新旧天空跟着一起渐变）
     const themeObserver = new MutationObserver(() => requestAnimationFrame(() => { setPalette(); setPage(); drawn = ""; wake(); }));
@@ -461,6 +472,7 @@ export default function Starfield() {
 
     return () => {
       window.removeEventListener("yozora:sky-snapshot", snapshot);
+      window.removeEventListener("resize", pin);
       cancelAnimationFrame(frame);
       clearTimeout(timer);
       resizeObserver.disconnect();

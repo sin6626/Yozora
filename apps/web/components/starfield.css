@@ -1,11 +1,16 @@
-/* 全站夜空的画布（starfield.tsx）：固定铺满视口，压在所有内容后面，不接收鼠标 */
+/* 全站夜空的画布（starfield.tsx）：钉在屏幕后面，压在所有内容后面，不接收鼠标。
+   顶对着屏幕顶，高取“最大的视口”（100lvh）和这个宽度下见过的最高的视口（--sky-tallest，starfield.tsx 记的）里大的那个：
+   手机浏览器的地址栏一收一放、键盘弹起只改视口的高，画布要是跟着变（原来是 inset: 0 铺满当前视口），
+   缓冲区得重建、星星按画布的高排的位置全挪了，快速下滑时夜空就跳。底下多出来的一截藏在屏幕外 */
 .starfield {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
   z-index: -1;
   display: block;
   width: 100%;
-  height: 100%;
+  height: 100%; /* 不认 lvh 的旧浏览器 */
+  height: max(100lvh, var(--sky-tallest, 0px));
   pointer-events: none;
 }
 
