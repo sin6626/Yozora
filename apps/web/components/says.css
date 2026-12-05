@@ -9,7 +9,7 @@
   position: relative;
   container-type: size;
   width: 100vw;
-  height: max(26rem, calc(100dvh - 11rem));
+  height: max(26rem, calc(100svh - 11rem)); /* svh：手机地址栏一收一放，星图不跟着变高变矮、星星不挪 */
   margin-inline: calc(50% - 50vw);
 }
 

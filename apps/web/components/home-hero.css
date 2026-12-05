@@ -1,11 +1,11 @@
 /* 首页第一屏（home-hero.tsx）：铺满一屏的 WebGL 夜空，内容左右两栏，手机上头像在上、文字在下。 */
-/* 一整屏高、最矮 800px（同 Shiro），从页面最顶端开始，导航浮在夜空上 */
+/* 一整屏高（svh：地址栏出来时的一屏，地址栏收放时不跟着变）、最矮 800px（同 Shiro），从页面最顶端开始，导航浮在夜空上 */
 .home-hero {
   position: relative;
   isolation: isolate;
   display: grid;
   place-items: center;
-  height: 100dvh;
+  height: 100svh;
   min-height: 800px;
   margin-top: calc(-1 * var(--header-height));
   overflow: hidden;

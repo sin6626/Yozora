@@ -5,7 +5,7 @@
      右上方、直径为首屏短边的 11%（首屏一屏高、最矮 800px）；竖屏（手机）时缩小，放在导航栏和标题之间的右上角，不压住文字 */
   left: 86%;
   top: 20%;
-  --moon-size: calc(min(100vw, max(100dvh, 800px)) * 0.11);
+  --moon-size: calc(min(100vw, max(100svh, 800px)) * 0.11);
   z-index: 1;
   width: var(--moon-size, 0);
   height: var(--moon-size, 0);
