@@ -73,15 +73,25 @@ const sampleNotebookEntries: NotebookEntry[] = [
     id: "debug-comic-4",
     publishedAt: "2026-11-30T14:20:00+08:00",
     tags: ["四格漫画", "复盘"],
-    content: "四格漫画示例，一页纸贴一张，含**中文标点加粗（示例）**、行内代码 `revalidateTag`、站内[文章](/posts)链接与原始 HTML 转义 `<b>纯文本</b>`。",
-    images: [1, 2, 3, 4].map((n) => ({ path: `debug/comic-${n}.webp`, hash: `1111000${n}`, width: 800, height: 800, alt: `第 ${n} 格` })),
+    content: "四格漫画示例：字少，第一张贴在字下面，其余一页一张。",
+    images: [1, 2, 3, 4].map((n) => ({ path: `debug/comic-${n}.webp`, hash: `1111000${n}`, width: 1200, height: 630, alt: `第 ${n} 格` })),
   },
   {
     id: "debug-strip-1",
     publishedAt: "2026-11-30T11:05:00+08:00",
     tags: ["竖条漫"],
-    content: "单张长竖条漫（高宽比 3:1）：贴在纸上时按高度缩小，点开灯箱纵向滑读。",
+    content: "单张长竖条漫（高宽比 3:1）：贴在纸上时按高度缩小，点开灯箱纵向滑读。含**中文标点加粗（示例）**、行内代码 `revalidateTag`、站内[文章](/posts)链接与原始 HTML 转义 `<b>纯文本</b>`。",
     images: [{ path: "debug/strip.png", hash: "22220001", width: 400, height: 1200, alt: "长竖条漫示例" }],
+  },
+  {
+    id: "debug-no-size",
+    publishedAt: "2026-11-30T09:30:00+08:00",
+    tags: ["没写宽高"],
+    content: "索引里没写宽高的两张图：读出来以后按真实比例贴，竖图贴在字下面也不变成方框，横图另起一页。",
+    images: [
+      { path: "debug/no-size-tall.png", hash: "44440001", alt: "没写宽高的竖图" },
+      { path: "debug/no-size-wide.png", hash: "44440002", alt: "没写宽高的横图" },
+    ],
   },
   {
     id: "debug-single-1",
@@ -95,6 +105,7 @@ const sampleNotebookSrcs: Record<string, readonly string[]> = {
   "debug-comic-4": ["/api/og", "/api/og", "/api/og", "/api/og"],
   "debug-strip-1": [sampleStripPng],
   "debug-single-1": ["/api/og"],
+  "debug-no-size": [sampleStripPng, "/api/og"],
 };
 
 // 富文本加粗示例（不读库）：第一段有首字下沉，所以对比的两行放在第二、三段，同一句话一行正文、一行加粗
@@ -307,7 +318,7 @@ export default function DebugPage() {
           </li>
           <li id="debug-notebook">
             <h2>真的小本子</h2>
-            <p className="post-meta">notebook-book.tsx（示例数据，不读 KuonShin 源）：四页漫画、长竖条漫、单张照片、跨年日期、写不下一页的长文字</p>
+            <p className="post-meta">notebook-book.tsx（示例数据，不读 KuonShin 源）：四页漫画（短文，第一张贴在字下面）、长竖条漫、单张照片、索引没写宽高的图、跨年日期、写不下一页的长文字</p>
             <NotebookVolume entries={sampleNotebookEntries} sampleSrcs={sampleNotebookSrcs} />
             <p className="post-list-content" role="alert">真的小本子读取失败。<Link href="/debug">重试</Link></p>
             <p className="post-empty">还没有公开的记录。</p>

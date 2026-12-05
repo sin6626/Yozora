@@ -409,7 +409,7 @@ export function parseNotebookQuery(
 export type NotebookPage = { key: string } & (
   | { kind: "inside" } // 封面内侧：这本子是谁的
   | { kind: "contents"; from: number }
-  | { kind: "text"; entry: number; part: number }
+  | { kind: "text"; entry: number; part: number; image?: 0 } // image：第一张图贴在这页字的下面
   | { kind: "image"; entry: number; image: number }
   | { kind: "unwritten" } // 写到的最后一页之后
   | { kind: "blank" }
@@ -417,11 +417,26 @@ export type NotebookPage = { key: string } & (
 
 export const NOTEBOOK_CONTENTS_ROWS = 14;
 
+// 一条的字在浏览器里量出来的样子：占几页、最后一页写了几行、一页几行、一行多高（px）
+export type NotebookTextFit = { parts: number; lines: number; rows: number; line: number };
+
+// 最后一页下面空着至少这么多，第一张图才贴过来：空处要过半页，漫画上的字才看得清
+export const NOTEBOOK_INLINE_MIN_SHARE = 0.52;
+export const NOTEBOOK_INLINE_MIN_PX = 240;
+
+// 第一张图要不要贴在字的最后一页下面（像手账那样不浪费半页纸）。
+// 一段话配一张图（字只有一页）不贴：左页写字、右页贴图，面对面摊开，贴过来右页就空了
+export function inlinesFirstImage(images: number, fit: NotebookTextFit | undefined): boolean {
+  if (!fit || images === 0 || (images === 1 && fit.parts === 1)) return false;
+  const spare = fit.rows - fit.lines;
+  return spare >= fit.rows * NOTEBOOK_INLINE_MIN_SHARE && spare * fit.line >= NOTEBOOK_INLINE_MIN_PX;
+}
+
 // 把条目（从早到晚）排进一页页纸：偶数下标是左页，奇数是右页。
-// 有图的条目从左页开始，字和图面对面；纯文字的接着往下写。一条的字写不下时占几页由 textParts 给出（浏览器里量）
+// 有图的条目从左页开始，字和图面对面；纯文字的接着往下写。一条的字写不下时占几页、最后一页剩多少由 fits 给出（浏览器里量）
 export function layoutNotebook(
   entries: readonly { id: string; images: readonly unknown[] }[],
-  textParts: Readonly<Record<string, number>> = {},
+  fits: Readonly<Record<string, NotebookTextFit>> = {},
 ): NotebookPage[] {
   const pages: NotebookPage[] = [{ kind: "inside", key: "inside" }];
   const padToLeft = () => {
@@ -432,12 +447,29 @@ export function layoutNotebook(
   }
   entries.forEach(({ id, images }, entry) => {
     if (images.length > 0) padToLeft();
-    for (let part = 0; part < (textParts[id] ?? 1); part++) pages.push({ kind: "text", entry, part, key: `text:${id}:${part}` });
-    images.forEach((_, image) => pages.push({ kind: "image", entry, image, key: `image:${id}:${image}` }));
+    const parts = fits[id]?.parts ?? 1;
+    const inline = inlinesFirstImage(images.length, fits[id]);
+    for (let part = 0; part < parts; part++) {
+      pages.push({ kind: "text", entry, part, key: `text:${id}:${part}`, ...(inline && part === parts - 1 ? { image: 0 as const } : {}) });
+    }
+    images.forEach((_, image) => {
+      if (!(inline && image === 0)) pages.push({ kind: "image", entry, image, key: `image:${id}:${image}` });
+    });
   });
   pages.push({ kind: "unwritten", key: "unwritten" });
   padToLeft();
   return pages;
+}
+
+// 第 to 面的左页。越界的夹到第一面、最后一面：量完字重新分页后面数会变少，手里还拿着旧面数的地方（翻到一半松手）不会读到不存在的页
+export function notebookSpreadKey(pages: readonly NotebookPage[], to: number): string {
+  return pages[Math.min(Math.max(Math.floor(to) || 0, 0), pages.length / 2 - 1) * 2].key;
+}
+
+// 贴在纸上的图按什么比例贴：图读出来以后按真实像素（索引里没写宽高、或者写的和图对不上），读出来之前按索引写的
+export function notebookPrintRatio(width?: number, height?: number, natural?: number): number | undefined {
+  if (natural && Number.isFinite(natural) && natural > 0) return natural;
+  return width && height ? width / height : undefined;
 }
 
 export function notebookImagesFeedHtml(images: readonly NotebookImage[], siteUrl: string): string {
