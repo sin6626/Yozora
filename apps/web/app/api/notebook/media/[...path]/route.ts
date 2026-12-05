@@ -3,7 +3,7 @@ import { mkdir, open, readdir, realpath, rename, stat, unlink, utimes, type File
 import path from "node:path";
 import { unstable_rethrow } from "next/navigation";
 import { parseNotebookAssetPath, type NotebookImage } from "@/lib/notebook";
-import { getNotebookSource, lookupPublishedMedia } from "@/lib/notebook-data";
+import { lookupPublishedMediaWithConfig, type ResolvedNotebookRuntimeConfig } from "@/lib/notebook-data";
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 const DEFAULT_CACHE_MAX_BYTES = 64 * 1024 * 1024;
@@ -381,18 +381,19 @@ async function releaseReservedBytes(cacheDir: string, bytes: number): Promise<vo
 async function downloadGitHubMediaToCache(
   repo: string,
   ref: string,
+  token: string,
   relPath: string,
   expectedHash: string,
   cacheDir: string,
   cacheName: string,
   cacheFile: string,
 ): Promise<void> {
-  const token = process.env.KUONSHIN_GITHUB_TOKEN?.trim();
   if (!token) throw new MediaHttpError(503, "Notebook GitHub token missing");
 
   const maxCacheBytes = getCacheMaxBytes();
+  const [owner, name] = repo.split("/");
   const encoded = relPath.split("/").map(encodeURIComponent).join("/");
-  const url = `https://api.github.com/repos/${repo}/contents/notebook/assets/${encoded}?ref=${encodeURIComponent(ref)}`;
+  const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/notebook/assets/${encoded}?ref=${encodeURIComponent(ref)}`;
   const upstreamAbort = new AbortController();
 
   let response: Response;
@@ -527,6 +528,7 @@ async function openFileIfValid(filePath: string): Promise<{ fh: FileHandle; size
 async function openCachedRemoteMedia(
   repo: string,
   ref: string,
+  token: string,
   relPath: string,
   media: NotebookImage,
   ext: string,
@@ -564,7 +566,7 @@ async function openCachedRemoteMedia(
     const key = `${cacheDir}:${cacheName}`;
     let download = inFlightDownloads.get(key);
     if (!download) {
-      download = downloadGitHubMediaToCache(repo, ref, relPath, media.hash, cacheDir, cacheName, cacheFile).finally(() => {
+      download = downloadGitHubMediaToCache(repo, ref, token, relPath, media.hash, cacheDir, cacheName, cacheFile).finally(() => {
         if (inFlightDownloads.get(key) === download) inFlightDownloads.delete(key);
       });
       inFlightDownloads.set(key, download);
@@ -602,8 +604,11 @@ async function handleMediaRequest(
   if (!asset) return errorResponse(400, "Invalid media path", headOnly);
 
   let media: NotebookImage | null;
+  let source: ResolvedNotebookRuntimeConfig;
   try {
-    media = await lookupPublishedMedia(asset.relPath);
+    const resolved = await lookupPublishedMediaWithConfig(asset.relPath);
+    media = resolved.media;
+    source = resolved.config;
   } catch (error) {
     unstable_rethrow(error);
     return errorResponse(503, "Notebook source unavailable", headOnly);
@@ -612,14 +617,6 @@ async function handleMediaRequest(
 
   const version = new URL(request.url).searchParams.get("v");
   const immutable = version === media.hash;
-
-  let source: ReturnType<typeof getNotebookSource>;
-  try {
-    source = getNotebookSource();
-  } catch (error) {
-    unstable_rethrow(error);
-    return errorResponse(503, "Notebook source unavailable", headOnly);
-  }
 
   if (source.mode === "local") {
     const assetsRoot = path.join(/*turbopackIgnore: true*/ source.dir, "notebook", "assets");
@@ -660,7 +657,7 @@ async function handleMediaRequest(
   }
 
   try {
-    const { fh, size, release } = await openCachedRemoteMedia(source.repo, source.ref, asset.relPath, media, asset.ext);
+    const { fh, size, release } = await openCachedRemoteMedia(source.repo, source.ref, source.token, asset.relPath, media, asset.ext);
     return await respondWithHandle(fh, size, asset.mime, immutable, request.signal, headOnly, release);
   } catch (error) {
     unstable_rethrow(error);

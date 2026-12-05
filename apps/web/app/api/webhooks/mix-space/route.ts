@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { revalidateTag } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
+import { invalidateNotebookConfigAndCache } from "../../../../lib/notebook-data";
 import { allTags, eventTags, idlessEvents } from "../../../../lib/webhook-events";
 
 const maxBodyBytes = 4 * 1024 * 1024;
@@ -58,7 +59,10 @@ export async function POST(request: Request) {
     return Response.json({ error: "JSON 无效" }, { status: 400 });
   }
   const event = request.headers.get("x-webhook-event");
-  if (event === "CONTENT_REFRESH") return revalidate(event, allTags);
+  if (event === "CONTENT_REFRESH") {
+    invalidateNotebookConfigAndCache();
+    return revalidate(event, allTags);
+  }
   if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
     return Response.json({ error: "请求体必须是对象" }, { status: 400 });
   }
@@ -70,6 +74,10 @@ export async function POST(request: Request) {
   const id = "id" in payload ? payload.id : "_id" in payload ? payload._id : undefined;
   if (!idlessEvents.has(event) && (typeof id !== "string" || !/^[a-f\d]{24}$/i.test(id))) {
     return Response.json({ error: "内容 ID 无效" }, { status: 400 });
+  }
+  if (event === "OPTION_UPDATE" && "key" in payload && payload.key === "notebookOptions") {
+    invalidateNotebookConfigAndCache();
+    return revalidate(event, ["notebook"]);
   }
   return revalidate(event, tags);
 }

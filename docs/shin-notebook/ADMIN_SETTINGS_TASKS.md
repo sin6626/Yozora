@@ -101,7 +101,7 @@ A05 [Main: Neon xhigh]   全链路热更新/安全回归 E2E、真机双主题�
 
 ---
 
-### - [ ] **A03 `[Main: Neon xhigh]`：Web 跨 Chunk 运行时配置热加载、字段级 env 兜底、降级与 `OPTION_UPDATE` 热失效闭环**
+### - [x] **A03 `[Main: Neon xhigh]`：Web 跨 Chunk 运行时配置热加载、字段级 env 兜底、降级与 `OPTION_UPDATE` 热失效闭环**
 
 - **目标**：将 `apps/web` 全站小本子数据源、媒体代理、Proxy 404 预检与 GitHub Webhook 统一接入 `globalThis[Symbol.for("yozora.notebook.store")]` 运行时配置缓存，严格保证 `KUONSHIN_LOCAL_DIR` 零 Core 请求、内网取配置带 `cache: "no-store"` + `redirect: "error"`，并打通 Core `OPTION_UPDATE (key: 'notebookOptions')` / `CONTENT_REFRESH` 秒级热失效闭环。
 - **精确改动文件范围**：

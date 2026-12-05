@@ -21,13 +21,20 @@ const source = readFileSync(new URL('../apps/web/app/api/webhooks/mix-space/rout
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
 const calls = []
 let failInvalidation = false
+let notebookInvalidates = 0
 const module = { exports: {} }
 vm.runInNewContext(code, {
   module, exports: module.exports, Buffer, process, Response,
-  require: (id) => id.endsWith('/lib/webhook-events') ? webhookEvents : id === 'next/cache' ? { revalidateTag: (...args) => {
-    if (failInvalidation) throw new Error('storage unavailable')
-    calls.push(args)
-  } } : require(id),
+  require: (id) => id.endsWith('/lib/webhook-events')
+    ? webhookEvents
+    : id.endsWith('/lib/notebook-data')
+      ? { invalidateNotebookConfigAndCache: () => { notebookInvalidates++ } }
+      : id === 'next/cache'
+        ? { revalidateTag: (...args) => {
+          if (failInvalidation) throw new Error('storage unavailable')
+          calls.push(args)
+        } }
+        : require(id),
 })
 const previous = process.env.MIX_SPACE_WEBHOOK_SECRET
 const secret = 'local-test-secret-not-a-real-credential'
@@ -86,10 +93,16 @@ try {
     assert.deepEqual(await tagsFor(`TRANSLATION_${action}`, JSON.stringify({ id, refId: id, lang: 'en' })), ['blog:ai', 'blog:posts', 'blog:notes', 'blog:pages'])
   }
   assert.deepEqual(await tagsFor('OPTION_UPDATE', JSON.stringify({ id, key: 'seo' })), ['blog:navigation', 'blog:links', 'i18n'])
+  assert.equal(notebookInvalidates, 0, 'non-notebook OPTION_UPDATE must not invalidate notebook config/cache')
+  await expectStatus('OPTION_UPDATE', JSON.stringify({ id: 'bad', key: 'notebookOptions' }), 400)
+  assert.equal(notebookInvalidates, 0, 'invalid OPTION_UPDATE id must be rejected before invalidation')
+  assert.deepEqual(await tagsFor('OPTION_UPDATE', JSON.stringify({ id, key: 'notebookOptions' })), ['notebook'])
+  assert.equal(notebookInvalidates, 1, 'OPTION_UPDATE(notebookOptions) must invalidate notebook config and cache')
   // AI i18n 译文更新：载荷只有 { langs }，没有内容 ID
   assert.deepEqual(await tagsFor('I18N_UPDATE', JSON.stringify({ langs: ['en'] })), ['i18n'])
   assert.deepEqual(await tagsFor('OWNER_UPDATE', JSON.stringify({ id })), ['blog:navigation'])
-  assert.deepEqual((await tagsFor('CONTENT_REFRESH', '"restore_done"')).sort(), ['activity-sky', 'blog:ai', 'blog:categories', 'blog:comments', 'blog:links', 'blog:murmurs', 'blog:navigation', 'blog:notes', 'blog:pages', 'blog:posts', 'blog:projects', 'blog:recently', 'blog:says', 'blog:theme', 'i18n'])
+  assert.deepEqual((await tagsFor('CONTENT_REFRESH', '"restore_done"')).sort(), ['activity-sky', 'blog:ai', 'blog:categories', 'blog:comments', 'blog:links', 'blog:murmurs', 'blog:navigation', 'blog:notes', 'blog:pages', 'blog:posts', 'blog:projects', 'blog:recently', 'blog:says', 'blog:theme', 'i18n', 'notebook'])
+  assert.equal(notebookInvalidates, 2, 'CONTENT_REFRESH must also invalidate notebook config and cache')
   for (const event of ['READER_CREATE', 'LINK_APPLY', 'VISITOR_ONLINE', 'OPTION_CREATE']) await expectStatus(event, JSON.stringify({ id }), 400)
   await expectStatus('NOTE_UPDATE', JSON.stringify({ id: 'bad' }), 400)
   await expectStatus('NOTE_UPDATE', JSON.stringify({ langs: ['en'] }), 400)

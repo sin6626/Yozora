@@ -213,7 +213,7 @@ assert.equal(
 );
 
 // 2. Media proxy route: local + real remote allowlist + abort without cancel + open fail 502 + chunked >15MiB 413 + hash mismatch + LRU ledger
-const envKeys = ["KUONSHIN_LOCAL_DIR", "KUONSHIN_GITHUB_REPO", "KUONSHIN_GITHUB_REF", "KUONSHIN_GITHUB_TOKEN", "NOTEBOOK_WEBHOOK_SECRET", "NOTEBOOK_MEDIA_CACHE_DIR", "NOTEBOOK_MEDIA_CACHE_MAX_BYTES"];
+const envKeys = ["KUONSHIN_LOCAL_DIR", "KUONSHIN_GITHUB_REPO", "KUONSHIN_GITHUB_REF", "KUONSHIN_GITHUB_TOKEN", "NOTEBOOK_WEBHOOK_SECRET", "NOTEBOOK_MEDIA_CACHE_DIR", "NOTEBOOK_MEDIA_CACHE_MAX_BYTES", "MIX_SPACE_INTERNAL_API_URL", "MIX_SPACE_API_URL", "YOZORA_INTERNAL_KEY"];
 const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
 const savedFetch = globalThis.fetch;
 
@@ -280,10 +280,9 @@ try {
     "next/navigation": { unstable_rethrow: () => {} },
     "@/lib/notebook": notebook,
     "@/lib/notebook-data": {
-      getNotebookSource: dataMod.getNotebookSource,
-      lookupPublishedMedia: async (relPath) => {
+      lookupPublishedMediaWithConfig: async (relPath) => {
         lookupCalls++;
-        return dataMod.lookupPublishedMedia(relPath);
+        return dataMod.lookupPublishedMediaWithConfig(relPath);
       },
     },
   });
@@ -402,8 +401,10 @@ try {
   assert.equal((await localAfterRelease.arrayBuffer()).byteLength, localImgBytes.byteLength);
   assert.deepEqual(readdirSync(localSnapDir), []);
 
-  // Remote mode: REAL dataMod.lookupPublishedMedia (GitHub index.json) + hash match/mismatch + open fail 502 + chunked >15MiB 413 + LRU ledger
+  // Remote mode: REAL dataMod.lookupPublishedMediaWithConfig (GitHub index.json) + hash match/mismatch + open fail 502 + chunked >15MiB 413 + LRU ledger
   process.env.KUONSHIN_LOCAL_DIR = "";
+  delete process.env.YOZORA_INTERNAL_KEY;
+  delete process.env.MIX_SPACE_INTERNAL_API_URL;
   process.env.KUONSHIN_GITHUB_REPO = "sin6626/KuonShin";
   process.env.KUONSHIN_GITHUB_REF = "main";
   process.env.KUONSHIN_GITHUB_TOKEN = "ghp_test_token";
@@ -746,7 +747,10 @@ try {
   let failRevalidate = false;
   const webhookRoute = loadTs("../apps/web/app/api/webhooks/notebook/route.ts", {
     "next/navigation": { unstable_rethrow: () => {} },
-    "@/lib/notebook-data": { invalidateNotebookCache: () => { invalidateCalls++; } },
+    "@/lib/notebook-data": {
+      invalidateNotebookCache: () => { invalidateCalls++; },
+      resolveNotebookRuntimeConfig: dataMod.resolveNotebookRuntimeConfig,
+    },
     "next/cache": {
       revalidateTag: (...args) => {
         if (failRevalidate) throw new Error("cache down");
@@ -831,3 +835,4 @@ try {
 }
 
 await import("./verify-notebook-v2.mjs");
+await import("./verify-notebook-config.mjs");

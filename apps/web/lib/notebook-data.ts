@@ -11,9 +11,28 @@ import {
   type NotebookIndex,
 } from "./notebook";
 
-export type NotebookSource =
-  | { mode: "local"; dir: string }
-  | { mode: "github"; repo: string; ref: string };
+export type ResolvedNotebookRuntimeConfig =
+  | {
+      mode: "local";
+      dir: string;
+      ref: string;
+      webhookSecret: string;
+    }
+  | {
+      mode: "github";
+      repo: string;
+      ref: string;
+      token: string;
+      webhookSecret: string;
+    };
+
+type CoreNotebookConfigRaw = {
+  repo: string;
+  ref: string;
+  token: string;
+  webhookSecret: string;
+  updatedAt: string;
+};
 
 type NotebookSnapshot = {
   index: NotebookIndex;
@@ -26,6 +45,9 @@ type LocalSnapshotCache = { stamp: string; snapshot: NotebookSnapshot };
 type RemoteSnapshotCache = { key: string; expiresAt: number; snapshot: NotebookSnapshot };
 type RemoteFailureCache = { key: string; expiresAt: number; error: SerializedNotebookError };
 type InFlightRemote = { key: string; generation: number; promise: Promise<NotebookSnapshot> };
+type CoreConfigCache = { value: CoreNotebookConfigRaw; expiresAt: number };
+type CoreConfigFailureCache = { expiresAt: number };
+type InFlightCoreConfig = { generation: number; promise: Promise<CoreNotebookConfigRaw | null> };
 
 type NotebookGlobalStore = {
   generation: number;
@@ -34,16 +56,26 @@ type NotebookGlobalStore = {
   remoteFailure: RemoteFailureCache | null;
   inFlight: InFlightRemote | null;
   tokenSecret?: Buffer;
+
+  configGeneration: number;
+  coreConfigCache: CoreConfigCache | null;
+  coreConfigFailure: CoreConfigFailureCache | null;
+  lastKnownCoreConfig: CoreNotebookConfigRaw | null;
+  inFlightCoreConfig: InFlightCoreConfig | null;
 };
 
 export const NOTEBOOK_PROXY_FAILURE_HEADER = "x-yozora-notebook-proxy-token";
 const STORE_KEY = Symbol.for("yozora.notebook.store");
 const GITHUB_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const GITHUB_REF_RE = /^[A-Za-z0-9._/-]+$/;
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const GITHUB_TIMEOUT_MS = 5000;
 const REMOTE_CACHE_TTL_MS = 3600 * 1000;
 const REMOTE_ERROR_COOLDOWN_MS = 3000;
 const REQUEST_FAILURE_TTL_MS = 30_000;
+const CORE_CONFIG_TIMEOUT_MS = 2500;
+const CORE_CONFIG_CACHE_TTL_MS = 60_000;
+const CORE_CONFIG_ERROR_COOLDOWN_MS = 5000;
 const VALID_ERROR_CODES: ReadonlySet<NotebookErrorCode> = new Set([
   "source_unconfigured",
   "source_invalid_config",
@@ -57,10 +89,11 @@ const EXPIRES_RE = /^\d{1,15}$/;
 const HMAC_HEX_RE = /^[a-f0-9]{64}$/;
 
 // Proxy、Route Handler 与 App Page RSC 在 Next.js standalone 下可能位于不同 compiled chunk，
-// 通过 globalThis[Symbol.for(...)] 共享唯一进程内数据源、失效代际与无状态 HMAC 密钥，杜绝缓存分裂、双重超时与并发令牌淘汰。
+// 通过 globalThis[Symbol.for(...)] 共享唯一进程内数据源、运行时配置缓存、失效代际与无状态 HMAC 密钥，
+// 杜绝缓存分裂、双重超时与并发令牌淘汰；所有新增字段均以 ??= 补默认，兼容长跑 next dev HMR。
 function getStore(): NotebookGlobalStore {
   const g = globalThis as Record<PropertyKey, unknown>;
-  let store = g[STORE_KEY] as NotebookGlobalStore | undefined;
+  let store = g[STORE_KEY] as Partial<NotebookGlobalStore> | undefined;
   if (!store) {
     store = {
       generation: 0,
@@ -69,10 +102,27 @@ function getStore(): NotebookGlobalStore {
       remoteFailure: null,
       inFlight: null,
       tokenSecret: randomBytes(32),
+      configGeneration: 0,
+      coreConfigCache: null,
+      coreConfigFailure: null,
+      lastKnownCoreConfig: null,
+      inFlightCoreConfig: null,
     };
     g[STORE_KEY] = store;
+  } else {
+    store.generation ??= 0;
+    store.local ??= null;
+    store.remote ??= null;
+    store.remoteFailure ??= null;
+    store.inFlight ??= null;
+    store.tokenSecret ??= randomBytes(32);
+    store.configGeneration ??= 0;
+    store.coreConfigCache ??= null;
+    store.coreConfigFailure ??= null;
+    store.lastKnownCoreConfig ??= null;
+    store.inFlightCoreConfig ??= null;
   }
-  return store;
+  return store as NotebookGlobalStore;
 }
 
 function getTokenSecret(store: NotebookGlobalStore): Buffer {
@@ -130,18 +180,191 @@ export function invalidateNotebookCache(): void {
   store.inFlight = null;
 }
 
-export function getNotebookSource(): NotebookSource {
-  const localDir = process.env.KUONSHIN_LOCAL_DIR?.trim();
-  if (localDir) return { mode: "local", dir: path.resolve(localDir) };
+export function invalidateNotebookConfigAndCache(): void {
+  const store = getStore();
+  store.configGeneration += 1;
+  store.coreConfigCache = null;
+  store.coreConfigFailure = null;
+  store.inFlightCoreConfig = null;
+  invalidateNotebookCache();
+}
 
-  const repo = process.env.KUONSHIN_GITHUB_REPO?.trim();
-  const ref = process.env.KUONSHIN_GITHUB_REF?.trim() || "main";
-  const token = process.env.KUONSHIN_GITHUB_TOKEN?.trim();
-  if (!repo || !token) throw new NotebookError("source_unconfigured", "Notebook 数据源未配置");
-  if (!GITHUB_REPO_RE.test(repo) || !GITHUB_REF_RE.test(ref) || ref.includes("..")) {
+function parseSafeHttpBaseUrl(raw: string | undefined): URL | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      parsed.username ||
+      parsed.password ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+// 仅允许向内网 MIX_SPACE_INTERNAL_API_URL 或回环 MIX_SPACE_API_URL 发送内部密钥，严禁 fallback 到公网
+function getCoreInternalConfigBaseUrl(): string | null {
+  const rawInternal = process.env.MIX_SPACE_INTERNAL_API_URL?.trim();
+  if (rawInternal) {
+    const internalUrl = parseSafeHttpBaseUrl(rawInternal);
+    return internalUrl ? internalUrl.href.replace(/\/$/, "") : null;
+  }
+
+  const apiUrl = parseSafeHttpBaseUrl(process.env.MIX_SPACE_API_URL);
+  if (apiUrl && LOOPBACK_HOSTS.has(apiUrl.hostname.toLowerCase())) {
+    return apiUrl.href.replace(/\/$/, "");
+  }
+  return null;
+}
+
+function parseCoreNotebookConfig(raw: unknown): CoreNotebookConfigRaw | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const readStr = (key: string): string | null => {
+    const value = record[key];
+    if (value === undefined) return "";
+    return typeof value === "string" ? value.trim() : null;
+  };
+  const repo = readStr("repo");
+  const ref = readStr("ref");
+  const token = readStr("token");
+  const webhookSecret = readStr("webhookSecret");
+  const updatedAt = readStr("updatedAt");
+  if (repo === null || ref === null || token === null || webhookSecret === null || updatedAt === null) {
+    return null;
+  }
+  return { repo, ref, token, webhookSecret, updatedAt };
+}
+
+async function fetchCoreNotebookConfig(): Promise<CoreNotebookConfigRaw | null> {
+  const internalBase = getCoreInternalConfigBaseUrl();
+  const internalKey = process.env.YOZORA_INTERNAL_KEY?.trim();
+  if (!internalBase || !internalKey) return null;
+
+  const store = getStore();
+  const now = performance.now();
+
+  if (store.coreConfigCache && now < store.coreConfigCache.expiresAt) {
+    return store.coreConfigCache.value;
+  }
+  if (store.coreConfigFailure && now < store.coreConfigFailure.expiresAt) {
+    return store.lastKnownCoreConfig;
+  }
+  if (store.inFlightCoreConfig && store.inFlightCoreConfig.generation === store.configGeneration) {
+    return store.inFlightCoreConfig.promise;
+  }
+
+  const startGen = store.configGeneration;
+  let settled = false;
+  const entry: InFlightCoreConfig = {
+    generation: startGen,
+    promise: null as unknown as Promise<CoreNotebookConfigRaw | null>,
+  };
+
+  entry.promise = (async (): Promise<CoreNotebookConfigRaw | null> => {
+    try {
+      const fetchedAt = performance.now();
+      const response = await fetch(`${internalBase}/internal/notebook-config`, {
+        headers: { "x-yozora-internal-key": internalKey },
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(CORE_CONFIG_TIMEOUT_MS),
+      });
+      if (!response.ok) {
+        throw new Error(`status_${response.status}`);
+      }
+      const parsed = parseCoreNotebookConfig(await response.json());
+      if (!parsed) {
+        throw new Error("invalid_payload");
+      }
+      if (store.configGeneration === startGen) {
+        store.coreConfigCache = {
+          value: parsed,
+          expiresAt: fetchedAt + CORE_CONFIG_CACHE_TTL_MS,
+        };
+        store.lastKnownCoreConfig = parsed;
+        store.coreConfigFailure = null;
+      }
+      return parsed;
+    } catch (error) {
+      const reason =
+        error instanceof Error && /^status_\d+$|^invalid_payload$/.test(error.message)
+          ? error.message
+          : (error as { name?: string } | null)?.name === "TimeoutError"
+            ? "timeout"
+            : "fetch_failed";
+      console.warn(`[notebook] failed to fetch runtime config from Core (reason=${reason})`);
+      if (store.configGeneration === startGen) {
+        store.coreConfigFailure = {
+          expiresAt: performance.now() + CORE_CONFIG_ERROR_COOLDOWN_MS,
+        };
+      }
+      return store.lastKnownCoreConfig;
+    } finally {
+      settled = true;
+      if (store.inFlightCoreConfig === entry) {
+        store.inFlightCoreConfig = null;
+      }
+    }
+  })();
+
+  if (!settled) store.inFlightCoreConfig = entry;
+  return entry.promise;
+}
+
+export async function resolveNotebookRuntimeConfig(): Promise<ResolvedNotebookRuntimeConfig> {
+  const localDir = process.env.KUONSHIN_LOCAL_DIR?.trim();
+  if (localDir) {
+    // 本地开发 / E2E 最高优先级：ref 与 webhookSecret 仅读环境变量，彻底零 Core 请求
+    return {
+      mode: "local",
+      dir: path.resolve(localDir),
+      ref: process.env.KUONSHIN_GITHUB_REF?.trim() || "main",
+      webhookSecret: process.env.NOTEBOOK_WEBHOOK_SECRET?.trim() || "",
+    };
+  }
+
+  const core = await fetchCoreNotebookConfig();
+  const repo = core?.repo || process.env.KUONSHIN_GITHUB_REPO?.trim() || "";
+  const ref = core?.ref || process.env.KUONSHIN_GITHUB_REF?.trim() || "main";
+  const token = core?.token || process.env.KUONSHIN_GITHUB_TOKEN?.trim() || "";
+  const webhookSecret = core?.webhookSecret || process.env.NOTEBOOK_WEBHOOK_SECRET?.trim() || "";
+
+  return { mode: "github", repo, ref, token, webhookSecret };
+}
+
+function isValidGitHubRepo(repo: string): boolean {
+  if (!repo || repo.length > 200 || !GITHUB_REPO_RE.test(repo)) return false;
+  const [owner, name] = repo.split("/");
+  return Boolean(owner && name && owner !== "." && owner !== ".." && name !== "." && name !== "..");
+}
+
+function isValidGitHubRef(ref: string): boolean {
+  return Boolean(
+    ref &&
+      ref.length <= 128 &&
+      GITHUB_REF_RE.test(ref) &&
+      !ref.startsWith("/") &&
+      !ref.endsWith("/") &&
+      !ref.includes("..") &&
+      !ref.includes("//"),
+  );
+}
+
+function assertValidRemoteSource(config: Extract<ResolvedNotebookRuntimeConfig, { mode: "github" }>): void {
+  if (!config.repo || !config.token) {
+    throw new NotebookError("source_unconfigured", "Notebook 数据源未配置");
+  }
+  if (!isValidGitHubRepo(config.repo) || !isValidGitHubRef(config.ref)) {
     throw new NotebookError("source_invalid_config", "Notebook GitHub 仓库或分支配置无效");
   }
-  return { mode: "github", repo, ref };
 }
 
 function buildSnapshot(index: NotebookIndex): NotebookSnapshot {
@@ -201,10 +424,7 @@ async function readLocalSnapshot(dir: string): Promise<NotebookSnapshot> {
   return snapshot;
 }
 
-async function readRemoteSnapshot(repo: string, ref: string): Promise<NotebookSnapshot> {
-  const token = process.env.KUONSHIN_GITHUB_TOKEN?.trim();
-  if (!token) throw new NotebookError("source_unconfigured", "Notebook GitHub 令牌未配置");
-
+async function readRemoteSnapshot(repo: string, ref: string, token: string): Promise<NotebookSnapshot> {
   const key = `${repo}@${ref}:${createHash("sha256").update(token).digest("hex").slice(0, 8)}`;
   const store = getStore();
   const now = performance.now();
@@ -227,10 +447,12 @@ async function readRemoteSnapshot(repo: string, ref: string): Promise<NotebookSn
     promise: null as unknown as Promise<NotebookSnapshot>,
   };
 
+  const [owner, name] = repo.split("/");
+
   entry.promise = (async (): Promise<NotebookSnapshot> => {
     try {
       const fetchedAt = performance.now();
-      const url = `https://api.github.com/repos/${repo}/contents/notebook/index.json?ref=${encodeURIComponent(ref)}`;
+      const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/notebook/index.json?ref=${encodeURIComponent(ref)}`;
       let response: Response;
       try {
         response = await fetch(url, {
@@ -277,25 +499,41 @@ async function readRemoteSnapshot(repo: string, ref: string): Promise<NotebookSn
   return entry.promise;
 }
 
-async function readNotebookSnapshot(): Promise<NotebookSnapshot> {
-  const source = getNotebookSource();
-  return source.mode === "local"
-    ? readLocalSnapshot(source.dir)
-    : readRemoteSnapshot(source.repo, source.ref);
+async function readNotebookSnapshotWithConfig(): Promise<{
+  snapshot: NotebookSnapshot;
+  config: ResolvedNotebookRuntimeConfig;
+}> {
+  const config = await resolveNotebookRuntimeConfig();
+  if (config.mode === "local") {
+    return { snapshot: await readLocalSnapshot(config.dir), config };
+  }
+  assertValidRemoteSource(config);
+  return {
+    snapshot: await readRemoteSnapshot(config.repo, config.ref, config.token),
+    config,
+  };
 }
 
 export async function loadNotebookIndex(): Promise<NotebookIndex> {
   await connection();
-  return (await readNotebookSnapshot()).index;
+  return (await readNotebookSnapshotWithConfig()).snapshot.index;
 }
 
 export async function loadPublishedMediaMap(): Promise<ReadonlyMap<string, NotebookImage>> {
   await connection();
-  return (await readNotebookSnapshot()).mediaMap;
+  return (await readNotebookSnapshotWithConfig()).snapshot.mediaMap;
 }
 
 export async function lookupPublishedMedia(relPath: string): Promise<NotebookImage | null> {
   return (await loadPublishedMediaMap()).get(relPath) ?? null;
+}
+
+export async function lookupPublishedMediaWithConfig(
+  relPath: string,
+): Promise<{ media: NotebookImage | null; config: ResolvedNotebookRuntimeConfig }> {
+  await connection();
+  const { snapshot, config } = await readNotebookSnapshotWithConfig();
+  return { media: snapshot.mediaMap.get(relPath) ?? null, config };
 }
 
 async function evaluateNotebookProxyRequest(
@@ -307,7 +545,7 @@ async function evaluateNotebookProxyRequest(
   if (!parsed.id) return { notFound: false };
 
   try {
-    return { notFound: !(await readNotebookSnapshot()).entryIds.has(parsed.id) };
+    return { notFound: !(await readNotebookSnapshotWithConfig()).snapshot.entryIds.has(parsed.id) };
   } catch (err) {
     if (!recordFailure) return { notFound: false };
     const serialized = toSerializedError(err, "Notebook 数据读取失败");

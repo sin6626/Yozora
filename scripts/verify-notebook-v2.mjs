@@ -136,6 +136,9 @@ const envKeys = [
   "NOTEBOOK_WEBHOOK_SECRET",
   "NOTEBOOK_MEDIA_CACHE_DIR",
   "NOTEBOOK_MEDIA_CACHE_MAX_BYTES",
+  "MIX_SPACE_INTERNAL_API_URL",
+  "MIX_SPACE_API_URL",
+  "YOZORA_INTERNAL_KEY",
 ];
 const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
 const savedFetch = globalThis.fetch;
@@ -214,6 +217,8 @@ try {
 
   // Remote mode: allowlist 404 + 200 immutable cache hit + remote avatar byte hash mismatch -> 503 no-store
   process.env.KUONSHIN_LOCAL_DIR = "";
+  delete process.env.YOZORA_INTERNAL_KEY;
+  delete process.env.MIX_SPACE_INTERNAL_API_URL;
   process.env.KUONSHIN_GITHUB_REPO = "sin6626/KuonShin";
   process.env.KUONSHIN_GITHUB_REF = "main";
   process.env.KUONSHIN_GITHUB_TOKEN = "ghp_test_token";

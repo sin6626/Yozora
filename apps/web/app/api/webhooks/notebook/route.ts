@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { revalidateTag } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
-import { invalidateNotebookCache } from "@/lib/notebook-data";
+import { invalidateNotebookCache, resolveNotebookRuntimeConfig } from "@/lib/notebook-data";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const SIGNATURE_RE = /^sha256=([a-f\d]{64})$/i;
@@ -14,7 +14,8 @@ function json(body: unknown, status = 200) {
 }
 
 export async function POST(request: Request) {
-  const secret = process.env.NOTEBOOK_WEBHOOK_SECRET?.trim();
+  const config = await resolveNotebookRuntimeConfig();
+  const secret = config.webhookSecret;
   if (!secret) return json({ error: "Webhook 未配置" }, 503);
 
   const signature = request.headers.get("x-hub-signature-256");
@@ -63,7 +64,7 @@ export async function POST(request: Request) {
   if (githubEvent === "ping") return json({ event, revalidated: false });
   if (githubEvent && githubEvent !== "push") return json({ event, revalidated: false });
 
-  const targetRef = `refs/heads/${process.env.KUONSHIN_GITHUB_REF?.trim() || "main"}`;
+  const targetRef = `refs/heads/${config.ref || "main"}`;
   const ref = "ref" in payload ? payload.ref : undefined;
   if (githubEvent === "push") {
     if (typeof ref !== "string") return json({ error: "push 事件缺少 ref" }, 400);

@@ -37,5 +37,5 @@ export const eventTags = new Map<string, readonly string[]>(
 // 载荷里没有内容 ID 的事件（其余事件的载荷必须带 24 位 ID，接收端据此挡掉格式不对的请求）
 export const idlessEvents = new Set(Object.entries(kinds).flatMap(([kind, { actions = crud, idless }]) => (idless ? actions.map((action) => `${kind}_${action}`) : [])));
 
-// 备份恢复后 Core 发出 CONTENT_REFRESH，载荷是字符串 "restore_done"，全部公开缓存失效。
-export const allTags = Array.from(new Set([...Object.values(kinds).flatMap(({ tags }) => tags), "blog:navigation", "blog:theme"]));
+// 备份恢复后 Core 发出 CONTENT_REFRESH，载荷是字符串 "restore_done"，全部公开缓存失效（含小本子）。
+export const allTags = Array.from(new Set([...Object.values(kinds).flatMap(({ tags }) => tags), "blog:navigation", "blog:theme", "notebook"]));
