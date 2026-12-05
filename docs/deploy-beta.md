@@ -797,3 +797,15 @@ ln -sfn $W/releases/782837b $W/current && docker rename yozora-web-pre-91774a7 y
 - 切换后第一次打开 `/ja/notebook` 返回过一次 500（日志是 TimeoutError），之后一直 200。旧容器里同样有：超时（上一版 22 次、再上一版 37 次）和写不进预渲染缓存（`EACCES mkdir .next/server/route-cache`，容器用户 1000、release 目录属主 root），都不是这次带来的，没处理。
 - 已知旧译文错误（没改）：英文 `notebook.older`（电脑版“往前翻”按钮）是 “Newer entries”，意思反了，应在后台 AI → i18n 里改。
 - 回滚：`W=/root/mx-space/yozora-web; docker stop yozora-web && docker rename yozora-web yozora-web-5ec95ef-stopped && ln -sfn $W/releases/6148bc4 $W/current && docker rename yozora-web-pre-5ec95ef yozora-web && docker start yozora-web`。
+
+## 2026-12-06 已做：手机端小本子索引贴钉底、贴图等图到了再贴、星空不随地址栏跳（389726c）
+
+站长真机反馈三个问题，任务里已授权“修好后直接推送并只热更前台”。只换前台，Core、后台、数据、`web.env` 都没动；没有新的界面文字，不用推 i18n 原文。
+
+- 构建：`node scripts/deploy/build-web.mjs . <输出.tgz>`，第一次又停在 Next 的安全升级提示上，重跑通过（100 页）。
+- 上传：`rsync -rlc -z --exclude='*@img+sharp-*' --copy-dest=releases/5ec95ef apps/web/.next/standalone/ …/releases/389726c/`，传了 585 个文件约 44MB，`-n` 复核 0 处差异，`server.js` SHA-256 `35d8e377…` 与本机一致。
+- 切换：`current` 指到 `releases/389726c` 后跑 `/root/mx-space/yozora-web/rebuild-notebook.sh`（nohup，失败时会把 `current` 指回 5ec95ef），自检通过，容器在 `bridge` 与 `core_mx-space` 上，约 231MB / 400MB，日志无报错。公网验完后按任务要求删了回滚容器 `yozora-web-pre-notebook`。
+- 验证（公网）：首页、文章、手记、小本子三种语言、小本子 RSS 都是 200，不存在的条目 404，`data-dpl-id="389726c"`。无头浏览器 390×844：索引贴在滚到 150、滚到底、视口高 760/844 时都贴着屏幕底边，13 页里三张贴的位置一个像素不挪，翻页途中来一个 resize 事件纸还在空中；延迟图片后连着快翻，0 帧“图没到胶带先出来”，把图扣住时那页纸上什么都不贴、放行后一起出来；`WEB_URL=https://sin6626.me node scripts/e2e/global-sky.mjs` 通过（视口只变高时夜空一个像素不动、换大小不黑）。
+- 没验到的：无头浏览器模拟不了地址栏收放（dvh、svh、lvh 是同一个数），真机上“往下滑时地址栏收起”这一下要站长自己看。iOS 模拟器（Safari，地址栏显示时）静止排版正确。
+- 回滚：`W=/root/mx-space/yozora-web; ln -sfn $W/releases/5ec95ef $W/current && $W/rebuild-notebook.sh`（脚本会停掉现在的容器、按 `current` 重建并自检），确认后 `docker rm yozora-web-pre-notebook`。
+- 没动：停着的旧容器 `yozora-web-pre-5ec95ef`、`yozora-web-pre-d1fe434` 和旧版本目录 `3da66af`、`6148bc4`、`d1fe434`（磁盘 78%，剩 6.5G），留给站长清。
