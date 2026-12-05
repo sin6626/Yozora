@@ -784,3 +784,16 @@ ln -sfn $W/releases/782837b $W/current && docker rename yozora-web-pre-91774a7 y
 - 留着：前台 `releases/d1fe434`（当前）、`releases/3da66af` 与容器 `yozora-web-pre-d1fe434`（回滚）；Core 镜像 `3da66af`（在跑）、`98f270c`（回滚）；后台 `admin/`、`admin-before-3da66af`（回滚：`D=/root/mx-space/core/data/mx-space; mv $D/admin $D/admin-yozora-3da66af && mv $D/admin-before-3da66af $D/admin`）；`core-image-3da66af/`、`core-image-98f270c/` 两个构建目录。
 - 注意：`scripts/deploy/core-image.Dockerfile` 写的底座 `innei/mx-server:running-20261102` 已经不在服务器上（这次之前就没了），`3da66af` 是用 `FROM yozora/mx-server:98f270c` 构建的。下次构建 Core 也要以 `98f270c`（或当时在跑的版本）为底，**删 `98f270c` 之前先换好底座**。
 - 没动：旧 Shiro 相关目录（`/root/mx-space/shiro` 1.5G、`shiro-release`、`mx-web-yun`、`beta-core`）、`/root/backups`、Docker 构建缓存（约 3.1GB，其中可回收约 1.9GB，`docker builder prune` 会整批清掉）。
+
+## 2026-12-05 已做：小本子手机版一屏一页、手势翻页（5ec95ef）
+
+站长说“推送并部署”。只换前台，Core、后台、数据都没动。上一版 `6148bc4`（末页贴第一张图）是另一个会话部署的，没留备份目录。
+
+- 构建：`node scripts/deploy/build-web.mjs . <输出.tgz>`，第一次又停在 Next 的安全升级提示上，重跑通过。
+- 上传：解包后 `rsync -rlc -z --exclude='@img+sharp-*' --copy-dest=releases/6148bc4`，实际传了约 45MB，`-n` 复核 0 处差异。
+- 切换：`/root/backups/yozora-5ec95ef/switch-web.sh`（同前，NEW/OLD 换掉），nohup 跑，2 秒就绪。
+- 切换后 `NODE_USE_ENV_PROXY=1 node scripts/push-i18n-source.mjs --prod`：新增 5（notebook.prevPage/nextPage/olderTo/newerTo/continued），线上 Core 生成英日译文后前台约 1 分钟内换上（英文 Previous page / Next page，日文 前のページ / 次のページ）。
+- 验证（公网）：首页、文章、手记、小本子三种语言、RSS、站点地图 200，不存在的条目 404，`data-dpl-id="5ec95ef"`；无头浏览器 390×844 触屏：打开是最新一条、纸和索引贴在第一屏、往右划翻回、拖一点停住落回、连点两下空中两张纸、连划两下翻两页、往下滚是页脚，页面无报错。
+- 切换后第一次打开 `/ja/notebook` 返回过一次 500（日志是 TimeoutError），之后一直 200。旧容器里同样有：超时（上一版 22 次、再上一版 37 次）和写不进预渲染缓存（`EACCES mkdir .next/server/route-cache`，容器用户 1000、release 目录属主 root），都不是这次带来的，没处理。
+- 已知旧译文错误（没改）：英文 `notebook.older`（电脑版“往前翻”按钮）是 “Newer entries”，意思反了，应在后台 AI → i18n 里改。
+- 回滚：`W=/root/mx-space/yozora-web; docker stop yozora-web && docker rename yozora-web yozora-web-5ec95ef-stopped && ln -sfn $W/releases/6148bc4 $W/current && docker rename yozora-web-pre-5ec95ef yozora-web && docker start yozora-web`。
