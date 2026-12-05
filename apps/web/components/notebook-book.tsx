@@ -518,7 +518,9 @@ function Pages({ entries, profile, since, openId }: BookProps) {
   };
   const firstPage = pages.findIndex((page) => page.kind !== "contents");
   const contentsParts = pages.filter((page) => page.kind === "contents").length;
-  const mounted = new Set([at - 1, at, at + 1, shown, ...(air?.spreads ?? [])]);
+  // 眼前这一条的每一页也都放进页面（藏着）：四格的图一进来就先读着，连着快翻时下一张已经在纸上了
+  const reading = entryOf(pages[at]);
+  const mounted = new Set([at - 1, at, at + 1, shown, ...(air?.spreads ?? []), ...pages.flatMap((page, index) => (reading >= 0 && entryOf(page) === reading ? [index] : []))]);
 
   const content = (page: NotebookPage, index: number): ReactNode => {
     if (page.kind === "contents") {

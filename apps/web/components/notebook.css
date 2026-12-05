@@ -586,6 +586,12 @@
   .notebook-print[data-loose]:hover { rotate: 0.2deg; }
 }
 
+/* 图读出来之前，整张相纸连胶带、影子都先不贴（data-ready 是 notebook-print.tsx 写的），地方照样留着，图到了一起出来：
+   不然连着快翻时图还没到，纸上先悬着一条胶带。脚本还没接手时不知道读好没有（没有 data-ready）：先等着，4 秒还没人管就自己出来，不会一直藏着 */
+.notebook-print[data-ready="false"] { opacity: 0; }
+.notebook-print:not([data-ready]) { animation: notebook-print-late 0.3s 4s backwards; }
+@keyframes notebook-print-late { from { opacity: 0; } }
+
 /* 正拿在眼前看（灯箱），纸上那张先不见 */
 .notebook-print[data-lifted] { visibility: hidden; }
 

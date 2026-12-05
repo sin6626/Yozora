@@ -637,6 +637,60 @@ try {
   assert.ok(nameOnly.overlap.length === 0 && nameOnly.height < head.height && nameOnly.height <= 72, `手机上只有名字时页头不留空：${JSON.stringify(nameOnly)}`);
   }
 
+  // 7a. 快翻时图还没到，纸上不能先悬着一条胶带（2026-12-06 站长真机）：图读出来之前整张相纸连胶带都先不贴，读好了一起出来；
+  //     眼前这一条的图一进来就都先读着，四格连着快翻时下一张已经在纸上了
+  {
+  const tab = (n) => browser.evaluate(`document.querySelector(".notebook-phone-tab:nth-child(${n})").click()`);
+  // 眼前这页贴的图：读好没有、相纸看不看得见、是不是这一条的最后一页
+  const shown = () => browser.evaluate(`(() => {
+    const page = document.querySelector(".notebook-phone-page[data-page]:not([data-motion])"), print = page.querySelector(".notebook-print"), img = print?.querySelector("img");
+    return { kind: page.dataset.kind, last: Boolean(page.querySelector(".notebook-copy")), print: Boolean(print), loaded: Boolean(img?.complete && img.naturalWidth > 0), seen: Boolean(print?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) && Number(getComputedStyle(print).opacity) === 1, tape: print ? getComputedStyle(print, "::before").content !== "none" : false };
+  })()`);
+  let held = null; // null：每张图晚 700 毫秒到；数组：先扣着，等放行
+  await browser.send("Network.enable");
+  await browser.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/notebook/media/*" }] });
+  browser.listeners.push((m) => {
+    if (m.method !== "Fetch.requestPaused") return;
+    const pass = () => browser.send("Fetch.continueRequest", { requestId: m.params.requestId });
+    if (held) held.push(pass);
+    else setTimeout(pass, 700);
+  });
+  // 清掉缓存重新打开四格那一条。不等 load 事件（图扣着它就不来），等到索引贴出来
+  const fresh = async () => {
+    await browser.send("Network.clearBrowserCache");
+    await browser.send("Page.navigate", { url: `${base}/notebook?id=${comic.id}` });
+    for (let i = 0; i < 100 && !(await browser.evaluate(`Boolean(document.querySelector(".notebook-phone-tab"))`).catch(() => false)); i++) await sleep(100);
+    await sleep(1500);
+  };
+  // 图一直不来：翻到这一条的一张图那页，纸上什么都不先贴；放行以后相纸、胶带和图一起出来
+  held = [];
+  await fresh();
+  for (let i = 0; i < 40 && (await shown()).kind !== "image"; i++) { await tab(3); await sleep(400); }
+  await sleep(1200);
+  const waiting = await shown();
+  assert.ok(waiting.kind === "image" && waiting.print && !waiting.loaded && !waiting.seen, `图还没到时，相纸和胶带不先贴上去：${JSON.stringify(waiting)}`);
+  const release = held;
+  held = null;
+  for (const pass of release) pass();
+  await sleep(1500);
+  const arrived = await shown();
+  assert.ok(arrived.loaded && arrived.seen && arrived.tape, `图到了，相纸连胶带一起出来：${JSON.stringify(arrived)}`);
+  // 在这一条的第一页停一会儿再连着快翻：每翻到一页，图都已经在纸上
+  await fresh();
+  await sleep(2500);
+  await browser.evaluate(`(() => { window.__late = { frames: 0, prints: new Set() }; (function tick() {
+    if (!window.__late) return;
+    const page = document.querySelector(".notebook-phone-page[data-page]:not([data-motion])"), img = page?.querySelector(".notebook-print img");
+    if (img) { window.__late.prints.add(page.dataset.page); if (!(img.complete && img.naturalWidth > 0)) window.__late.frames++; }
+    requestAnimationFrame(tick);
+  })(); })()`);
+  for (let i = 0; i < 20 && !(await shown()).last; i++) { await tab(3); await sleep(220); }
+  await sleep(600);
+  const late = await browser.evaluate(`(() => { const { frames, prints } = window.__late; window.__late = null; return { frames, prints: prints.size }; })()`);
+  assert.ok(late.prints >= 3 && late.frames === 0, `连着快翻四格，每一页的图都已经读好：${JSON.stringify(late)}`);
+  await browser.send("Fetch.disable");
+  }
+
   // 7b. 横着拿的手机放不下一整本：索引贴钉在屏幕底边会盖住纸，这时还是长在本子底边、跟着本子走
   await browser.setViewport(844, 390, 2);
   await sleep(800);
