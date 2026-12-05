@@ -103,10 +103,77 @@ assert.deepEqual(
   layoutKeys([{ id: "note-a", images: [] }, { id: "note-b", images: [] }, { id: "comic", images: [1, 2] }, { id: "photo", images: [1] }]),
   ["inside", "contents:0", "text:note-a:0", "text:note-b:0", "text:comic:0", "image:comic:0", "image:comic:1", "after:image:comic:1", "text:photo:0", "image:photo:0", "unwritten", "after:unwritten"],
 );
+// fit：量出来的字。一页 18 行、一行 33px（1440×900 时的样子）
+const fit = (parts, lines, extra = {}) => ({ parts, lines, rows: 18, line: 33, ...extra });
 assert.deepEqual(
-  layoutKeys([{ id: "long", images: [] }, { id: "photo", images: [1] }], { long: 3 }),
+  layoutKeys([{ id: "long", images: [] }, { id: "photo", images: [1] }], { long: fit(3, 4) }),
   ["inside", "contents:0", "text:long:0", "text:long:1", "text:long:2", "after:text:long:2", "text:photo:0", "image:photo:0", "unwritten", "after:unwritten"],
+  "纯文字不受影响：最后一页空得再多也没有图可贴",
 );
+// 第一张图贴到字的最后一页下面：哪页贴了图、后面的图从第二张起各占一页
+const inlined = (entries, fits) => plain(notebook.layoutNotebook(entries, fits).filter((page) => page.kind === "text" || page.kind === "image").map((page) => `${page.key}${page.image === 0 && page.kind === "text" ? "+0" : ""}`));
+const fourImages = [1, 2, 3, 4];
+assert.deepEqual(
+  inlined([{ id: "seven", images: fourImages }], { seven: fit(2, 2) }),
+  ["text:seven:0", "text:seven:1+0", "image:seven:1", "image:seven:2", "image:seven:3"],
+  "字写到第二页只有两行（《七百块》）：第一张漫画贴在两行字下面",
+);
+assert.deepEqual(
+  inlined([{ id: "seven", images: fourImages }], { seven: fit(2, 10) }),
+  ["text:seven:0", "text:seven:1", "image:seven:0", "image:seven:1", "image:seven:2", "image:seven:3"],
+  "续页下面空得不够半页：照旧另起一页贴图",
+);
+assert.deepEqual(
+  inlined([{ id: "seven", images: [1] }], { seven: fit(3, 3) }),
+  ["text:seven:0", "text:seven:1", "text:seven:2+0"],
+  "字写了几页、只有一张图：贴在最后一页下面",
+);
+assert.deepEqual(
+  inlined([{ id: "vinyl", images: [1] }], { vinyl: fit(1, 5) }),
+  ["text:vinyl:0", "image:vinyl:0"],
+  "一段话配一张图（《复古黑胶》）：下面空得再多也不贴，左页写字、右页贴图",
+);
+assert.deepEqual(
+  inlined([{ id: "short", images: fourImages }], { short: fit(1, 6) }),
+  ["text:short:0+0", "image:short:1", "image:short:2", "image:short:3"],
+  "一页短文配好几张图：第一张贴在字下面，右页紧接第二张",
+);
+assert.deepEqual(
+  inlined([{ id: "short", images: fourImages }], { short: fit(1, 10) }),
+  ["text:short:0", "image:short:0", "image:short:1", "image:short:2", "image:short:3"],
+  "一页短文配好几张图、字写过半页：不贴",
+);
+assert.deepEqual(inlined([{ id: "seven", images: fourImages }], {}), ["text:seven:0", "image:seven:0", "image:seven:1", "image:seven:2", "image:seven:3"], "还没量（服务端）：照旧");
+// 阈值两头：空处要过半页（0.52）且至少 240px；窗口很矮、一行只有 24px 时同样的空行数可能不够
+assert.equal(notebook.inlinesFirstImage(2, fit(1, 8)), true, "18 行空 10 行（0.56）");
+assert.equal(notebook.inlinesFirstImage(2, fit(1, 9)), false, "18 行空 9 行（0.5）不到半页多");
+assert.equal(notebook.inlinesFirstImage(2, fit(1, 8, { line: 23 })), false, "空 10 行但只有 230px");
+assert.equal(notebook.inlinesFirstImage(2, fit(1, 8, { line: 24 })), true, "空 10 行、240px");
+assert.equal(notebook.inlinesFirstImage(0, fit(2, 1)), false, "没有图");
+assert.equal(notebook.inlinesFirstImage(3, undefined), false, "没量过");
+// 贴过图以后左右页还是成对的：每条有图的仍从左页开始，总页数是偶数
+const mixed = notebook.layoutNotebook(
+  [{ id: "a", images: fourImages }, { id: "b", images: [1] }, { id: "c", images: [] }, { id: "d", images: fourImages }],
+  { a: fit(1, 6), b: fit(1, 4), c: fit(1, 4), d: fit(2, 2) },
+);
+for (const id of ["a", "b", "d"]) assert.equal(mixed.findIndex((page) => page.key === `text:${id}:0`) % 2, 0, `${id} 从左页开始`);
+assert.equal(mixed.length % 2, 0);
+assert.equal(new Set(mixed.map((page) => page.key)).size, mixed.length, "贴过图以后每页的 key 也不重复");
+// 重新分页后面数变少：拿着旧面数（翻到一半松手）也只落在还存在的那几面上，不会读到不存在的页
+const shrunk = notebook.layoutNotebook([{ id: "seven", images: fourImages }], { seven: fit(2, 2) });
+const shrunkLast = shrunk.length / 2 - 1;
+assert.equal(notebook.notebookSpreadKey(shrunk, 1), "text:seven:0");
+assert.equal(notebook.notebookSpreadKey(shrunk, shrunkLast + 3), shrunk[shrunkLast * 2].key, "超出最后一面的夹到最后一面");
+assert.equal(notebook.notebookSpreadKey(shrunk, -2), "inside", "小于 0 的夹到第一面");
+assert.equal(notebook.notebookSpreadKey(shrunk, Number.NaN), "inside");
+assert.equal(notebook.notebookSpreadKey(shrunk, 1.7), "text:seven:0", "小数按所在那一面");
+// 相纸的比例：图读出来以后按真实像素；索引没写宽高时读出来之前不给比例（CSS 先按方的占位）；写错的以真实的为准
+assert.equal(notebook.notebookPrintRatio(1302, 1380), 1302 / 1380);
+assert.equal(notebook.notebookPrintRatio(undefined, undefined), undefined, "没写宽高、还没读出来");
+assert.equal(notebook.notebookPrintRatio(undefined, undefined, 1 / 3), 1 / 3, "没写宽高的竖图读出来以后");
+assert.equal(notebook.notebookPrintRatio(800, 800, 1200 / 630), 1200 / 630, "索引写成方的、其实是横图");
+assert.equal(notebook.notebookPrintRatio(800, 600, 0), 800 / 600, "读出来是 0（坏图）时还按索引的");
+assert.equal(notebook.notebookPrintRatio(800, 600, Number.NaN), 800 / 600);
 const manyPages = notebook.layoutNotebook(Array.from({ length: 30 }, (_, n) => ({ id: `n-${n}`, images: n % 3 ? [] : [1] })));
 assert.deepEqual(plain(manyPages.filter((page) => page.kind === "contents").map((page) => page.from)), [0, 14, 28], "目录写不下时接着往后写");
 assert.equal(new Set(manyPages.map((page) => page.key)).size, manyPages.length, "每页的 key 不重复");

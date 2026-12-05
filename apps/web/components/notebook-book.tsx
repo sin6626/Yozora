@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import { layoutNotebook, notebookHref, NOTEBOOK_CONTENTS_ROWS, type NotebookPage, type NotebookProfile } from "../lib/notebook";
+import { layoutNotebook, notebookHref, notebookSpreadKey, NOTEBOOK_CONTENTS_ROWS, type NotebookPage, type NotebookProfile, type NotebookTextFit } from "../lib/notebook";
 import { rich } from "../lib/i18n/rich";
 import ImageLightbox from "./image-lightbox";
 import Link, { useT } from "./locale-provider";
@@ -150,12 +150,13 @@ function Grip({ turner, spread, forward, onTurn }: { turner: RefObject<PageTurne
 // 摊开的一本（宽屏）。左右两页是两个普通元素；翻动的纸由 notebook-turner.ts 从这些页面克隆出来画
 function Spreads({ entries, profile, since, openId }: BookProps) {
   const { notebook: t } = useT();
-  const [textParts, setTextParts] = useState<Record<string, number>>({});
-  const pages = layoutNotebook(entries, textParts);
+  const [fits, setFits] = useState<Record<string, NotebookTextFit>>({});
+  const pages = layoutNotebook(entries, fits);
   const lastId = openId ?? entries.at(-1)?.id;
   const startKey = lastId ? `text:${lastId}:0` : "inside";
   const [opening, setOpening] = useState(!openedBefore);
-  // 记住的是左页那张纸，不是页码：字体到了重新分页、有了新的一条时还停在原处
+  // 记住的是停在哪张纸上，不是页码：字体到了重新分页、有了新的一条、第一张图贴到字下面时还停在原处。
+  // 翻到某一条时记那一条的第一页（它可能在右页：前面贴了图少一页，左右就换了）；一张张翻时记左页
   const [leftKey, setLeftKey] = useState(opening ? "inside" : startKey);
   const [air, setAir] = useState<InAir>(null);
   const book = useRef<HTMLDivElement>(null);
@@ -163,16 +164,17 @@ function Spreads({ entries, profile, since, openId }: BookProps) {
   const measure = useRef<HTMLDivElement>(null);
   const turner = useRef<PageTurner>(null);
 
-  const spreadOf = (key: string) => Math.max(0, Math.floor(pages.findIndex((page) => page.key === key) / 2));
+  // 第一张图贴到字下面以后没有自己那页了：原来停在那页的，停到贴着它的那页
+  const spreadOf = (key: string) => Math.max(0, Math.floor(pages.findIndex((page) => page.key === key || (page.kind === "text" && page.image === 0 && key === `image:${entries[page.entry].id}:0`)) / 2));
   const spread = spreadOf(leftKey);
   const lastSpread = pages.length / 2 - 1;
 
-  const turn = (to: number) => {
+  const turn = (to: number, key?: string) => {
     if (to === spread || to < 0 || to > lastSpread) return;
     // 点的目录条目会跟着旧页一起消失，先把焦点交给本子，键盘还能接着翻
     const active = document.activeElement;
     if (active?.closest(".notebook-page")) book.current?.focus({ preventScroll: true });
-    setLeftKey(pages[to * 2].key);
+    setLeftKey(key ?? notebookSpreadKey(pages, to));
     if (!calm()) turner.current?.turn(spread, to);
     // 跟着纸走的索引贴这会儿藏着，焦点也交给本子
     if (active?.matches(".notebook-tab") && !active.checkVisibility({ visibilityProperty: true })) book.current?.focus({ preventScroll: true });
@@ -180,13 +182,17 @@ function Spreads({ entries, profile, since, openId }: BookProps) {
   const goTo: GoTo = (id) => (event) => {
     if (!plainClick(event)) return;
     event.preventDefault();
-    turn(spreadOf(`text:${id}:0`));
+    turn(spreadOf(`text:${id}:0`), `text:${id}:0`);
   };
   // 给只建一次的翻页器和计时器用：总是调到最新的那一份
-  const latestRef = useRef({ turn, land: (to: number) => setLeftKey(pages[to * 2].key), start: 0 });
+  const latestRef = useRef({ land: (to: number) => setLeftKey(notebookSpreadKey(pages, to)), open: () => {} });
   useEffect(() => {
-    latestRef.current = { turn, land: (to) => setLeftKey(pages[to * 2].key), start: spreadOf(startKey) };
+    latestRef.current = { land: (to) => setLeftKey(notebookSpreadKey(pages, to)), open: () => turn(spreadOf(startKey), startKey) };
   });
+  // 量完字重新分页了（字体到了、第一张图贴过去）：空中的纸是按旧的面数拿起来的，直接放下，露出新排的这两页。
+  // 放下要 flushSync，effect 里不能同步调，挪到微任务
+  const layout = pages.map((page) => page.key).join();
+  useEffect(() => queueMicrotask(() => turner.current?.clear()), [layout]);
 
   useEffect(() => {
     const root = scene.current!;
@@ -207,18 +213,36 @@ function Spreads({ entries, profile, since, openId }: BookProps) {
     };
   }, []);
 
-  // 量每条的字要占几页：隐藏的一份按同样的纸排成多栏，有几栏就是几页
+  // 量每条的字：隐藏的一份按同样的纸排成多栏，有几栏就是几页；最后一栏写到第几行，下面空着的地方够大就把第一张图贴过来
   useEffect(() => {
     const root = measure.current;
     if (!root) return;
+    const range = document.createRange();
     const count = () => {
       if (!root.clientWidth) return;
-      const next = Object.fromEntries([...root.children].map((sheet) => {
-        const flow = sheet.firstElementChild!;
-        const gap = parseFloat(getComputedStyle(flow).columnGap);
-        return [(sheet as HTMLElement).dataset.id!, Math.max(1, Math.round((flow.scrollWidth + gap) / (flow.clientWidth + gap)))];
+      const next: Record<string, NotebookTextFit> = Object.fromEntries([...root.children].map((sheet) => {
+        const flow = sheet.firstElementChild as HTMLElement;
+        const style = getComputedStyle(flow);
+        const line = parseFloat(style.lineHeight);
+        const gap = parseFloat(style.columnGap);
+        // 栏宽取不取整的那个：长文字有好几栏时，取整的栏宽一栏差零点几像素，攒到最后一栏会认错栏
+        const box = flow.getBoundingClientRect();
+        const step = box.width + gap;
+        const parts = Math.max(1, Math.round((flow.scrollWidth + gap) / step));
+        // 多栏时 scrollHeight 总是一页高，只能一行一行看字落在哪一栏、下沿多低
+        const walker = document.createTreeWalker(flow, NodeFilter.SHOW_TEXT);
+        let bottom = 0;
+        for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+          range.selectNodeContents(text);
+          for (const rect of range.getClientRects()) {
+            if (rect.width > 0 && rect.left - box.left > (parts - 1) * step - gap / 2) bottom = Math.max(bottom, rect.bottom - box.top);
+          }
+        }
+        // 每行字都坐在一格横线里（字比行矮，下沿在格子里偏下）：下沿落在第几格，就是写了几行
+        const lines = Math.max(0, Math.ceil(bottom / line - 0.25));
+        return [(sheet as HTMLElement).dataset.id!, { parts, lines, rows: Math.floor(flow.clientHeight / line), line }];
       }));
-      setTextParts((current) => (Object.keys(next).every((id) => next[id] === (current[id] ?? 1)) ? current : next));
+      setFits((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
     };
     const observer = new ResizeObserver(count);
     observer.observe(root);
@@ -236,7 +260,7 @@ function Spreads({ entries, profile, since, openId }: BookProps) {
     const cover = scene.current!.querySelector(".notebook-cover")!.getAnimations()[0];
     const { delay = 0, duration = 0 } = (cover?.effect?.getTiming() ?? {}) as { delay?: number; duration?: number };
     const passed = Number(cover?.currentTime ?? 0);
-    const riffle = setTimeout(() => latestRef.current.turn(latestRef.current.start), Math.max(0, delay + duration * 0.42 - passed));
+    const riffle = setTimeout(() => latestRef.current.open(), Math.max(0, delay + duration * 0.42 - passed));
     const done = setTimeout(() => {
       openedBefore = true;
       setOpening(false);
@@ -263,9 +287,9 @@ function Spreads({ entries, profile, since, openId }: BookProps) {
   const comic = entries.findLast((entry) => entry.comic);
   const comicSpread = comic ? spreadOf(`text:${comic.id}:0`) : latest;
   const tabs = [
-    { label: t.contents, to: 0 },
-    ...(comicSpread === latest ? [] : [{ label: t.comic, to: comicSpread }]),
-    ...(latest > 0 ? [{ label: t.latest, to: latest }] : []),
+    { label: t.contents, to: 0, key: "inside" },
+    ...(comicSpread === latest ? [] : [{ label: t.comic, to: comicSpread, key: `text:${comic!.id}:0` }]),
+    ...(latest > 0 ? [{ label: t.latest, to: latest, key: `text:${entries.at(-1)!.id}:0` }] : []),
   ];
   // 看得见的是这两页；前后各一面、索引贴指的那几面、正在翻的也放进页面（藏着），图先读好，翻过去不会空一下
   const [leftAt, rightAt] = [air?.left ?? spread, air?.right ?? spread];
@@ -285,11 +309,17 @@ function Spreads({ entries, profile, since, openId }: BookProps) {
       case "text": {
         const entry = entries[page.entry];
         return (
-          // ponytail: 续页是同一段文字挪到下一栏，读屏只念第一页那份；续页里的链接键盘也能到
+          // ponytail: 续页是同一段文字挪到下一栏，读屏只念第一页那份；续页里的链接键盘也能到。
+          // 贴在字下面的图不在这一栏里：读屏念得到、键盘点得到
           <>
             <div className="notebook-sheet" aria-hidden={page.part > 0 || undefined}>
               <div className="notebook-flow" style={{ "--part": page.part } as CSSProperties}><Writing entry={entry} /></div>
             </div>
+            {page.image === 0 && (
+              <div className="notebook-inline" style={{ "--lines": fits[entry.id]?.lines ?? 0 } as CSSProperties}>
+                <NotebookPrint image={entry.images[0]} loose={entry.images.length === 1} />
+              </div>
+            )}
             {page.part === 0 && <p className="notebook-foot"><NotebookCopyLink id={entry.id} /><Tags tags={entry.tags} /></p>}
           </>
         );
@@ -328,7 +358,7 @@ function Spreads({ entries, profile, since, openId }: BookProps) {
                   aria-current={tab.to === spread || undefined}
                   // 粘在空中那张纸上的，这会儿跟着纸走
                   style={{ "--row": index, visibility: tab.to >= leftAt && tab.to < rightAt ? "hidden" : undefined } as CSSProperties}
-                  onClick={() => turn(tab.to)}
+                  onClick={() => turn(tab.to, tab.key)}
                 >
                   {tab.label}
                 </button>

@@ -620,6 +620,29 @@
   color: var(--book-ink-soft);
 }
 
+/* 字在这页上面几行就写完了：第一张图贴在下面空着的地方（lib/notebook.ts 的 inlinesFirstImage）。
+   空一行再贴，胶带不压着字；按空处的高矮缩小，整张都看得见，下沿最低和单独一页的图一样（离纸底 80，不挤页脚）。
+   --room 用纸的尺寸算，不用容器查询：--u 是拿 100cqw 算的，这里一当容器，里面的 --u 就全变了 */
+.notebook-inline {
+  --room: calc(var(--tall) - (56 + 80) * var(--u) - (var(--lines) + 1) * var(--line));
+  position: absolute;
+  inset: auto calc(60 * var(--u)) calc(80 * var(--u));
+  height: var(--room);
+}
+
+.notebook-inline .notebook-print {
+  width: min(100%, var(--room) * var(--ratio, 1));
+  margin-top: 0;
+}
+
+.notebook-inline .notebook-print img { max-height: var(--room); }
+
+.notebook-inline .notebook-print[data-loose] {
+  width: min(100%, (var(--room) - 24 * var(--u)) * var(--ratio, 1) + 24 * var(--u));
+}
+
+.notebook-inline .notebook-print[data-loose] img { max-height: calc(var(--room) - 24 * var(--u)); }
+
 .notebook-turner {
   display: flex;
   align-items: center;

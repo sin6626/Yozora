@@ -216,6 +216,34 @@ try {
   assert.notEqual((await open()).label, still, "减少动态效果时点页边也翻");
   await calm(false);
 
+  // 3b. 捏着一张纸时重新分页、少了一面（字体晚到、第一张图贴过去都会这样）：空中的纸直接放下，松手不报错，摊着的两页都在。
+  //     原来松手时按旧面数落到已经不存在的那一面，pages[to * 2].key 读到 undefined 报错
+  await toNewest();
+  await key("ArrowLeft");
+  await sleep(1600);
+  const latestTab = () => browser.evaluate(`Number([...document.querySelectorAll(".notebook-scene > nav > .notebook-tab")].at(-1).dataset.to)`);
+  const tabBefore = await latestTab();
+  const [rx, ry] = await browser.evaluate(`(() => { const r = document.querySelector('.notebook-grip[data-side="right"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height * 0.6]; })()`);
+  await mouse("mouseMoved", rx, ry);
+  await sleep(500);
+  await mouse("mousePressed", rx, ry, true);
+  await sleep(100);
+  assert.equal((await open()).flying, 1, "捏住了右页边");
+  // 把较早几条量字那份的字改短：有图的那几条第一张都贴到字下面，前面少了几页
+  await browser.evaluate(`(() => {
+    const sheets = [...document.querySelectorAll(".notebook-measure > [data-id]")];
+    for (const sheet of sheets.slice(0, -1)) sheet.querySelector(".notebook-body")?.replaceChildren("短。");
+    document.fonts.dispatchEvent(new Event("loadingdone"));
+  })()`);
+  await sleep(300);
+  const shrank = (await latestTab()) < tabBefore;
+  await browser.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: rx, y: ry, button: "left", buttons: 0, clickCount: 1 });
+  await sleep(1200);
+  const settled = await browser.evaluate(`[...document.querySelectorAll(".notebook-scene > .notebook-page:not([data-motion=hidden])")].map((page) => page.dataset.side).join()`);
+  assert.deepEqual([(await open()).flying, settled, browser.errors], [0, "left,right", []], `重新分页时手里的纸放下，松手不报错（${shrank ? "少了一面" : "这份记录没少面"}）`);
+  if (dir.includes("KuonShin")) assert.ok(shrank, "真实记录里把字改短以后前面少了一面");
+  await browser.goto(`${base}/notebook`, 4500);
+
   // 4. 目录：点一条翻到那一条；四格每页贴一张，不裁边。这回用键盘：索引贴的焦点圈是站里那种（原来是浏览器自带的蓝圈），
   //    回车后索引贴跟着纸走、藏起来了，焦点交给本子，不是丢掉
   await browser.evaluate(`document.querySelector(".notebook-book").focus()`);
@@ -231,7 +259,7 @@ try {
   await sleep(2200);
   now = await open();
   assert.ok(now.left.text.includes(firstWords(comic)), "翻到目录里点的那一条");
-  // 字多的那条（如《七百块》）右页先接着写，漫画贴在后面几页
+  // 字多的那条（如《七百块》）右页先接着写，第一张漫画贴在续页的字下面（或者另起一页）
   for (let i = 0; i < 3 && !now.right.img; i++) {
     await key("ArrowRight");
     await sleep(1600);
@@ -254,6 +282,74 @@ try {
   await key("ArrowRight");
   await sleep(60);
   assert.deepEqual([lifted === "none", await browser.evaluate(`document.querySelector(".notebook-turning .notebook-print").style.translate`)], [false, lifted], "空中那张纸上的图保持悬停的样子");
+
+  // 4b. 字写完的那页下面空着一大半：第一张图贴在字下面（2026-12-05 站长：《七百块》第 10 页只有两行字，下面整片空着）。
+  //     从头翻到尾，按眼前真的那一页量：最后一行字写到第几格、贴的图压没压着字和页码、读屏和键盘到不到得了。
+  //     一段话配一张图不贴（左文右图）；空得明显过半页的必须贴，明显不到半页的不能贴（正好在门槛附近的不管，阈值见 lib/notebook.ts）
+  await calm(true);
+  await browser.goto(`${base}/notebook`, 1500);
+  await browser.evaluate(`document.querySelector(".notebook-tab").click()`);
+  await sleep(300);
+  const sheets = [];
+  for (let i = 0; i < 60; i++) {
+    sheets.push(...await browser.evaluate(`[...document.querySelectorAll(".notebook-scene > .notebook-page:not([data-motion=hidden])")].map((page) => {
+      const box = page.getBoundingClientRect();
+      const flow = page.querySelector(".notebook-flow");
+      const print = page.querySelector(".notebook-inline .notebook-print");
+      if (!flow) return { kind: page.dataset.kind, images: page.querySelectorAll(".notebook-print").length };
+      const sheet = flow.parentElement.getBoundingClientRect();
+      const line = parseFloat(getComputedStyle(flow).lineHeight);
+      const walker = document.createTreeWalker(flow, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      let bottom = 0;
+      for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+        range.selectNodeContents(text);
+        for (const r of range.getClientRects()) if (r.width > 0 && r.left >= box.left && r.right <= box.right) bottom = Math.max(bottom, r.bottom);
+      }
+      const p = print?.getBoundingClientRect();
+      const img = print?.querySelector("img");
+      const marks = [...page.querySelectorAll(".notebook-foot, .notebook-number")].map((el) => el.getBoundingClientRect().top);
+      return {
+        kind: "text",
+        at: flow.querySelector("time").getAttribute("datetime"),
+        rows: Math.floor(sheet.height / line),
+        lines: Math.ceil((bottom - sheet.top) / line - 0.25),
+        inline: print && {
+          gap: p.top - bottom, // 字的最后一行到贴的图（连胶带）之间
+          tape: p.top - 13 * line / 36 - bottom,
+          inPage: p.left >= box.left && p.right <= box.right && p.bottom <= Math.min(...marks),
+          ok: img.complete && img.naturalWidth > 0 && Math.abs(img.clientWidth / img.clientHeight - img.naturalWidth / img.naturalHeight) < 0.02,
+          reachable: !print.closest("[aria-hidden=true], [inert]") && print.tabIndex === 0,
+        },
+      };
+    })`));
+    if (await browser.evaluate(`document.querySelector(".notebook-book-stage .notebook-turner button:last-child").disabled`)) break;
+    await browser.evaluate(`document.querySelector(".notebook-book-stage .notebook-turner button:last-child").click()`);
+    await sleep(120);
+  }
+  let checked = 0;
+  for (const entry of entries.filter((item) => item.images.length > 0)) {
+    const from = sheets.findIndex((sheet) => sheet.at === entry.publishedAt);
+    let end = from;
+    while (sheets[end]?.at === entry.publishedAt) end++;
+    const texts = sheets.slice(from, end);
+    const last = texts.at(-1);
+    const after = sheets.slice(end, end + entry.images.length).filter((sheet) => sheet.kind === "image").length;
+    const spare = (last.rows - last.lines) / last.rows;
+    if (last.inline) {
+      assert.ok(last.inline.ok && last.inline.inPage && last.inline.reachable && last.inline.tape > 0, `${entry.id}：贴在字下面的图完整、不出纸、不压页码、读屏键盘到得了、胶带不压字：${JSON.stringify(last)}`);
+      assert.equal(after, entry.images.length - 1, `${entry.id}：第一张贴在字下面，后面的图从第二张起各占一页`);
+      checked++;
+    } else {
+      assert.equal(after, entry.images.length, `${entry.id}：没贴的话每张图各占一页`);
+    }
+    assert.ok(texts.slice(0, -1).every((sheet) => !sheet.inline), `${entry.id}：只贴在字的最后一页`);
+    if (entry.images.length === 1 && texts.length === 1) assert.ok(!last.inline, `${entry.id}：一段话配一张图，左页写字、右页贴图`);
+    else if (spare >= 0.6) assert.ok(last.inline, `${entry.id}：最后一页空着 ${Math.round(spare * 100)}%，第一张图该贴过来`);
+    else if (spare <= 0.4) assert.ok(!last.inline, `${entry.id}：最后一页只空 ${Math.round(spare * 100)}%，不该贴`);
+  }
+  if (dir.includes("KuonShin")) assert.ok(checked > 0, "真实记录里《七百块》的第一张漫画贴在续页的字下面");
+  await calm(false);
 
   // 5. 单条链接直接打开那一条；减少动态效果时不演开本子、翻页直接换
   await browser.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
@@ -289,11 +385,13 @@ try {
     const box = page.getBoundingClientRect();
     return [...page.querySelectorAll(".notebook-body p")].filter((p) => [...p.getClientRects()].some((r) => r.left >= box.left && r.right <= box.right + 1)).map((p) => p.textContent.slice(0, 5)).join();
   }).join("|")`);
+  // 续页可能就在对面（前面一条的第一张图贴到字下面，少了一页，这条就从左页开始），也可能要翻过去
   const start = await written();
   await browser.evaluate(`document.querySelector("#debug-notebook .notebook-turner button:last-child").click()`);
   await sleep(1600);
-  const rest = await written();
-  assert.ok(start.includes("第 1 段") && !start.includes("第 6 段") && rest.includes("第 6 段") && !rest.includes("第 1 段"), `长文字接到下一页：${start} → ${rest}`);
+  const sides = [...start.split("|"), ...(await written()).split("|")];
+  const first = sides.findIndex((side) => side.includes("第 1 段"));
+  assert.ok(first >= 0 && !sides[first].includes("第 6 段") && sides[first + 1].includes("第 6 段") && !sides[first + 1].includes("第 1 段"), `长文字接到下一页：${sides.join(" | ")}`);
 
   // 6b. 贴歪的单张照片（调试页示例的第一面）
   const photo = "#debug-notebook .notebook-scene > .notebook-page[data-side=right]:not([data-motion]) .notebook-print[data-loose]";
@@ -336,6 +434,29 @@ try {
   await browser.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape" });
   await sleep(120);
   assert.equal(await browser.evaluate(`Boolean(document.querySelector(".lightbox-image"))`), false, "减少动态效果时大图关上就没了");
+  await calm(false);
+
+  // 6c. 索引里没写宽高的图（调试页示例 debug-no-size，一张 1:3 竖图、一张横图）：读出来以后按真实比例贴。
+  //     原来没写宽高就按 1:1 算，贴在字下面的竖图外面多一圈白相纸（方框），横图缩成一小条悬在中间
+  await calm(true);
+  await browser.evaluate(`document.querySelector("#debug-notebook .notebook-tab").click()`);
+  await sleep(200);
+  await browser.evaluate(`document.querySelector('#debug-notebook .notebook-scene > .notebook-page:not([data-motion]) .notebook-contents a[href$="id=debug-no-size"]').click()`);
+  const unsized = [];
+  for (let i = 0; i < 2; i++) {
+    await sleep(800);
+    unsized.push(...await browser.evaluate(`[...document.querySelectorAll("#debug-notebook .notebook-scene > .notebook-page:not([data-motion=hidden]) .notebook-print")].filter((print) => print.querySelector("img").alt.startsWith("没写宽高")).map((print) => {
+      const [p, img, page] = [print.getBoundingClientRect(), print.querySelector("img"), print.closest(".notebook-page").getBoundingClientRect()];
+      return { alt: img.alt, inline: Boolean(print.closest(".notebook-inline")), loaded: img.complete && img.naturalWidth > 0, ratio: [img.clientWidth / img.clientHeight, img.naturalWidth / img.naturalHeight], frame: [p.width - img.clientWidth, p.height - img.clientHeight], inPage: p.left >= page.left && p.right <= page.right && p.bottom <= page.bottom };
+    })`));
+    await browser.evaluate(`document.querySelector("#debug-notebook .notebook-turner button:last-child").click()`);
+  }
+  const tall = unsized.find((print) => print.alt.includes("竖图"));
+  const wide = unsized.find((print) => print.alt.includes("横图"));
+  assert.ok(tall?.inline && wide && !wide.inline, `没写宽高的竖图贴在字下面、横图另起一页：${JSON.stringify(unsized)}`);
+  for (const print of [tall, wide]) {
+    assert.ok(print.loaded && Math.abs(print.ratio[0] - print.ratio[1]) < 0.02 && print.frame.every((d) => Math.abs(d) < 1.5) && print.inPage, `没写宽高的图按真实比例贴、没有多出的白框：${JSON.stringify(print)}`);
+  }
   await calm(false);
 
   // 7. 手机：一条一张长页，不横向溢出，能往前翻、能看目录
@@ -422,7 +543,7 @@ try {
   assert.ok(labels.length > 1 && labels.every(([, fits]) => fits), `英文索引贴的字都在贴纸里：${JSON.stringify(labels)}`);
 
   assert.deepEqual(browser.errors, [], `页面报错：${browser.errors.join("\n")}`);
-  console.log(`PASS 真的小本子：${entries.length} 条，自己翻开、翻页、目录、封面内侧、单条链接、四格不裁边、长文字分页、手机长页、减少动态效果、真实 404`);
+  console.log(`PASS 真的小本子：${entries.length} 条，自己翻开、翻页、目录、封面内侧、单条链接、四格不裁边、末页贴第一张图、长文字分页、手机长页、减少动态效果、真实 404`);
 } finally {
   await browser.close();
 }
