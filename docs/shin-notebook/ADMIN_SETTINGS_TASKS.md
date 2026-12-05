@@ -158,7 +158,7 @@ A05 [Main: Neon xhigh]   全链路热更新/安全回归 E2E、真机双主题�
 
 ---
 
-### - [ ] **A05 `[Main: Neon xhigh]`：全链路热更新与安全 E2E 验收、真机双主题多视口核验、纯净构建与文档收官**
+### - [x] **A05 `[Main: Neon xhigh]`：全链路热更新与安全 E2E 验收、真机双主题多视口核验、纯净构建与文档收官**
 
 - **目标**：以零污染日常库的隔离策略编写并跑通 Admin UI 与 Standalone 热更新端到端回归，完成双主题多视口真机复核与纯净三端构建，并同步更新 `DEPLOY.md`（7 项清单）、`admin-data-sources.md`、`.env.example` 与 `AGENTS.md`。
 - **隔离测试策略（红线）**：

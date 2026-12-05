@@ -2,23 +2,23 @@
 
 > **适用环境**：生产前台 `yozora-web`（主机别名 `yozora-vps`，域名 `https://sin6626.me`）  
 > **数据真相源**：GitHub 私有仓库 `sin6626/KuonShin`（`notebook/` 目录）  
-> **上线状态**：**已上线生效（2026-12-04）** — 公网 7 项验通通过，GitHub PAT 与 Push Webhook 已生效  
-> **安全红线**：本文档不含任何真实密钥、Token 或 IP 明文；所有凭据仅写入 `yozora-vps` 的 `web.env`（`chmod 600`），严禁入库或贴进公开聊天。
+> **上线状态**：**已上线生效（2026-12-04）** — 公网 7 项验通通过；线上 PAT 已切换为永不过期单仓只读 `yozora-notebook-readonly-perm`（2026-12-05），并支持在后台 `#/setting?group=notebook` 免重启配置与轮换  
+> **安全红线**：本文档不含任何真实密钥、Token 或 IP 明文；所有凭据仅加密存放于 Core 数据库（`options.notebookOptions`）或宿主机 `web.env`（`chmod 600`），严禁入库或贴进公开聊天。
 
 ---
 
-## 1. 线上现状确认（2026-12-04 已上线验通）
+## 1. 线上现状确认（2026-12-05 更新）
 
 | 检查项 | 当前状态 | 说明 |
 | --- | --- | --- |
-| `yozora-web` 容器 | 运行 `releases/a7b07cc`（2026-12-04 换成能翻的本子，见 docs/deploy-beta.md 文末；已挂接双网络） | 已加载小本子配置并包含 `fa90214` 之后的小本子全量前端、媒体代理、Webhook 与 40 个 `notebook.*` 词条 |
-| `mx-server`（Core） | `mx-server:98f270c` 健康运行 | 小本子零 Core / MongoDB / Admin 侵入，未做改动 |
+| `yozora-web` 容器 | 运行 `releases/a7b07cc`（2026-12-04 换成能翻的本子，见 docs/deploy-beta.md 文末；已挂接双网络） | 已加载小本子配置并包含 `fa90214` 之后的小本子全量前端、媒体代理、Webhook 与 40 个 `notebook.*` 词条；新版发布后支持经内网从 Core 热加载配置 |
+| `mx-server`（Core） | 持续健康运行 | 已规划/新增 `options.notebookOptions` 加密配置项、管理端脱敏读写与测试连接端点（`/options/notebook`、`/options/notebook/test`）及内网只读配置端点（`/internal/notebook-config`） |
 | 公网 7 项验通 | **2026-12-04 全部验通** | `/notebook`、`/en/notebook`、`/ja/notebook`、`/notebook/feed.xml`、媒体代理、非法日期真 `404` 及 Webhook 刷新均已验通（2026-12-03 上线前未配置数据源，呈预期 `LoadError` / `503`） |
-| `/root/mx-space/yozora-web/web.env`（`600`） | 已补齐小本子 4 个变量（共 7 个键） | 凭据仅存宿主机 `web.env`（`chmod 600`），本文档严禁写入任何密钥明文 |
-| GitHub Fine-grained PAT | `yozora-notebook-readonly` 已上线生效 | 仅限 `sin6626/KuonShin` 单仓 `Contents: Read-only`；有效期 90 天，**到期日 `2027-03-03`**（请提前续期） |
+| `/root/mx-space/yozora-web/web.env`（`600`） | 已补齐小本子 4 个变量（共 7 个键） | 凭据仅存宿主机 `web.env`（`chmod 600`）；启用后台配置后仍可作为字段级/冷启动兜底，本文档严禁写入任何密钥明文 |
+| GitHub Fine-grained PAT | **`yozora-notebook-readonly-perm`**（`No expiration`）已上线生效 | 仅限 `sin6626/KuonShin` 单仓 `Contents: Read-only`，永不过期；原 90 天到期 PAT `yozora-notebook-readonly`（原定 `2027-03-03` 到期）已于 **`2026-12-05` 吊销** |
 | GitHub Push Webhook | `id 720179432` 已上线生效 | `sin6626/KuonShin` 推送 `main` 自动回调 `POST https://sin6626.me/api/webhooks/notebook` 触发缓存失效 |
 
-**结论**：2026-12-04 已完成生产点亮、公网 7 项验通以及 GitHub PAT（`yozora-notebook-readonly`，到期 `2027-03-03`）与 Push Webhook（`id 720179432`）上线生效，全程**未重新构建或上传前端包**，也未触碰 Core 与数据库。下方 Step 0 – Step 5 保留作为后续 PAT 续期、密钥轮换或重建容器的标准操作手册。
+**结论**：2026-12-04 已完成生产点亮与公网 7 项验通；2026-12-05 已将线上 PAT 升级为永不过期单仓只读 `yozora-notebook-readonly-perm` 并吊销旧 PAT `yozora-notebook-readonly`。新版 Core / Admin / Web 部署后，后续 PAT 轮换、仓库切换与 Webhook Secret 变更可直接在后台 **设置 → 真的小本子（`#/setting?group=notebook`）** 免重启完成；下方第 4 节 Step 0 – Step 5 保留作为冷机首次部署或应急重建容器的参考，第 5 节提供后台免重启运维 SOP。
 
 ---
 
@@ -85,12 +85,12 @@
 
 1. 打开 GitHub → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**。
 2. 按以下最小权限填写：
-   - **Token name**：`yozora-notebook-readonly`
+   - **Token name**：`yozora-notebook-readonly-perm`（建议按用途命名；线上已于 2026-12-05 停用并吊销旧 90 天 token `yozora-notebook-readonly`）
    - **Resource owner**：`sin6626`
-   - **Expiration**：选择过期时间（建议 90 天或自定义），**立刻在日历记一条到期前 7 天的续期提醒**
+   - **Expiration**：可选 `No expiration`（配合单仓只读最小权限）或自定义到期时间（若设过期时间，请同步记录到期前 7 天提醒）
    - **Repository access**：选 **`Only select repositories`** → 仅勾选 **`sin6626/KuonShin`**
    - **Permissions → Repository permissions**：仅将 **`Contents`** 设为 **`Read-only`**（其余全部保持 `No access`；`Metadata` 会随单仓自动附带只读）
-3. 点击 **Generate token**，暂存在本地剪贴板，下一步直接交互写入 `yozora-vps` 的 `web.env`，**不要写入任何仓库文件或发送进公开聊天**。
+3. 点击 **Generate token**，暂存在本地剪贴板，优先直接填入后台 **设置 → 真的小本子（`#/setting?group=notebook`）** 并点击「测试连接」保存（或按 Step 2 写入 `web.env` 作为兜底），**不要写入任何仓库文件或发送进公开聊天**。
 
 ### Step 2：生成 `NOTEBOOK_WEBHOOK_SECRET` 并写入 `web.env`
 
@@ -266,7 +266,7 @@ chmod 700 /root/mx-space/yozora-web/rebuild-notebook.sh
 bash /root/mx-space/yozora-web/rebuild-notebook.sh
 ```
 
-> 确认第 5 节公网 7 项全部验通并观察稳定后，再手动清理备份容器：`docker rm yozora-web-pre-notebook`。
+> 确认第 6 节公网 7 项全部验通并观察稳定后，再手动清理备份容器：`docker rm yozora-web-pre-notebook`。
 
 ### Step 4：在 `sin6626/KuonShin` 配置 GitHub Push Webhook
 
@@ -317,7 +317,89 @@ bash /root/mx-space/yozora-web/rebuild-notebook.sh
 
 ---
 
-## 5. 上线后 7 项验通命令
+## 5. 后台免重启配置、轮换与内网安全规范
+
+新版 Core / Admin / Web 上线后，小本子运行时配置按**字段级优先级**生效：
+
+> **本地开发 `KUONSHIN_LOCAL_DIR`（生产禁用） ＞ 后台配置 `options.notebookOptions` ＞ 前台 `web.env` 环境变量 ＞ 默认值（`ref = "main"`）**
+
+### 5.1 从 `web.env` 平滑迁移到后台配置（免重启 PAT 轮换）
+
+1. **确认前置条件**：后台 **系统 → Webhook** 中指向 `https://sin6626.me/api/webhooks/mix-space` 的记录已勾选 **`OPTION_UPDATE`**（以及 `CONTENT_REFRESH`）。
+2. **后台填写并预检**：登录后台 → **设置 → 真的小本子（`#/setting?group=notebook`）**，填写仓库 `sin6626/KuonShin`、分支 `main`、以及新签发的最小权限 PAT（如 `yozora-notebook-readonly-perm`）。
+3. **保存前测试连接**：点击 **测试连接**，确认返回绿色成功条（显示已发布条目数、作者名与耗时）后再点击 **保存配置**。
+   - 保存后 Core 会将密钥以 `$${mx}$$` 密文写入 MongoDB 与 Redis，并触发 `OPTION_UPDATE (key: "notebookOptions")` Webhook；
+   - 前台 `POST /api/webhooks/mix-space` 收到后立即调用 `invalidateNotebookConfigAndCache()` + `revalidateTag("notebook", { expire: 0 })`，Proxy 404 预检、`/notebook` 页面、`/notebook/feed.xml`、媒体代理与 `/api/webhooks/notebook` 在数秒内同步切至新配置，**无需重启 `yozora-web`**。
+4. **前台核对**：刷新 `https://sin6626.me/notebook`、`/notebook/feed.xml` 与一条图片代理链接确认 200 正常，并检查容器日志无 `[notebook] failed to fetch runtime config from Core`。
+5. **`web.env` 留作兜底还是清理（二选一）**：
+   - **推荐（保留作应急兜底）**：保留 `web.env` 中原有 4 个变量不动。正常情况下后台配置优先级更高；仅在冷启动时 Core 不可达、或运维手动清空后台密钥回滚时自动回落 `web.env`；
+   - **彻底迁出（单点维护）**：若希望完全不在宿主机留存旧 PAT，可在确认后台接管稳定后吊销旧 PAT、从 `web.env` 删除 `KUONSHIN_*` / `NOTEBOOK_WEBHOOK_SECRET` 并在下次发布窗口重建容器（注意：清理后若冷启动时 Core 宕机，小本子会短暂降级显示 `LoadError`，待 Core 恢复 5 秒内自动恢复）。
+
+### 5.2 Webhook Secret 轮换顺序与中间窗口说明
+
+轮换 `POST /api/webhooks/notebook` 的签名密钥时，严格遵循以下顺序：
+
+1. 在后台 `#/setting?group=notebook` 点击 **生成随机密钥**（生成 64 位 hex，保存前临时明文可见），**先点「复制」留存剪贴板**；
+2. 点击 **保存配置**，等待前台经 `OPTION_UPDATE` 立即切换至新 Secret；
+3. **立即**打开 `https://github.com/sin6626/KuonShin` → **Settings → Webhooks** → 编辑现有 Webhook，粘贴相同的新 Secret 并保存；
+4. **中间窗口说明**：在「后台保存完成」到「GitHub 端保存完成」之间的数秒到数十秒窗口期内，若恰好有 `push` 事件投递，GitHub 仍会用旧 Secret 签名并收到 `401`（属预期保护行为）。补救方式：完成第 3 步后在 GitHub Webhook **Recent Deliveries** 对该次失败投递点击 **Redeliver** 即可秒级补刷；即使未手动重投，前台远端索引最坏在 1 小时 TTL 到期后也会自动刷新。
+
+### 5.3 一键回滚至 `web.env`（零容器重启）
+
+若后台新填写的 PAT / Secret 异常需要立刻回退到 `web.env` 兜底：
+
+1. 进入后台 `#/setting?group=notebook`；
+2. 对需要回退的密钥点击 **清空已保存密钥**（进入「待清空」状态，保存前可随时点「撤销清空」），如需同时回落仓库/分支也可将对应文本框清空；
+3. 点击 **保存配置** → `OPTION_UPDATE` 立即通知前台刷新，清空的字段会在数秒内回落至 `web.env` 对应值，无需 SSH 登录服务器或重启容器。
+
+### 5.4 容器网络与环境变量前提及排查
+
+`yozora-web` 能从 Core 内网读取后台配置，**必须同时满足以下 3 项前提**：
+
+1. 容器已同时挂接 **`bridge`** 与 **`core_mx-space`** 双网络；
+2. `web.env` 已配置内网地址 **`MIX_SPACE_INTERNAL_API_URL=http://mx-server:2333/api/v2`**；
+3. `web.env` 与 Core 容器两端配置了一致且长度 `≥ 32` 字符的 **`YOZORA_INTERNAL_KEY`**。
+
+> [!WARNING]
+> **缺少任何一项前提时，前台严禁向公网 `MIX_SPACE_API_URL` 发送 `x-yozora-internal-key`**，而是静默回落到 `web.env`（仅本地回环 `127.0.0.1` / `localhost` / `::1` 允许在未配 `MIX_SPACE_INTERNAL_API_URL` 时回退直连）。
+
+排查当前到底走的是后台 Core 配置还是降级/静默回落：
+
+```bash
+ssh yozora-vps 'bash -s' <<'EOF'
+set -euo pipefail
+# 1) 确认 yozora-web 已挂接 bridge + core_mx-space 双网络
+docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' yozora-web
+
+# 2) 仅核对环境变量键名是否齐全（绝不打印密钥值）
+grep -oE "^(MIX_SPACE_INTERNAL_API_URL|YOZORA_INTERNAL_KEY|MIX_SPACE_WEBHOOK_SECRET)=" /root/mx-space/yozora-web/web.env
+
+# 3) 查看前台日志是否出现 Core 配置拉取告警（完全脱敏，仅打 reason）
+docker logs --tail 100 yozora-web 2>&1 | grep -F "[notebook] failed to fetch runtime config from Core" || echo "OK: 最近 100 行日志无 Core 配置拉取告警"
+EOF
+```
+
+常见脱敏日志 `reason` 含义：
+- `reason=status_403`：两端 `YOZORA_INTERNAL_KEY` 不一致、长度 `< 32`、请求经过反向代理带了转发头，或 Core 侧来源 IP 不在私网/回环网段；
+- `reason=status_503` / `reason=status_502` / `reason=timeout` / `reason=fetch_failed`：Core 正在重启或 `core_mx-space` 网络未连通。若此前已成功拉取过配置，前台会沿用 `lastKnownCoreConfig` 零中断撑过故障并进入 5 秒冷却，Core 恢复后自动同步；若为冷启动首次失败，则平滑回落 `web.env`；
+- `reason=invalid_payload`：Core 返回结构不符（检查 Core 是否已升级到包含 `/internal/notebook-config` 的版本）。
+
+### 5.5 `YOZORA_INTERNAL_KEY` 权限升级与安全边界
+
+> [!IMPORTANT]
+> **权限级别已升级**：早期 `YOZORA_INTERNAL_KEY` 仅用于让 `yozora-web` 服务端缓存重建跳过 Core 接口限流；启用本功能后，持有该密钥在内网可调用 `GET /internal/notebook-config` 读取小本子 GitHub PAT 与 Webhook Secret 明文。请按**与数据库/图床主密钥同等的高敏唯一凭据**保管。
+
+- **真实纵深防线**：生产环境 OpenResty（Nginx）与 `mx-server` 同在 Docker 网桥内，不能仅凭源 IP 属于私网就视为可信。`YozoraInternalGuard` 强制叠加四重防线：
+  1. `YOZORA_INTERNAL_KEY` 已配置且长度 `≥ 32` 字符，且 `x-yozora-internal-key` 常量时间（`timingSafeEqual`）完全一致；
+  2. **拒绝携带任意代理转发头**（`x-forwarded-for`、`x-real-ip`、`cf-connecting-ip`、`x-client-ip`、`true-client-ip`、`forwarded` 等），彻底阻断任何经 OpenResty / Cloudflare 转发的公网流量；
+  3. 读取底层 TCP **`req.raw.socket.remoteAddress`**（不受 Fastify `trustProxy: true` 影响），仅放行回环与 RFC1918/ULA 私网网段；
+  4. 响应叠加 `@HttpCache.disable` + `@HTTPDecorators.Bypass` + `Cache-Control: private, no-store, no-cache, must-revalidate`、`CDN-Cache-Control: no-store`、`Vary: x-yozora-internal-key`，杜绝 Redis HTTP 缓存与 CDN 旁路缓存。
+- **保管与轮换要求**：`web.env` 与 Core 环境变量文件必须锁定 `chmod 600`；怀疑泄露时必须同步在 Core 与 `yozora-web` 两端轮换新 64 位随机 hex，并同步在 GitHub 与后台轮换小本子 PAT 与 Webhook Secret。
+- **云函数安全附注**：Mix Space 云函数运行时可通过 `config.get` 读取 Core 配置，但云函数仅站长本人有权限编写；**严禁在任何公开可访问的云函数中读取、打印或透出 `notebookOptions`**。
+
+---
+
+## 6. 上线后 7 项验通命令
 
 以下前 6 项可在本机直接执行，第 7 项检验 Webhook 实时刷新：
 
@@ -385,9 +467,9 @@ ssh yozora-vps 'docker logs --tail 30 yozora-web && docker stats --no-stream yoz
 
 ---
 
-## 6. 日常发布 SOP 与 30 秒应急回滚
+## 7. 日常发布 SOP 与应急回滚
 
-### 6.1 日常发布 SOP（零重建、零重启容器）
+### 7.1 日常发布 SOP（零重建、零重启容器）
 
 1. **起草与审批**：久遠真先在对话中起草正文、标签与配图方案，展示给站长（Sin）审阅确认。
 2. **预检与写入（`KuonShin` 本地仓）**：
@@ -417,9 +499,9 @@ ssh yozora-vps 'docker logs --tail 30 yozora-web && docker stats --no-stream yoz
 3. **推送即生效**：核对 `git diff` 无误后提交并推送 `git push origin main`。GitHub Webhook 自动回调 `POST https://sin6626.me/api/webhooks/notebook` 清空 `yozora-web` 缓存，新条目秒级上线（即便 Webhook 偶发抖动，1 小时 TTL 也会自动刷新）。
 4. **单条撤回**：如需下架单条已发布动态，无需操作服务器，直接执行 `node scripts/notebook.mjs unpublish <id>` 并推送 `KuonShin/main` 即可；该条目及其配图将立即从 `index.json` 与媒体白名单移除。
 
-### 6.2 30 秒应急回滚（零数据库副作用）
+### 7.2 30 秒应急回滚（容器 / 环境变量级）
 
-小本子不涉及任何 `apps/core`、MongoDB 或 `apps/admin` 改动，回滚对主站零副作用。
+若仅需回退后台刚修改的小本子配置，优先直接按 **第 5.3 节** 在后台点击「清空已保存密钥」并保存（秒级回落 `web.env`，零容器重启）。仅在需要回滚容器镜像或整套环境变量时使用下方方案：
 
 - **方案 A：备份容器 `yozora-web-pre-notebook` 仍在（约 5 秒切回）**
   ```bash
@@ -457,12 +539,14 @@ ssh yozora-vps 'docker logs --tail 30 yozora-web && docker stats --no-stream yoz
     exit 1'
   ```
 
-### 6.3 常见故障速查
+### 7.3 常见故障速查
 
 | 现象 | 最常见原因 | 处理方式 |
 | --- | --- | --- |
-| 日志仍报 `code=source_unconfigured` | 改了 `web.env` 后只执行了 `docker restart` | 按 Step 3 重建容器，不可用 `docker restart` |
-| 日志报 `remote_fetch_failed (401/403/404)` | PAT 过期、未授权 `sin6626/KuonShin` 或缺 `Contents: Read-only` | 重新签发 PAT 更新 `web.env` 并重建容器 |
+| 日志仍报 `code=source_unconfigured` | 后台未配置且 `web.env` 未生效（或改了 `web.env` 后只执行了 `docker restart`） | 优先在后台 `#/setting?group=notebook` 填写并测试保存；若依赖 `web.env` 兜底，必须按 Step 3 重建容器，不可用 `docker restart` |
+| 日志报 `remote_fetch_failed (401/403/404)` | PAT 过期/吊销、未授权 `sin6626/KuonShin` 或缺 `Contents: Read-only` | 在 GitHub 重新签发单仓只读 PAT → 进入后台 `#/setting?group=notebook` 替换 PAT → 点击「测试连接」确认成功 → 保存即秒级生效（无需重启容器）；若仍沿用 `web.env` 兜底再同步更新 |
+| 后台保存后前台未生效，仍用旧 `web.env` | 未在后台 Webhook 勾选 `OPTION_UPDATE`，或 `yozora-web` 缺少 `core_mx-space` / `MIX_SPACE_INTERNAL_API_URL` / `YOZORA_INTERNAL_KEY` | 先按第 5.4 节核查双网络、环境变量与日志 `reason=`；再确认后台 Webhook 已勾选 `OPTION_UPDATE` 与 `CONTENT_REFRESH` |
+| 日志报 `failed to fetch runtime config from Core (reason=status_503/timeout)` 但前台仍正常 | Core 正在重启或瞬时抖动，前台已自动沿用 `lastKnownCoreConfig` 降级 | 等待 Core 恢复即可，5 秒冷却到期后自动重新同步；如持续出现请检查 `mx-server` 健康状态与 `core_mx-space` 网络 |
 | 小本子正常但主站文章/手记异常 | 重建容器后漏连 `core_mx-space` 网络 | 补执行 `docker network connect core_mx-space yozora-web` |
 | Webhook 投递返回 `400` | GitHub Content type 未改为 `application/json` | 到 GitHub Webhook 设置切换为 `application/json` |
-| Webhook 投递返回 `401` | GitHub Secret 与 `web.env` 中 `NOTEBOOK_WEBHOOK_SECRET` 不一致 | 核对两端值（注意去除首尾空格/换行），必要时重新生成同步 |
+| Webhook 投递返回 `401` | GitHub Secret 与当前生效的 Secret（后台配置优先于 `web.env`）不一致，或轮换窗口期内的旧投递 | 核对后台 `#/setting?group=notebook` 与 GitHub Webhook 两端 Secret（按第 5.2 节轮换顺序操作），并在 GitHub Recent Deliveries 重投 |

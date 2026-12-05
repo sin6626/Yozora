@@ -33,6 +33,7 @@
 | 首页技术栈 | 片段 `techStack`（标题、说明、图标行 `rows`） | 同上 | 首页；`rows` 清空就整块不显示 | 立即 |
 | 统计脚本、补充样式 | 片段 `custom`：`css`、`js`（内联，一项一段）、`styles`（样式表地址）、`scripts`（`{ src, defer/async, type, dataWebsiteId… }`），格式同 Shiro 的 custom；线上放的是 Cloudflare Web Analytics 的 JS 片段 | 同上 | 每个页面的 `<head>`；只收 http(s) 地址，脚本事件属性丢掉 | 立即 |
 | 站点开哪些语言 | options.ai.enableI18n、i18nLanguages（Core 公开 GET /ai/i18n） | 设置 → AI → AI i18n | 语言菜单、地址前缀（proxy.ts）、sitemap、文章语言版本 | 立即（OPTION_UPDATE）；proxy 进程内最多 1 分钟 |
+| 真的小本子数据源与 Webhook 配置 | options.notebookOptions（`repo` / `ref` / 加密 `token` / 加密 `webhookSecret`；管理端 `/options/notebook` 脱敏读写 + `/options/notebook/test` 诊断，前台内网 `/internal/notebook-config` 由 `YozoraInternalGuard` 保护） | 设置 → 真的小本子（`#/setting?group=notebook`） | `/notebook`、`/notebook/feed.xml`、`/api/notebook/media/[...path]`、`/api/webhooks/notebook` | 立即（`OPTION_UPDATE` 且 `key: 'notebookOptions'` 或 `CONTENT_REFRESH` 触发跨 chunk `invalidateNotebookConfigAndCache()` + `notebook` 标签失效；未配置字段按字段级回落 `web.env`，本地 `KUONSHIN_LOCAL_DIR` 优先且零 Core 请求） |
 | 外文：界面文字、站点文案（首屏、页脚、技术栈、站点描述、版权说明）、作品名与介绍 | translation_entries（keyPath ui.text / site.text / project.name / project.description）；中文原文：界面文字在 i18n_sources（前台推上去），其余就是上面各项的中文 | AI → i18n（逐条改、清空、生成） | 所有外文页面（Core GET /ai/i18n/:lang 一次给全） | 立即（I18N_UPDATE，后台 Webhook 要勾） |
 
 theme/yozora 片段的格式写在 `apps/web/lib/theme-config.ts` 开头，只写中文，在后台“附加功能 → 配置与云函数”里改（2026-11-05 起删掉了“Yozora 主题”表单和片段里的 `i18n`，原来的手写译文已导入翻译条目，标成手改过）。
