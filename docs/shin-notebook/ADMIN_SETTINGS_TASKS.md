@@ -55,7 +55,7 @@ A05 [Main: Neon xhigh]   全链路热更新/安全回归 E2E、真机双主题�
 
 ---
 
-### - [ ] **A01 `[Main: Neon xhigh]`：Core `notebookOptions` 配置模型、共享加密持久化修复、脱敏收口与管理端读写/测试连接接口**
+### - [x] **A01 `[Main: Neon xhigh]`：Core `notebookOptions` 配置模型、共享加密持久化修复、脱敏收口与管理端读写/测试连接接口**
 
 - **目标**：在 `apps/core` 注册 `notebookOptions` 配置段，在共享 `ConfigsService.patch()` / `setConfig()` 一次根治局部更新明文回写隐患，落实通用接口防旁路收口，并交付 `GET /options/notebook`、`PATCH /options/notebook`（三态更新 + 发射 `{ id, key: 'notebookOptions' }` `OPTION_UPDATE`）与 `POST /options/notebook/test`（SSRF 锁死、3xx 拦截与浅校验的 GitHub 连通性校验）。
 - **精确改动文件范围**：

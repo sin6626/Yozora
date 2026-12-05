@@ -20,10 +20,20 @@ import {
   decryptObject,
   encryptObject,
   removeEmptyEncryptedFields,
+  sanitizeConfigForResponse,
 } from './configs.encrypt.util'
 import { configDtoMapping, IConfig } from './configs.interface'
 import { OptionModel } from './configs.model'
 import type { OAuthConfig } from './configs.schema'
+import {
+  isValidNotebookRef,
+  isValidNotebookRepo,
+  isValidNotebookToken,
+  isValidNotebookWebhookSecret,
+  toPublicNotebookOptions,
+  type NotebookOptionsPublicView,
+  type UpdateNotebookOptionsInput,
+} from './notebook-config.util'
 
 const configsKeySet = new Set(Object.keys(configDtoMapping))
 
@@ -55,7 +65,8 @@ export class ConfigsService {
 
   private async setConfig(config: IConfig) {
     const redis = this.redisService.getClient()
-    await redis.set(getRedisKey(RedisKeys.ConfigCache), JSON.stringify(config))
+    const encrypted = encryptObject(cloneDeep(config))
+    await redis.set(getRedisKey(RedisKeys.ConfigCache), JSON.stringify(encrypted))
   }
 
   public async waitForConfigReady() {
@@ -135,21 +146,120 @@ export class ConfigsService {
 
   /**
    * Get config for the admin API response.
-   * SinPersonalSpace: 用户要求后台回显已保存的密钥（原版返回空字符串）。只有带 Auth 的后台配置接口调用这里；
-   * 数据库中仍然加密存储，后台密码框默认遮挡、可点眼睛查看。
+   * SinPersonalSpace: 其他历史设置沿用后台回显密钥约定；notebookOptions 强制通过
+   * sanitizeConfigForResponse 置空密钥，严禁从通用接口回传明文。
    */
   public async getConfigForResponse(): Promise<Readonly<IConfig>> {
-    return this.getConfig()
+    const config = await this.getConfig()
+    return {
+      ...config,
+      notebookOptions: sanitizeConfigForResponse(
+        config.notebookOptions,
+        'notebookOptions',
+      ),
+    }
   }
 
   /**
-   * Get a specific config section for the admin API response（同上，回显已保存的密钥）。
+   * Get a specific config section for the admin API response（notebookOptions 强制脱敏置空）。
    */
   public async getForResponse<T extends keyof IConfig>(
     key: T,
   ): Promise<Readonly<IConfig[T]>> {
     const config = await this.waitForConfigReady()
+    if (key === 'notebookOptions') {
+      return sanitizeConfigForResponse(
+        config[key] as Record<string, unknown>,
+        'notebookOptions',
+      ) as unknown as Readonly<IConfig[T]>
+    }
     return config[key]
+  }
+
+  public async getNotebookOptionsPublic(): Promise<NotebookOptionsPublicView> {
+    const current = await this.get('notebookOptions')
+    return toPublicNotebookOptions(current)
+  }
+
+  public async patchNotebookOptions(
+    rawInput: UpdateNotebookOptionsInput,
+  ): Promise<NotebookOptionsPublicView> {
+    if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+      throw new BizException(ErrorCodeEnum.InvalidBody)
+    }
+    const input = camelcaseKeys(rawInput as Record<string, unknown>) as UpdateNotebookOptionsInput
+    const current = await this.get('notebookOptions')
+
+    let nextRepo = current.repo ?? ''
+    if (input.repo !== undefined) {
+      const trimmed = input.repo.trim()
+      if (trimmed && !isValidNotebookRepo(trimmed)) {
+        throw new BizException(
+          ErrorCodeEnum.ConfigValidationFailed,
+          'repo: 仓库格式无效，应为 owner/repo',
+        )
+      }
+      nextRepo = trimmed
+    }
+
+    let nextRef = current.ref ?? ''
+    if (input.ref !== undefined) {
+      const trimmed = input.ref.trim()
+      if (trimmed && !isValidNotebookRef(trimmed)) {
+        throw new BizException(
+          ErrorCodeEnum.ConfigValidationFailed,
+          'ref: 分支名格式无效',
+        )
+      }
+      nextRef = trimmed
+    }
+
+    const rawToken = typeof input.token === 'string' ? input.token.trim() : ''
+    if (rawToken && input.clearToken === true) {
+      throw new BizException(
+        ErrorCodeEnum.ConfigValidationFailed,
+        'token 与 clearToken 不能同时设置',
+      )
+    }
+    if (rawToken && !isValidNotebookToken(rawToken)) {
+      throw new BizException(
+        ErrorCodeEnum.ConfigValidationFailed,
+        'token: GitHub PAT 格式无效（长度需 1-512 且不含空白或控制字符）',
+      )
+    }
+    const nextToken =
+      input.clearToken === true ? '' : rawToken || (current.token ?? '')
+
+    const rawWebhookSecret =
+      typeof input.webhookSecret === 'string' ? input.webhookSecret.trim() : ''
+    if (rawWebhookSecret && input.clearWebhookSecret === true) {
+      throw new BizException(
+        ErrorCodeEnum.ConfigValidationFailed,
+        'webhookSecret 与 clearWebhookSecret 不能同时设置',
+      )
+    }
+    if (rawWebhookSecret && !isValidNotebookWebhookSecret(rawWebhookSecret)) {
+      throw new BizException(
+        ErrorCodeEnum.ConfigValidationFailed,
+        'webhookSecret: 密钥长度需 16-256 且不含空白或控制字符',
+      )
+    }
+    const nextWebhookSecret =
+      input.clearWebhookSecret === true
+        ? ''
+        : rawWebhookSecret || (current.webhookSecret ?? '')
+
+    await this.patch('notebookOptions', {
+      repo: nextRepo,
+      ref: nextRef,
+      token: nextToken,
+      webhookSecret: nextWebhookSecret,
+      updatedAt: new Date().toISOString(),
+    })
+
+    // patch() 返回密文态，保存后重读解密值再生成脱敏视图，避免对 $${mx}$$ 密文打码
+    const saved = await this.get('notebookOptions')
+    return toPublicNotebookOptions(saved)
   }
 
   private async patch<T extends keyof IConfig>(
@@ -157,20 +267,31 @@ export class ConfigsService {
     data: Partial<IConfig[T]>,
   ): Promise<IConfig[T]> {
     const config = await this.getConfig()
+    const mergedSection = mergeWith(
+      cloneDeep(config[key]),
+      data,
+      (old, newer) => {
+        // 数组不合并
+        if (Array.isArray(old)) {
+          return newer
+        }
+        // 对象合并
+        if (
+          old !== null &&
+          newer !== null &&
+          typeof old === 'object' &&
+          typeof newer === 'object'
+        ) {
+          return { ...old, ...newer }
+        }
+      },
+    )
+    encryptObject(mergedSection as object, key)
     const updatedConfigRow = await this.optionModel
       .findOneAndUpdate(
         { name: key as string },
         {
-          value: mergeWith(cloneDeep(config[key]), data, (old, newer) => {
-            // 数组不合并
-            if (Array.isArray(old)) {
-              return newer
-            }
-            // 对象合并
-            if (typeof old === 'object' && typeof newer === 'object') {
-              return { ...old, ...newer }
-            }
-          }),
+          value: mergedSection,
         },
         { upsert: true, new: true },
       )
@@ -199,6 +320,12 @@ export class ConfigsService {
     key: T,
     value: Partial<IConfig[T]>,
   ) {
+    if (key === 'notebookOptions') {
+      throw new BizException(
+        ErrorCodeEnum.InvalidParameter,
+        '请使用 PATCH /options/notebook 更新小本子配置',
+      )
+    }
     value = camelcaseKeys(value) as any
     value = removeEmptyEncryptedFields(value as object, key) as Partial<
       IConfig[T]

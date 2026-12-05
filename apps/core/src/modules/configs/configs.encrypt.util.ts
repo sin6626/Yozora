@@ -264,13 +264,21 @@ export const encryptObject = <T extends object>(target: T, prefix = ''): T => {
         const itemPath = `${currentPath}.${i}`
         if (isObject(value[i]) && !isArrayLike(value[i])) {
           value[i] = encryptObject(value[i], itemPath)
-        } else if (typeof value[i] === 'string' && isEncryptedPath(itemPath)) {
+        } else if (
+          typeof value[i] === 'string' &&
+          value[i].length > 0 &&
+          isEncryptedPath(itemPath)
+        ) {
           value[i] = EncryptUtil.encrypt(value[i])
         }
       }
     } else if (isObject(value) && !isArrayLike(value)) {
       ;(target as any)[key] = encryptObject(value, currentPath)
-    } else if (typeof value === 'string' && isEncryptedPath(currentPath)) {
+    } else if (
+      typeof value === 'string' &&
+      value.length > 0 &&
+      isEncryptedPath(currentPath)
+    ) {
       ;(target as any)[key] = EncryptUtil.encrypt(value)
     }
   }

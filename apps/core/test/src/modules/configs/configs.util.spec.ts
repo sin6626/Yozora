@@ -22,9 +22,11 @@ describe('encrypt.util', () => {
     expect(paths).toContain('thirdPartyServiceIntegration.githubToken')
     expect(paths).toContain('ai.providers.*.apiKey')
     expect(paths).toContain('oauth.secrets.*.*')
+    expect(paths).toContain('notebookOptions.token')
+    expect(paths).toContain('notebookOptions.webhookSecret')
 
     // Ensure exact count
-    expect(paths.length).toBe(12)
+    expect(paths.length).toBe(14)
   })
   describe('path-based encryption', () => {
     test('should encrypt mailOptions.smtp.pass', () => {
@@ -203,6 +205,21 @@ describe('encrypt.util', () => {
 
       expect(encrypted.secrets.github.clientSecret).toMatch(/^\$\$\{mx\}\$\$/)
       expect(encrypted.public.github.clientId).toBe('github-client-id')
+    })
+
+    test('should encrypt notebookOptions secrets and leave empty strings untouched', () => {
+      const config = {
+        repo: 'sin6626/KuonShin',
+        ref: 'main',
+        token: 'github_pat_11AA_example_9a3f',
+        webhookSecret: '',
+      }
+
+      const encrypted = encryptObject(config, 'notebookOptions')
+
+      expect(encrypted.token).toMatch(/^\$\$\{mx\}\$\$/)
+      expect(encrypted.webhookSecret).toBe('')
+      expect(encrypted.repo).toBe('sin6626/KuonShin')
     })
 
     test('should not encrypt unregistered paths', () => {

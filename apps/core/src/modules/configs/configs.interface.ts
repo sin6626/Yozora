@@ -15,6 +15,7 @@ import {
   type FriendLinkOptionsSchema,
   type ImageStorageOptionsSchema,
   type MailOptionsSchema,
+  type NotebookOptionsSchema,
   type OAuthSchema,
   type SeoSchema,
   type ThirdPartyServiceIntegrationSchema,
@@ -51,6 +52,7 @@ export abstract class IConfig {
   authSecurity: z.infer<typeof AuthSecuritySchema>
   ai: z.infer<typeof AISchema>
   oauth: z.infer<typeof OAuthSchema>
+  notebookOptions: Required<z.infer<typeof NotebookOptionsSchema>>
 }
 
 export type IConfigKeys = keyof IConfig

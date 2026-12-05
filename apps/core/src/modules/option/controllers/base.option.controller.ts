@@ -45,6 +45,12 @@ export class BaseOptionController {
     @Param('key') key: keyof IConfig,
     @Body() body: Record<string, any>,
   ) {
+    if (key === 'notebookOptions') {
+      throw new BizException(
+        ErrorCodeEnum.InvalidParameter,
+        '请使用 PATCH /options/notebook 更新小本子配置',
+      )
+    }
     if (typeof body !== 'object') {
       throw new BizException(ErrorCodeEnum.InvalidBody)
     }

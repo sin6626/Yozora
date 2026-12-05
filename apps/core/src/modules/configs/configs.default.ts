@@ -128,4 +128,11 @@ export const generateDefaultConfig: () => IConfig = () => ({
     secrets: {},
     public: {},
   },
+  notebookOptions: {
+    repo: '',
+    ref: '',
+    token: '',
+    webhookSecret: '',
+    updatedAt: '',
+  },
 })
