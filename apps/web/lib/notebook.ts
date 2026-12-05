@@ -425,9 +425,9 @@ export const NOTEBOOK_INLINE_MIN_SHARE = 0.52;
 export const NOTEBOOK_INLINE_MIN_PX = 240;
 
 // 第一张图要不要贴在字的最后一页下面（像手账那样不浪费半页纸）。
-// 一段话配一张图（字只有一页）不贴：左页写字、右页贴图，面对面摊开，贴过来右页就空了
-export function inlinesFirstImage(images: number, fit: NotebookTextFit | undefined): boolean {
-  if (!fit || images === 0 || (images === 1 && fit.parts === 1)) return false;
+// 摊开的本子（facing）上一段话配一张图（字只有一页）不贴：左页写字、右页贴图，面对面摊开，贴过来右页就空了；手机上一次只看一页，没有这个例外
+export function inlinesFirstImage(images: number, fit: NotebookTextFit | undefined, facing = true): boolean {
+  if (!fit || images === 0 || (facing && images === 1 && fit.parts === 1)) return false;
   const spare = fit.rows - fit.lines;
   return spare >= fit.rows * NOTEBOOK_INLINE_MIN_SHARE && spare * fit.line >= NOTEBOOK_INLINE_MIN_PX;
 }
@@ -458,6 +458,28 @@ export function layoutNotebook(
   });
   pages.push({ kind: "unwritten", key: "unwritten" });
   padToLeft();
+  return pages;
+}
+
+// 手机上一屏一页：目录（连着封面内侧那几行）写不下也接着往后排，每条的字写不下接到下一页，图一张一页。
+// 目录的“占几页”和每条的字一样量（键是 NOTEBOOK_PHONE_CONTENTS）；目录页的 from 是它是目录的第几页
+export const NOTEBOOK_PHONE_CONTENTS = "@contents";
+export function layoutNotebookPhone(
+  entries: readonly { id: string; images: readonly unknown[] }[],
+  fits: Readonly<Record<string, NotebookTextFit>> = {},
+): NotebookPage[] {
+  const pages: NotebookPage[] = [];
+  for (let from = 0; from < (fits[NOTEBOOK_PHONE_CONTENTS]?.parts ?? 1); from++) pages.push({ kind: "contents", from, key: `contents:${from}` });
+  entries.forEach(({ id, images }, entry) => {
+    const parts = fits[id]?.parts ?? 1;
+    const inline = inlinesFirstImage(images.length, fits[id], false);
+    for (let part = 0; part < parts; part++) {
+      pages.push({ kind: "text", entry, part, key: `text:${id}:${part}`, ...(inline && part === parts - 1 ? { image: 0 as const } : {}) });
+    }
+    images.forEach((_, image) => {
+      if (!(inline && image === 0)) pages.push({ kind: "image", entry, image, key: `image:${id}:${image}` });
+    });
+  });
   return pages;
 }
 

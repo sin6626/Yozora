@@ -196,13 +196,14 @@ export class PageTurner {
     for (const flight of this.flights) if (flight.held) this.fly(flight, Math.round(flight.p), { quick: true });
   }
 
-  // 捏住页边拖：x 是离中缝多远
-  grab(spread: number, forward: boolean, x: number, time: number) {
+  // 捏住页边拖：x 是离中缝多远。offset：纸的外边缘和手指差多远，默认是捏住的地方就是纸边
+  // （手机上往前翻时手指在纸中间，上一页要从书脊那边跟着手出来，传 -x）
+  grab(spread: number, forward: boolean, x: number, time: number, offset?: number) {
     const flight = this.loose(spread, forward);
     if (!flight) return false;
     flight.held = true;
     if (flight.tween) running.delete(flight.tween);
-    this.drag = { flight, spread, offset: flight.leaf!.edge(flight.p) - x, start: x, x, time, speed: 0, moved: 0 };
+    this.drag = { flight, spread, offset: offset ?? flight.leaf!.edge(flight.p) - x, start: x, x, time, speed: 0, moved: 0 };
     return true;
   }
 
@@ -217,14 +218,18 @@ export class PageTurner {
     this.draw(drag.flight, leaf.reach(clamp(x + drag.offset, 1 - leaf.width, leaf.width - 1)));
   }
 
-  // 松手：只是点了一下就翻过去；拖过就看甩的方向，没甩看过没过中缝
-  drop() {
+  // 松手：只是点了一下就翻过去；拖过就看甩的方向，没甩看纸边过没过中线。
+  // time 是松手的时刻（不给就是现在）：拖到一半停住再松手不算甩，只认最后 0.1 秒里的速度（原来停多久都按停之前的速度算，拖一点停住也翻过去了）。
+  // middle 是那条中线离书脊多远：摊开的本子是中缝（不传），手机上一页只有一面，是半页宽
+  drop(time = performance.now(), middle?: number) {
     const { drag } = this;
     if (!drag) return;
     this.drag = null;
-    const { flight, speed, moved, spread } = drag;
+    const { flight, moved, spread } = drag;
     const clicked = moved < 5;
-    const to = clicked ? Number(flight.a === spread) : Math.abs(speed) > 0.35 ? Number(speed < 0) : Math.round(flight.p);
+    const speed = time - drag.time < 100 ? drag.speed : 0;
+    const past = middle === undefined ? Math.round(flight.p) : Number(flight.leaf!.edge(flight.p) < middle);
+    const to = clicked ? Number(flight.a === spread) : Math.abs(speed) > 0.35 ? Number(speed < 0) : past;
     this.book.land(to ? flight.b : flight.a);
     this.fly(flight, to, { quick: !clicked });
   }

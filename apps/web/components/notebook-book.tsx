@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import { layoutNotebook, notebookHref, notebookSpreadKey, NOTEBOOK_CONTENTS_ROWS, type NotebookPage, type NotebookProfile, type NotebookTextFit } from "../lib/notebook";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { layoutNotebook, layoutNotebookPhone, notebookHref, notebookSpreadKey, NOTEBOOK_CONTENTS_ROWS, NOTEBOOK_PHONE_CONTENTS, type NotebookPage, type NotebookProfile, type NotebookTextFit } from "../lib/notebook";
 import { rich } from "../lib/i18n/rich";
 import ImageLightbox from "./image-lightbox";
 import Link, { useT } from "./locale-provider";
@@ -10,7 +11,6 @@ import NotebookAvatar from "./notebook-avatar";
 import NotebookCopyLink from "./notebook-copy-link";
 import NotebookPrint, { type NotebookPrintImage } from "./notebook-print";
 import { PageTurner, type InAir } from "./notebook-turner";
-import { peelPaper, type Peel } from "./notebook-peel";
 import "@chinese-fonts/xiaolai/dist/Xiaolai/result.css";
 import "./notebook.css";
 
@@ -139,18 +139,65 @@ function Grip({ turner, spread, forward, onTurn }: { turner: RefObject<PageTurne
         peek(event); // 翻过去以后鼠标还停在页边：一动，下一张的纸边也翘起来
         turner.current?.move(fromFold(event), event.timeStamp);
       }}
-      onPointerUp={() => turner.current?.drop()}
-      onPointerCancel={() => turner.current?.drop()}
+      onPointerUp={(event) => turner.current?.drop(event.timeStamp)}
+      onPointerCancel={(event) => turner.current?.drop(event.timeStamp)}
       // 拖着时切到别的窗口再松手，这边收不到松开；回来一动鼠标浏览器就收走指针，这时把纸放下，不然它一直悬在半空
-      onLostPointerCapture={() => turner.current?.drop()}
+      onLostPointerCapture={(event) => turner.current?.drop(event.timeStamp)}
     />
   );
+}
+
+// 量每条的字：隐藏的一份按同样的纸排成多栏，有几栏就是几页；最后一栏写到第几行，下面空着的地方够大就把第一张图贴过来。
+// root 下每个带 data-id 的孩子是一张纸，里面的 .notebook-flow 就是要量的字（摊开的本子和手机各量各的）
+function useTextFits(measure: RefObject<HTMLDivElement | null>, entries: readonly NotebookBookEntry[]) {
+  const [fits, setFits] = useState<Record<string, NotebookTextFit>>({});
+  useEffect(() => {
+    const root = measure.current;
+    if (!root) return;
+    const range = document.createRange();
+    const count = () => {
+      if (!root.clientWidth) return;
+      const next: Record<string, NotebookTextFit> = Object.fromEntries([...root.children].flatMap((sheet) => {
+        const flow = sheet.querySelector<HTMLElement>(".notebook-flow");
+        if (!flow) return [];
+        const style = getComputedStyle(flow);
+        const line = parseFloat(style.lineHeight);
+        const gap = parseFloat(style.columnGap);
+        // 栏宽取不取整的那个：长文字有好几栏时，取整的栏宽一栏差零点几像素，攒到最后一栏会认错栏
+        const box = flow.getBoundingClientRect();
+        const step = box.width + gap;
+        const parts = Math.max(1, Math.round((flow.scrollWidth + gap) / step));
+        // 多栏时 scrollHeight 总是一页高，只能一行一行看字落在哪一栏、下沿多低
+        const walker = document.createTreeWalker(flow, NodeFilter.SHOW_TEXT);
+        let bottom = 0;
+        for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+          range.selectNodeContents(text);
+          for (const rect of range.getClientRects()) {
+            if (rect.width > 0 && rect.left - box.left > (parts - 1) * step - gap / 2) bottom = Math.max(bottom, rect.bottom - box.top);
+          }
+        }
+        // 每行字都坐在一格横线里（字比行矮，下沿在格子里偏下）：下沿落在第几格，就是写了几行
+        const lines = Math.max(0, Math.ceil(bottom / line - 0.25));
+        return [[(sheet as HTMLElement).dataset.id!, { parts, lines, rows: Math.floor(flow.clientHeight / line), line }]];
+      }));
+      setFits((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+    };
+    const observer = new ResizeObserver(count);
+    observer.observe(root);
+    document.fonts.addEventListener("loadingdone", count);
+    return () => {
+      observer.disconnect();
+      document.fonts.removeEventListener("loadingdone", count);
+    };
+  }, [measure, entries]);
+  return fits;
 }
 
 // 摊开的一本（宽屏）。左右两页是两个普通元素；翻动的纸由 notebook-turner.ts 从这些页面克隆出来画
 function Spreads({ entries, profile, since, openId }: BookProps) {
   const { notebook: t } = useT();
-  const [fits, setFits] = useState<Record<string, NotebookTextFit>>({});
+  const measure = useRef<HTMLDivElement>(null);
+  const fits = useTextFits(measure, entries);
   const pages = layoutNotebook(entries, fits);
   const lastId = openId ?? entries.at(-1)?.id;
   const startKey = lastId ? `text:${lastId}:0` : "inside";
@@ -161,7 +208,6 @@ function Spreads({ entries, profile, since, openId }: BookProps) {
   const [air, setAir] = useState<InAir>(null);
   const book = useRef<HTMLDivElement>(null);
   const scene = useRef<HTMLDivElement>(null);
-  const measure = useRef<HTMLDivElement>(null);
   const turner = useRef<PageTurner>(null);
 
   // 第一张图贴到字下面以后没有自己那页了：原来停在那页的，停到贴着它的那页
@@ -212,46 +258,6 @@ function Spreads({ entries, profile, since, openId }: BookProps) {
       turner.current = null;
     };
   }, []);
-
-  // 量每条的字：隐藏的一份按同样的纸排成多栏，有几栏就是几页；最后一栏写到第几行，下面空着的地方够大就把第一张图贴过来
-  useEffect(() => {
-    const root = measure.current;
-    if (!root) return;
-    const range = document.createRange();
-    const count = () => {
-      if (!root.clientWidth) return;
-      const next: Record<string, NotebookTextFit> = Object.fromEntries([...root.children].map((sheet) => {
-        const flow = sheet.firstElementChild as HTMLElement;
-        const style = getComputedStyle(flow);
-        const line = parseFloat(style.lineHeight);
-        const gap = parseFloat(style.columnGap);
-        // 栏宽取不取整的那个：长文字有好几栏时，取整的栏宽一栏差零点几像素，攒到最后一栏会认错栏
-        const box = flow.getBoundingClientRect();
-        const step = box.width + gap;
-        const parts = Math.max(1, Math.round((flow.scrollWidth + gap) / step));
-        // 多栏时 scrollHeight 总是一页高，只能一行一行看字落在哪一栏、下沿多低
-        const walker = document.createTreeWalker(flow, NodeFilter.SHOW_TEXT);
-        let bottom = 0;
-        for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-          range.selectNodeContents(text);
-          for (const rect of range.getClientRects()) {
-            if (rect.width > 0 && rect.left - box.left > (parts - 1) * step - gap / 2) bottom = Math.max(bottom, rect.bottom - box.top);
-          }
-        }
-        // 每行字都坐在一格横线里（字比行矮，下沿在格子里偏下）：下沿落在第几格，就是写了几行
-        const lines = Math.max(0, Math.ceil(bottom / line - 0.25));
-        return [(sheet as HTMLElement).dataset.id!, { parts, lines, rows: Math.floor(flow.clientHeight / line), line }];
-      }));
-      setFits((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
-    };
-    const observer = new ResizeObserver(count);
-    observer.observe(root);
-    document.fonts.addEventListener("loadingdone", count);
-    return () => {
-      observer.disconnect();
-      document.fonts.removeEventListener("loadingdone", count);
-    };
-  }, [entries]);
 
   // 进来时：封面自己翻开（纯 CSS，脚本没到也会开），开到一半时里面的纸跟着翻到最新一页。
   // 水合可能比封面晚，所以按封面动画走到哪儿来算还要等多久
@@ -406,90 +412,205 @@ function Spreads({ entries, profile, since, openId }: BookProps) {
   );
 }
 
-// 手机和窄屏：一条记录就是一张长页，横着划就翻
-function Paper({ entries, profile, since, openId }: BookProps) {
+// 手机和窄屏：一屏一页，横着划翻页。翻页器和摊开的本子是同一个，连着翻时几张纸接连翻过去；
+// 每页只有一面，书脊在纸的左边，翻过书脊的部分裁掉。索引贴长在本子底边，往下滚还是页脚
+function Pages({ entries, profile, since, openId }: BookProps) {
   const { notebook: t } = useT();
-  const [id, setId] = useState(openId ?? entries.at(-1)?.id);
-  const paper = useRef<HTMLDivElement>(null);
-  const peel = useRef<Peel>(null);
-  const swipe = useRef<{ x: number; y: number; on: boolean } | null>(null);
-  const index = entries.findIndex((entry) => entry.id === id); // -1 是目录
-  const entry = entries[index];
+  const measure = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const turner = useRef<PageTurner>(null);
+  const swipe = useRef<{ id: number; x: number; y: number; time: number; on: boolean } | null>(null);
+  const fits = useTextFits(measure, entries);
+  const pages = layoutNotebookPhone(entries, fits);
+  const startId = openId ?? entries.at(-1)?.id;
+  // 记停在哪张纸上，不是页码：量完字重新分页、第一张图贴到字下面以后还停在原处
+  const [key, setKey] = useState(startId ? `text:${startId}:0` : "contents:0");
+  const [air, setAir] = useState<InAir>(null);
+  const indexOf = (target: string) => Math.max(0, pages.findIndex((page) => page.key === target || (page.kind === "text" && page.image === 0 && target === `image:${entries[page.entry].id}:0`)));
+  const at = indexOf(key);
+  const last = pages.length - 1;
+  const shown = air?.right ?? at;
+  const entryOf = (page: NotebookPage | undefined) => (page?.kind === "text" || page?.kind === "image" ? page.entry : -1);
 
-  // 换成第 next 条（-1 是目录），返回盖在上面的那张正在翻的纸
-  const start = useCallback((next: number) => {
-    if (next === index || next < -1 || next >= entries.length || (peel.current && !peel.current.skip())) return null;
-    const show = (to: number) => flushSync(() => setId(entries[to]?.id));
-    if (calm()) {
-      show(next);
-      paper.current!.scrollIntoView({ block: "start" });
-      return null;
-    }
-    peel.current = peelPaper(paper.current!, next > index, (back) => show(back ? index : next), () => { peel.current = null; });
-    return peel.current;
-  }, [entries, index]);
-  const show = (next: number) => start(next)?.finish(true);
-  const goTo: GoTo = (next) => (event) => {
+  const turn = (to: number) => {
+    if (to === at || to < 0 || to > last) return;
+    setKey(pages[to].key);
+    if (!calm()) turner.current?.turn(at, to);
+  };
+  const goTo: GoTo = (id) => (event) => {
     if (!plainClick(event)) return;
     event.preventDefault();
-    show(entries.findIndex((item) => item.id === next));
+    turn(indexOf(`text:${id}:0`));
   };
-  useEffect(() => () => peel.current?.remove(), []);
+  const latestRef = useRef({ land: (to: number) => setKey(pages[Math.min(Math.max(to, 0), last)].key) });
+  useEffect(() => {
+    latestRef.current = { land: (to) => setKey(pages[Math.min(Math.max(to, 0), last)].key) };
+  });
+  const layout = pages.map((page) => page.key).join();
+  useEffect(() => queueMicrotask(() => turner.current?.clear()), [layout]);
 
-  const end = () => {
-    if (swipe.current?.on) peel.current?.release();
+  useEffect(() => {
+    const root = stage.current!;
+    const made = new PageTurner(root.querySelector<HTMLElement>(".notebook-air")!, {
+      page: (index, side) => (side === "right" ? root.querySelector<HTMLElement>(`:scope > [data-page="${index}"]`) : null),
+      tabs: () => [],
+      sync: (next) => flushSync(() => setAir(next)),
+      land: (to) => latestRef.current.land(to),
+    });
+    turner.current = made;
+    const stop = () => made.clear();
+    window.addEventListener("resize", stop);
+    return () => {
+      window.removeEventListener("resize", stop);
+      made.destroy();
+      setAir(null);
+      turner.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+      if (!step || event.altKey || event.metaKey || event.ctrlKey || !stage.current?.offsetParent) return;
+      if ((event.target as Element).closest?.("[role=dialog], [role=menu], input, textarea")) return;
+      turn(at + step);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  // 横着划：纸跟着手指走；竖着划照常滚页面。上一张还在空中接不住时，就当划了一下，直接翻
+  const fromSpine = (x: number) => x - stage.current!.getBoundingClientRect().left - stage.current!.clientLeft;
+  const release = (time: number) => {
+    if (swipe.current?.on) turner.current?.drop(time, stage.current!.clientWidth / 2);
     swipe.current = null;
+  };
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const from = swipe.current;
+    if (!from || event.pointerId !== from.id) return;
+    if (!from.on) {
+      const [dx, dy] = [event.clientX - from.x, event.clientY - from.y];
+      if (Math.hypot(dx, dy) < 10) return;
+      const forward = dx < 0;
+      if (Math.abs(dy) > Math.abs(dx) || (forward ? at === last : at === 0)) {
+        swipe.current = null;
+        return;
+      }
+      const x = fromSpine(from.x);
+      if (calm() || !turner.current?.grab(at, forward, x, from.time, forward ? undefined : -x)) {
+        swipe.current = null;
+        turn(at + (forward ? 1 : -1));
+        return;
+      }
+      from.on = true;
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    turner.current?.move(fromSpine(event.clientX), event.timeStamp);
+  };
+
+  const label = (index: number) => {
+    const page = pages[index];
+    if (!page) return "";
+    if (entryOf(page) >= 0 && entryOf(page) !== entryOf(pages[at])) return entries[entryOf(page)].shortDate;
+    return index < at ? t.prevPage : t.nextPage;
+  };
+  const firstPage = pages.findIndex((page) => page.kind !== "contents");
+  const contentsParts = pages.filter((page) => page.kind === "contents").length;
+  const mounted = new Set([at - 1, at, at + 1, shown, ...(air?.spreads ?? [])]);
+
+  const content = (page: NotebookPage, index: number): ReactNode => {
+    if (page.kind === "contents") {
+      return (
+        <>
+          <div className="notebook-sheet" aria-hidden={page.from > 0 || undefined}>
+            <div className="notebook-flow" style={{ "--part": page.from } as CSSProperties}>
+              <Owner profile={profile} entries={entries} since={since} />
+              <Contents entries={entries} goTo={goTo} />
+            </div>
+          </div>
+          {page.from === contentsParts - 1 && <p className="notebook-foot"><a href="/notebook/feed.xml">{t.rss}</a></p>}
+        </>
+      );
+    }
+    if (page.kind !== "text" && page.kind !== "image") return null;
+    const entry = entries[page.entry];
+    const end = entryOf(pages[index + 1]) !== page.entry;
+    return (
+      <>
+        {!(page.kind === "text" && page.part === 0) && <p className="notebook-phone-run" aria-hidden="true">{t.continued(entry.date)}</p>}
+        {page.kind === "text" ? (
+          <>
+            <div className="notebook-sheet" aria-hidden={page.part > 0 || undefined}>
+              <div className="notebook-flow" style={{ "--part": page.part } as CSSProperties}><Writing entry={entry} /></div>
+            </div>
+            {page.image === 0 && (
+              <div className="notebook-inline" style={{ "--lines": fits[entry.id]?.lines ?? 0 } as CSSProperties}>
+                <NotebookPrint image={entry.images[0]} loose={entry.images.length === 1} />
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="notebook-sheet" data-image="">
+            <NotebookPrint image={entry.images[page.image]} loose={entry.images.length === 1} />
+          </div>
+        )}
+        {end && <p className="notebook-foot"><NotebookCopyLink id={entry.id} /><Tags tags={entry.tags} /></p>}
+        <span className="notebook-number">{index - firstPage + 1}</span>
+      </>
+    );
   };
 
   return (
-    <>
-    <div
-      className="notebook-paper"
-      ref={paper}
-      onPointerDown={(event) => { swipe.current = event.pointerType === "mouse" || peel.current ? null : { x: event.clientX, y: event.clientY, on: false }; }}
-      onPointerMove={(event) => {
-        const from = swipe.current;
-        if (!from) return;
-        const [dx, dy] = [event.clientX - from.x, event.clientY - from.y];
-        if (!from.on) {
-          if (Math.hypot(dx, dy) < 10) return;
-          if (Math.abs(dy) > Math.abs(dx) || !start(index + (dx < 0 ? 1 : -1))) {
-            swipe.current = null;
-            return;
-          }
-          from.on = true;
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }
-        peel.current?.follow(event.clientX, from.x, event.timeStamp);
-      }}
-      onPointerUp={end}
-      onPointerCancel={end}
-    >
-      <ImageLightbox itemSelector=".notebook-print" groupSelector=".notebook-paper" lift>
-        <article className="notebook-leaf" data-no-well>
-          {entry ? (
-            <>
-              <Writing entry={entry} />
-              {entry.images.map((image) => <NotebookPrint key={image.src} image={image} loose={entry.images.length === 1} lazy />)}
-              <p className="notebook-foot"><NotebookCopyLink id={entry.id} /><Tags tags={entry.tags} /></p>
-            </>
-          ) : (
-            <>
-              <Owner profile={profile} entries={entries} since={since} />
-              <Contents entries={entries} goTo={goTo} />
-              <p className="notebook-foot"><a href="/notebook/feed.xml">{t.rss}</a></p>
-            </>
-          )}
-        </article>
-      </ImageLightbox>
+    <div className="notebook-phone">
+      <div className="notebook-phone-book" data-no-well>
+        <ImageLightbox itemSelector=".notebook-print" groupSelector=".notebook-phone-page" lift>
+          <div
+            className="notebook-phone-stage"
+            ref={stage}
+            role="group"
+            aria-label={t.title}
+            onPointerDown={(event) => {
+              swipe.current = event.pointerType === "mouse" || event.button > 0 ? null : { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp, on: false };
+            }}
+            onPointerMove={onPointerMove}
+            onPointerUp={(event) => release(event.timeStamp)}
+            onPointerCancel={(event) => release(event.timeStamp)}
+            // 触屏按下时手指先绑在按到的元素上（比如图），纸一拿起来改绑到本子上，那个元素会收到一次“失去指针”并冒泡上来：只认本子自己的
+            onLostPointerCapture={(event) => event.target === event.currentTarget && release(event.timeStamp)}
+          >
+            {pages.map((page, index) => mounted.has(index) && (
+              <section key={page.key} className="notebook-phone-page" data-page={index} data-kind={page.kind} data-motion={index === shown ? undefined : "hidden"}>
+                {content(page, index)}
+              </section>
+            ))}
+            <div className="notebook-air" />
+            {/* 量字的那份：和真的纸一样大，看不见 */}
+            <div className="notebook-measure" ref={measure} aria-hidden="true" inert>
+              <section className="notebook-phone-page" data-id={NOTEBOOK_PHONE_CONTENTS}>
+                <div className="notebook-sheet"><div className="notebook-flow"><Owner profile={profile} entries={entries} since={since} /><Contents entries={entries} goTo={goTo} /></div></div>
+              </section>
+              {entries.map((entry) => (
+                <section key={entry.id} className="notebook-phone-page" data-id={entry.id}>
+                  <div className="notebook-sheet"><div className="notebook-flow"><Writing entry={entry} /></div></div>
+                </section>
+              ))}
+            </div>
+          </div>
+        </ImageLightbox>
+        {/* 三张索引贴：跨到另一条时写那天的日期，同一条里写上一页 / 下一页；到头那一边藏起来，位置留着 */}
+        <nav className="notebook-phone-tabs" aria-label={t.tabs}>
+          <button type="button" className="notebook-phone-tab" data-tone={0} hidden={at === 0} aria-label={t.olderTo(label(at - 1))} onClick={() => turn(at - 1)}>
+            <ChevronLeft aria-hidden="true" />{label(at - 1)}
+          </button>
+          <button type="button" className="notebook-phone-tab" data-tone={1} aria-current={pages[at]?.kind === "contents" ? "page" : undefined} onClick={() => turn(0)}>
+            {t.contents}
+          </button>
+          <button type="button" className="notebook-phone-tab" data-tone={2} hidden={at === last} aria-label={t.newerTo(label(at + 1))} onClick={() => turn(at + 1)}>
+            {label(at + 1)}<ChevronRight aria-hidden="true" />
+          </button>
+        </nav>
+      </div>
     </div>
-    {/* 固定在屏幕底部：页面长短、滚到哪儿，按钮都在同一个位置 */}
-    <nav className="notebook-bar" aria-label={t.title}>
-      <button type="button" disabled={index < 0} onClick={() => show(index - 1)}>{t.older}</button>
-      <button type="button" aria-current={index < 0 ? "page" : undefined} onClick={() => show(-1)}>{t.contents}</button>
-      <button type="button" disabled={index === entries.length - 1} onClick={() => show(index + 1)}>{t.newer}</button>
-    </nav>
-    </>
   );
 }
 
@@ -497,7 +618,7 @@ export default function NotebookBook(props: BookProps) {
   return (
     <div className="notebook">
       <Spreads {...props} />
-      <Paper {...props} />
+      <Pages {...props} />
     </div>
   );
 }

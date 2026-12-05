@@ -54,7 +54,7 @@ const trackPhoto = `window.__photo = []; window.__tracking = true; (function tic
 // 封面内侧（手机上是目录页的页头）：哪几样超出了纸、哪两样压在一起。日期和星星写在纸袋正面，照片下半截插在袋里，这两样不算压着
 const owner = (root) => browser.evaluate(`(() => {
   const owner = [...document.querySelectorAll(${JSON.stringify(root)} + " .notebook-owner")].find((el) => el.checkVisibility({ visibilityProperty: true }));
-  const sheet = owner.closest(".notebook-page, .notebook-leaf").getBoundingClientRect();
+  const sheet = owner.closest(".notebook-page, .notebook-phone-page").getBoundingClientRect();
   const parts = [...owner.querySelectorAll(".notebook-owner-name, .notebook-owner-found, .notebook-owner-bio, .notebook-owner-photo, .notebook-owner-since")].map((el) => {
     const r = el.getBoundingClientRect();
     return { name: el.className.split("-").at(-1), x: r.x, y: r.y, right: r.right, bottom: r.bottom, clipped: el.scrollWidth > el.clientWidth + 1 };
@@ -162,6 +162,18 @@ try {
   await sleep(1600);
   now = await open();
   assert.ok(now.left.text.includes(firstWords(entries[0])), `拖过中缝松手就翻过去：${now.label}`);
+  // 快快拖一段、停住再松手，纸落回原处（原来停之前的速度还算“甩”，就翻过去了；手机和电脑共用这段判断）
+  const [hx, hy] = await browser.evaluate(`(() => { const r = document.querySelector('.notebook-grip[data-side="right"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height * 0.8]; })()`);
+  const stillAt = (await open()).label;
+  await mouse("mouseMoved", hx, hy);
+  await sleep(700);
+  await mouse("mousePressed", hx, hy, true);
+  for (let i = 1; i <= 3; i++) await mouse("mouseMoved", hx - i * 40, hy, true);
+  await sleep(300);
+  await browser.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: hx - 120, y: hy, button: "left", buttons: 0, clickCount: 1 });
+  await mouse("mouseMoved", hx - 400, hy);
+  await sleep(1600);
+  assert.equal((await open()).label, stillAt, "拖一点停住再松手，纸落回原处");
   // 连着快按再反悔，最后停在该停的地方
   await browser.evaluate(`(() => { const [older, newer] = [...document.querySelectorAll(".notebook-book-stage .notebook-turner button")]; newer.click(); newer.click(); older.click(); })()`);
   await sleep(2400);
@@ -459,56 +471,100 @@ try {
   }
   await calm(false);
 
-  // 7. 手机：一条一张长页，不横向溢出，能往前翻、能看目录
+  // 7. 手机：一屏一页，横着划翻页，索引贴长在本子底边，往下滚还是页脚（2026-12-05 站长定的设计稿 html/notebook-phone-turn）
+  {
   await browser.setViewport(390, 844, 2);
   await browser.goto(`${base}/notebook`, 2500);
-  const phone = () => browser.evaluate(`({ book: document.querySelector(".notebook-book").checkVisibility(), text: document.querySelector(".notebook-leaf").innerText, overflow: document.documentElement.scrollWidth - innerWidth })`);
-  let paper = await phone();
-  assert.ok(!paper.book && paper.overflow <= 0 && paper.text.includes(firstWords(latest)), `手机上是一张长页：${JSON.stringify(paper).slice(0, 160)}`);
-  // 翻页按钮固定在屏幕底部：换页、滚动都不挪地方，不用滚到底才能翻（2026-12-04 站长：按钮总是乱飞）
-  const bar = () => browser.evaluate(`JSON.stringify([...document.querySelectorAll(".notebook-bar button")].map((button) => { const r = button.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); }))`);
-  const barHome = await bar();
-  assert.ok(JSON.parse(barHome).every(([x, y, w, h]) => x >= 0 && x + w <= 390 && y + h <= 844 && w >= 100 && h >= 44), `按钮都在屏幕里、够大：${barHome}`);
-  const spots = [];
-  for (const [name, button] of [["往前翻", 1], ["滚到中间", 0], ["目录", 2], ["往后翻", 3]]) {
-    if (button) await browser.evaluate(`document.querySelector(".notebook-bar button:nth-child(${button})").click()`); // 左下角的 Next 开发标志盖着“往前翻”，真实点击会点到它
-    else await browser.evaluate("scrollTo({ top: 900, behavior: 'instant' })");
-    await sleep(1600);
-    spots.push([name, await bar()]);
-    if (name === "往前翻") assert.ok(!(await phone()).text.includes(firstWords(latest)), "手机上往前翻");
-  }
-  for (const [name, spot] of spots) assert.equal(spot, barHome, `${name}以后按钮还在原处`);
-  // 连着点两下就翻两页，不用等上一张翻完
-  await browser.evaluate(`(() => { const newer = document.querySelector(".notebook-bar button:last-child"); const older = document.querySelector(".notebook-bar button"); while (!newer.disabled) newer.click(); older.click(); older.click(); })()`);
+  await sleep(800);
+  const view = () => browser.evaluate(`(() => {
+    const page = document.querySelector(".notebook-phone-page[data-page]:not([data-motion])");
+    const stage = document.querySelector(".notebook-phone-stage").getBoundingClientRect();
+    const tabs = [...document.querySelectorAll(".notebook-phone-tab")].map((tab) => ({ text: tab.textContent.trim(), hidden: tab.hidden, current: tab.hasAttribute("aria-current"), box: [tab.getBoundingClientRect().top, tab.getBoundingClientRect().bottom].map(Math.round) }));
+    return { book: document.querySelector(".notebook-book").checkVisibility(), index: Number(page.dataset.page), kind: page.dataset.kind, text: page.innerText, page: [page.getBoundingClientRect().top, page.getBoundingClientRect().height].map(Math.round), stage: Math.round(stage.bottom), tabs, flying: document.querySelectorAll(".notebook-phone .notebook-turning").length, overflow: document.documentElement.scrollWidth - innerWidth, scroll: scrollY };
+  })()`);
+  const tab = (n) => browser.evaluate(`document.querySelector(".notebook-phone-tab:nth-child(${n})").click()`); // 左下角的 Next 开发标志盖着左边那张，真实点击会点到它
+  let phone = await view();
+  assert.ok(!phone.book && phone.overflow <= 0 && phone.text.includes(firstWords(latest)), `手机上打开是最新一条的第一页：${JSON.stringify(phone).slice(0, 200)}`);
+  // 一屏一页：纸和底下的索引贴都在第一屏里，索引贴挂在本子底边下面
+  assert.ok(phone.page[0] + phone.page[1] <= 844 && Math.max(...phone.tabs.map((t) => t.box[1])) <= 844 && phone.tabs.every((t) => t.box[0] < phone.stage + 1 && t.box[1] > phone.stage), `纸和索引贴都在第一屏、索引贴从底边伸出来：${JSON.stringify(phone)}`);
+  // 从头翻到尾：每页一样高，贴的图、页脚都不出纸，续页顶上写着“续”
+  await tab(2);
   await sleep(1600);
-  assert.ok(await browser.evaluate(`document.querySelectorAll(".notebook-peel").length === 0 && document.querySelector(".notebook-leaf .notebook-date").textContent`) !== false, "连着点不会留下没翻完的纸");
-  const expected = entries.at(-3);
-  if (expected) assert.ok((await phone()).text.includes(firstWords(expected)), "连着点两下翻两页");
-  else assert.equal(await browser.evaluate(`document.querySelector(".notebook-bar [aria-current]") !== null`), true, "连着点两下翻两页，到了目录");
-  // 滚到最底下，页脚的字不被按钮压住
+  phone = await view();
+  assert.deepEqual([phone.kind, phone.tabs.map((t) => [t.hidden, t.current])], ["contents", [[true, false], [false, true], [false, false]]], "目录页：左边那张藏起来，“目录”那张伸长");
+  assert.match(phone.tabs[2].text, /^\d+\/\d+$/, "目录往后是第一条，索引贴上写着那天的日期");
+  const sizes = new Set();
+  const seen = [];
+  for (let guard = 0; guard < 60; guard++) {
+    phone = await view();
+    sizes.add(phone.page.join());
+    seen.push(phone.kind);
+    const out = await browser.evaluate(`(() => {
+      const page = document.querySelector(".notebook-phone-page[data-page]:not([data-motion])"), box = page.getBoundingClientRect();
+      return [...page.querySelectorAll(".notebook-print, .notebook-foot, .notebook-number, .notebook-phone-run")].filter((el) => { const r = el.getBoundingClientRect(); return r.top < box.top - 1 || r.bottom > box.bottom + 1 || r.left < box.left - 1 || r.right > box.right + 1; }).map((el) => el.className);
+    })()`);
+    assert.deepEqual(out, [], `第 ${phone.index} 页的东西都在纸里`);
+    if (phone.kind === "image") assert.ok(phone.text.includes("·"), `图那页顶上写着是哪天的续页：${phone.text.slice(0, 40)}`);
+    if (phone.tabs[2].hidden) break;
+    await tab(3);
+    await sleep(1300);
+  }
+  assert.equal(sizes.size, 1, `每页一样高：${[...sizes]}`);
+  assert.ok(seen.includes("image") && seen.includes("text"), `翻过字和图：${seen}`);
+  // 点纸不翻页（只用手势和索引贴）
+  const resting = (await view()).index;
+  for (const x of [40, 350]) { await browser.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y: 400, button: "left", clickCount: 1 }); await browser.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y: 400, button: "left", clickCount: 1 }); }
+  await sleep(1200);
+  assert.equal((await view()).index, resting, "点纸的左右两边不翻页");
+  // 连着翻和电脑上一样：连点三下，几张纸接连在空中翻过去，最后停在往前三页
+  await browser.evaluate(`(() => { const older = document.querySelector(".notebook-phone-tab:first-child"); older.click(); older.click(); older.click(); })()`);
+  await sleep(250);
+  const inAir = (await view()).flying;
+  await sleep(2200);
+  phone = await view();
+  assert.ok(inAir >= 2 && phone.index === resting - 3 && phone.flying === 0, `连点三下：空中同时有 ${inAir} 张，停在第 ${phone.index} 页（应为 ${resting - 3}）`);
+  // 横着划：往左划翻到下一页；拖一点停住再松手落回原处；往右划翻回来；连着快划两下翻两页
+  await browser.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  const touch = (type, x, y = 420) => browser.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+  const swipe = async (from, to, { steps = 8, wait = 16, hold = 0 } = {}) => {
+    await touch("touchStart", from);
+    for (let i = 1; i <= steps; i++) { await touch("touchMove", from + ((to - from) * i) / steps); await sleep(wait); }
+    if (hold) await sleep(hold);
+    await touch("touchEnd");
+  };
+  let here = (await view()).index;
+  await touch("touchStart", 330);
+  for (let i = 1; i <= 8; i++) { await touch("touchMove", 330 - i * 25); await sleep(16); }
+  const spine = await browser.evaluate(`(() => { const air = document.querySelector(".notebook-phone .notebook-air"), stage = document.querySelector(".notebook-phone-stage"); return { clip: getComputedStyle(air).clipPath, turning: document.querySelectorAll(".notebook-phone .notebook-turning").length, spine: Math.round(air.getBoundingClientRect().left + air.getBoundingClientRect().width / 2), paper: Math.round(stage.getBoundingClientRect().left + stage.clientLeft) }; })()`);
+  assert.ok(spine.turning === 1 && /50%\)$/.test(spine.clip) && Math.abs(spine.spine - spine.paper) <= 1, `划的时候纸跟着手，翻过书脊的半边裁掉：${JSON.stringify(spine)}`);
+  await touch("touchEnd");
+  await sleep(1300);
+  assert.equal((await view()).index, here + 1, "往左划翻到下一页");
+  here += 1;
+  await swipe(330, 230, { steps: 4, wait: 0, hold: 300 }); // 快快拖 100px（不到半页）再停住：原来停之前的速度还算数，就翻过去了
+  await sleep(1300);
+  assert.equal((await view()).index, here, "拖一点停住再松手，落回原处");
+  await swipe(60, 330, { steps: 8 });
+  await sleep(1300);
+  assert.equal((await view()).index, here - 1, "往右划翻回上一页");
+  here -= 1;
+  await swipe(330, 80, { steps: 5 }); await sleep(60); await swipe(330, 80, { steps: 5 });
+  await sleep(2000);
+  assert.equal((await view()).index, here + 2, "连着快划两下翻两页");
+  // 竖着划不翻页，照常往下滚；滚到底是原来的页脚，在索引贴下面
+  here = (await view()).index;
   await browser.evaluate("scrollTo({ top: 1e6, behavior: 'instant' })");
   await sleep(400);
-  const gap = await browser.evaluate(`(() => { const texts = [...document.querySelectorAll(".site-footer a, .site-footer p, .site-footer small")].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect().bottom); return document.querySelector(".notebook-bar").getBoundingClientRect().top - Math.max(...texts); })()`);
-  assert.ok(gap >= 0, `页脚的字在按钮上面：${gap}`);
+  const foot = await browser.evaluate(`(() => { const footer = document.querySelector(".site-footer").getBoundingClientRect(), tabs = Math.max(...[...document.querySelectorAll(".notebook-phone-tab")].map((t) => t.getBoundingClientRect().bottom)); return { footer: Math.round(footer.top), tabs: Math.round(tabs), seen: footer.top < innerHeight }; })()`);
+  assert.ok(foot.seen && foot.footer >= foot.tabs, `本子下面还是页脚：${JSON.stringify(foot)}`);
+  assert.equal((await view()).index, here, "滚动不翻页");
   await browser.evaluate("scrollTo({ top: 0, behavior: 'instant' })");
-  await browser.evaluate(`document.querySelector('.notebook-bar button:last-child').click()`);
-  await sleep(1600);
-  // 横着划也能翻；翻过去的纸收进书脊，不盖在书脊上再突然消失（2026-12-04 站长截图）
-  await browser.send("Emulation.setTouchEmulationEnabled", { enabled: true });
-  const touch = (type, x) => browser.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: 420 }] });
-  await browser.evaluate("scrollTo({ top: 0, behavior: 'instant' })");
-  await touch("touchStart", 320);
-  for (let i = 1; i <= 14; i++) { await touch("touchMove", 320 - i * 18); await sleep(16); }
-  const spine = await browser.evaluate(`(() => { const peel = document.querySelector(".notebook-peel"); const sheet = document.querySelector(".notebook-leaf"); return { clip: getComputedStyle(peel).clipPath, left: peel.getBoundingClientRect().left, paper: sheet.getBoundingClientRect().left + sheet.clientLeft }; })()`);
-  assert.ok(/ 0(px)?\)$/.test(spine.clip) && Math.abs(spine.left - spine.paper) < 1, `翻动的纸在书脊处裁掉：${JSON.stringify(spine)}`);
-  await touch("touchEnd");
-  await sleep(1500);
-  assert.ok((await phone()).text.includes(firstWords(latest)) && await browser.evaluate(`document.querySelectorAll(".notebook-peel").length`) === 0, "往左划翻到下一条");
   // 触屏上没有悬停：点过的按钮会一直算“悬停着”，所以悬停色只给有鼠标的设备（这里直接让“复制这页的链接”进入悬停状态）
+  while ((await view()).tabs[2].hidden === false && !(await browser.evaluate(`!!document.querySelector(".notebook-phone-page[data-page]:not([data-motion]) .notebook-copy")`))) { await tab(3); await sleep(1300); }
   await browser.send("DOM.enable");
   await browser.send("CSS.enable");
   const { root } = (await browser.send("DOM.getDocument")).result;
-  const copyButton = ".notebook-paper .notebook-copy";
+  const copyButton = ".notebook-phone-page[data-page]:not([data-motion]) .notebook-copy";
   const { nodeId } = (await browser.send("DOM.querySelector", { nodeId: root.nodeId, selector: copyButton })).result;
   const color = () => browser.evaluate(`getComputedStyle(document.querySelector("${copyButton}")).color`);
   const plain = await color();
@@ -517,17 +573,26 @@ try {
   await browser.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
   assert.equal(hovered, plain, "触屏上点过的按钮不留悬停色");
   await browser.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  // 减少动态效果：不演翻纸，直接换页
+  await calm(true);
+  here = (await view()).index;
+  await tab(1);
+  await sleep(150);
+  phone = await view();
+  assert.ok(phone.index === here - 1 && phone.flying === 0, `减少动态效果时直接换页：${here} → ${phone.index}`);
+  await calm(false);
   // 目录页的页头（和封面内侧是同一份）：不超出纸、互不压着，而且不用滚就看得到目录的第一条；只有名字时不留空
-  await browser.evaluate("scrollTo({ top: 0, behavior: 'instant' })");
-  await browser.evaluate(`document.querySelector(".notebook-bar button:nth-child(2)").click()`);
+  await tab(2);
   await sleep(1600);
-  const head = await owner(".notebook-leaf");
-  assert.deepEqual([head.outside, head.overlap, (await phone()).overflow <= 0], [[], [], true], `手机目录页的页头都在纸里、互不压着：${JSON.stringify(head)}`);
-  const firstRow = await browser.evaluate(`(() => { const row = document.querySelector(".notebook-leaf .notebook-contents a").getBoundingClientRect(); return { top: Math.round(row.top), bottom: Math.round(row.bottom), bar: Math.round(document.querySelector(".notebook-bar").getBoundingClientRect().top), scroll: scrollY }; })()`);
-  assert.ok(firstRow.scroll === 0 && firstRow.top > head.bottom && firstRow.bottom <= firstRow.bar, `手机上不用滚就看得到目录第一条：${JSON.stringify(firstRow)}`);
-  await bare(".notebook-leaf");
-  const nameOnly = await owner(".notebook-leaf");
+  const pageRoot = ".notebook-phone-page[data-page]:not([data-motion])";
+  const head = await owner(pageRoot);
+  assert.deepEqual([head.outside, head.overlap, (await view()).overflow <= 0], [[], [], true], `手机目录页的页头都在纸里、互不压着：${JSON.stringify(head)}`);
+  const firstRow = await browser.evaluate(`(() => { const row = document.querySelector("${pageRoot} .notebook-contents a").getBoundingClientRect(); return { top: Math.round(row.top), bottom: Math.round(row.bottom), scroll: scrollY }; })()`);
+  assert.ok(firstRow.scroll === 0 && firstRow.top > head.bottom && firstRow.bottom <= 844, `手机上不用滚就看得到目录第一条：${JSON.stringify(firstRow)}`);
+  await bare(pageRoot);
+  const nameOnly = await owner(pageRoot);
   assert.ok(nameOnly.overlap.length === 0 && nameOnly.height < head.height && nameOnly.height <= 72, `手机上只有名字时页头不留空：${JSON.stringify(nameOnly)}`);
+  }
 
   // 8. 外文页面：中文内容都标了语言
   await browser.setViewport(1920, 991);
@@ -543,7 +608,7 @@ try {
   assert.ok(labels.length > 1 && labels.every(([, fits]) => fits), `英文索引贴的字都在贴纸里：${JSON.stringify(labels)}`);
 
   assert.deepEqual(browser.errors, [], `页面报错：${browser.errors.join("\n")}`);
-  console.log(`PASS 真的小本子：${entries.length} 条，自己翻开、翻页、目录、封面内侧、单条链接、四格不裁边、末页贴第一张图、长文字分页、手机长页、减少动态效果、真实 404`);
+  console.log(`PASS 真的小本子：${entries.length} 条，自己翻开、翻页、目录、封面内侧、单条链接、四格不裁边、末页贴第一张图、长文字分页、手机一屏一页与手势翻页、减少动态效果、真实 404`);
 } finally {
   await browser.close();
 }

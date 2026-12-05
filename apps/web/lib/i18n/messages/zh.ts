@@ -411,6 +411,13 @@ const zh = {
     rss: "用 RSS 订阅这本子",
     older: "往前翻",
     newer: "往后翻",
+    // 手机底下的索引贴：同一条里写“上一页 / 下一页”，跨到另一条时写那天的日期（{to}）
+    prevPage: "上一页",
+    nextPage: "下一页",
+    olderTo: msg<[to: string]>("往前翻：{to}"),
+    newerTo: msg<[to: string]>("往后翻：{to}"),
+    // 手机上一条写不下、接到下一页时，页顶的一行小字
+    continued: msg<[date: string]>("{date} · 续"),
     pages: msg<[from: number, to: number]>("第 {from}–{to} 页"),
     unwritten: "还没写到这儿",
     empty: "还没有公开的记录。",

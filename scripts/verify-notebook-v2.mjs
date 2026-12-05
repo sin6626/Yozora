@@ -151,6 +151,17 @@ assert.equal(notebook.inlinesFirstImage(2, fit(1, 8, { line: 23 })), false, "空
 assert.equal(notebook.inlinesFirstImage(2, fit(1, 8, { line: 24 })), true, "空 10 行、240px");
 assert.equal(notebook.inlinesFirstImage(0, fit(2, 1)), false, "没有图");
 assert.equal(notebook.inlinesFirstImage(3, undefined), false, "没量过");
+// 手机上没有左右两页：一段话配一张图，空处够也贴在字下面；电脑上照旧左文右图
+assert.equal(notebook.inlinesFirstImage(1, fit(1, 4)), false, "电脑：一段话配一张图不贴");
+assert.equal(notebook.inlinesFirstImage(1, fit(1, 4), false), true, "手机：一段话配一张图，空处够就贴");
+assert.equal(notebook.inlinesFirstImage(1, fit(1, 9), false), false, "手机：空处不到半页还是另起一页");
+// 手机一屏一页：目录按量出来的页数排，每条的字写不下接到下一页，图一张一页，贴在字下面的那张不再单独占一页
+const phoneKeys = (...args) => plain(notebook.layoutNotebookPhone(...args).map((page) => `${page.key}${page.kind === "text" && page.image === 0 ? "+0" : ""}`));
+assert.deepEqual(
+  phoneKeys([{ id: "a", images: [1, 2] }, { id: "b", images: [1] }, { id: "c", images: [] }], { [notebook.NOTEBOOK_PHONE_CONTENTS]: fit(2, 3), a: fit(2, 3), b: fit(1, 4), c: fit(1, 12) }),
+  ["contents:0", "contents:1", "text:a:0", "text:a:1+0", "image:a:1", "text:b:0+0", "text:c:0"],
+);
+assert.deepEqual(phoneKeys([{ id: "a", images: [1] }], {}), ["contents:0", "text:a:0", "image:a:0"], "还没量（服务端）：目录一页，字一页，图一页");
 // 贴过图以后左右页还是成对的：每条有图的仍从左页开始，总页数是偶数
 const mixed = notebook.layoutNotebook(
   [{ id: "a", images: fourImages }, { id: "b", images: [1] }, { id: "c", images: [] }, { id: "d", images: fourImages }],
