@@ -1,8 +1,8 @@
-# Yozora × `@suzuri/editor@0.1.0`（`Suzuri@3c87591`）隔离克隆库演练报告（Human Gate #1，第二轮）
+# Yozora × `@suzuri/editor@0.1.0`（`Suzuri@e72000b`）隔离克隆库演练报告（Human Gate #1，第二轮）
 
-- **日期**：2026-12-03
-- **分支**：`main`，包 `vendor/suzuri-editor-0.1.0-3c87591.tgz`（自 `921d360` → `3d0cc8e` → `c03735c` 升级至 `3c87591`，三个应用的 schema fingerprint 保持 `fnv1a64:75d7419e75152a18`）
-- **样式与高亮更新（`3d0cc8e` → `c03735c` → `3c87591`）**：Human Gate #1 放行后，Suzuri 列表间距调优合入 `Suzuri/main@3d0cc8e`（`--suzuri-list-gap` 从 `0.375em` 调至 `0.625em`，引用/提示框/表格/脚注内为 `0.375em`；嵌套列表后接顶级列表项或正文段保留完整 `--suzuri-paragraph-gap` 段距，编辑端与静态读端共用同一条规则），于 `Suzuri/main@c03735c` 补齐 Vue / Svelte / Astro 代码块高亮（零新增依赖），再于 `Suzuri/main@3c87591` 修复标签内高亮 token 颜色并补充暗色代码块滚动条样式，已重新打包并复跑全套门禁。
+- **日期**：2026-12-03（包已于 2026-12-06 升至 `e72000b`）
+- **分支**：`main`，包 `vendor/suzuri-editor-0.1.0-e72000b.tgz`（自 `921d360` → `3d0cc8e` → `c03735c` → `3c87591` 升级至 `e72000b`，三个应用的 schema fingerprint 保持 `fnv1a64:75d7419e75152a18`）
+- **样式、高亮与交互更新（`3d0cc8e` → `c03735c` → `3c87591` → `e72000b`）**：Human Gate #1 放行后，Suzuri 列表间距调优合入 `Suzuri/main@3d0cc8e`（`--suzuri-list-gap` 从 `0.375em` 调至 `0.625em`，引用/提示框/表格/脚注内为 `0.375em`；嵌套列表后接顶级列表项或正文段保留完整 `--suzuri-paragraph-gap` 段距，编辑端与静态读端共用同一条规则），于 `Suzuri/main@c03735c` 补齐 Vue / Svelte / Astro 代码块高亮（零新增依赖），于 `Suzuri/main@3c87591` 修复标签内高亮 token 颜色并补充暗色代码块滚动条样式，再于 `Suzuri/main@e72000b` 合并 Wave 1/2 交互与样式修复（安全聚焦与冷点击防跳顶、卡片固定工具栏单行收敛、可滚动 `DialogBody` 弹窗、媒体嵌卡选中与工具栏外链打开、脚注单击预览、外链图标与尾部箭头防断行粘连、表格拖拽手柄上移），已重新打包并复跑全套门禁。
 - **边界**：没合并 `main`，没碰生产，没写日常库。
 - 截图、样式对比和问题清单在 `/Users/sin/.orca/bots/x/scratch/yozora-track2-verify/report.md`，机审凭据在 `/Users/sin/.orca/bots/x/scratch/yozora-phase5-rehearsal/`。
 
