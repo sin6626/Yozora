@@ -809,3 +809,16 @@ ln -sfn $W/releases/782837b $W/current && docker rename yozora-web-pre-91774a7 y
 - 没验到的：无头浏览器模拟不了地址栏收放（dvh、svh、lvh 是同一个数），真机上“往下滑时地址栏收起”这一下要站长自己看。iOS 模拟器（Safari，地址栏显示时）静止排版正确。
 - 回滚：`W=/root/mx-space/yozora-web; ln -sfn $W/releases/5ec95ef $W/current && $W/rebuild-notebook.sh`（脚本会停掉现在的容器、按 `current` 重建并自检），确认后 `docker rm yozora-web-pre-notebook`。
 - 没动：停着的旧容器 `yozora-web-pre-5ec95ef`、`yozora-web-pre-d1fe434` 和旧版本目录 `3da66af`、`6148bc4`、`d1fe434`（磁盘 78%，剩 6.5G），留给站长清。
+
+## 2026-12-06 已做：手机上翻页时底下那页的胶带不再画在纸上面（8a15c9f）
+
+站长发来真机录屏（上一版 389726c）：第 9 页的字还盖着，第 10 页漫画的胶带已经压在字上，往回翻一样。任务里已授权“修好后直接推送并只热更前台”。只换前台，Core、后台、数据、`web.env` 都没动；没有新的界面文字，不用推 i18n 原文。
+
+- 根因与修法见 AGENTS.md 同日条目：胶带的 `z-index: 1` 没圈在自己那页里，手机上排到了空中那张纸前面；书页加 `isolation: isolate`。提交 `7a01ba0`（先红的回归测试）、`8a15c9f`（修复）。
+- 构建：`node scripts/deploy/build-web.mjs . <输出.tgz>`，第一次又停在 Next 的安全升级提示上，重跑通过。包里 `3k-btstjbla37.css` 有 `.notebook-page,.notebook-phone-page{--ring:var(--book-pen);isolation:isolate}`。
+- 上传：`rsync -rlc -z --partial --exclude='*@img+sharp-*' --copy-dest=releases/389726c apps/web/.next/standalone/ …/releases/8a15c9f/`，传了 578 个文件约 44MB，`-n` 复核 0 处差异，`server.js` SHA-256 `f71b8c92…` 与本机一致。本机的 `.tgz` 传完就删了。
+- 切换：`current` 指到 `releases/8a15c9f` 后跑 `/root/mx-space/yozora-web/rebuild-notebook.sh`（nohup，外面包了一层：失败就把 `current` 指回 389726c），自检通过，容器在 `bridge` 与 `core_mx-space` 上，约 183MB / 400MB。切换前的容器参数、`current` 和日志在 `/root/backups/yozora-8a15c9f/`。
+- 验证（公网）：首页、文章、手记、小本子三种语言、小本子 RSS 都是 200，不存在的条目 404，`data-dpl-id="8a15c9f"`，线上样式表里有上面那条规则。无头浏览器对 `https://sin6626.me` 跑 notebook.mjs 的 7c 那段通过（手机 390×844 往后、往回各拖到一半，摊开的本子往后拖一点：藏掉底下那页的胶带，纸盖着的那一块不变）。按站长手机的分页（368×716，第 9 页是字、第 10 页是漫画 1/4）在线上截了翻到 10% / 30% / 50% / 75% 的图，往后 10%、30% 和往回 75% 时胶带整条在纸下面，藏掉它前后 0 处变化。
+- 容器日志里的 `TimeoutError`（6 分钟 9 次）和 `EACCES mkdir .next/server/route-cache` 是老问题（见 5ec95ef 那条），这次没处理。
+- 回滚（旧容器还在，直接换回去）：`W=/root/mx-space/yozora-web; docker stop yozora-web && docker rename yozora-web yozora-web-8a15c9f-stopped && ln -sfn $W/releases/389726c $W/current && docker rename yozora-web-pre-notebook yozora-web && docker start yozora-web`。
+- 没动：停着的回滚容器 `yozora-web-pre-notebook`（389726c）。**下次跑 `rebuild-notebook.sh` 之前要先 `docker rm yozora-web-pre-notebook`**，脚本见到它会拒绝执行。另有停着的旧容器 `yozora-web-pre-5ec95ef`、`yozora-web-pre-d1fe434` 和旧版本目录 `3da66af`、`6148bc4`、`d1fe434`、`5ec95ef`（磁盘 78%，剩 6.3G），留给站长清。本机 `.local/deploy/` 里还有以前留下的 18 个 `.tgz`（共 1.3G），也留给站长清。
