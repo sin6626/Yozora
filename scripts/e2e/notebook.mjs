@@ -697,6 +697,79 @@ try {
   const short = await browser.evaluate(`(() => { const stage = document.querySelector(".notebook-phone-stage").getBoundingClientRect(), tabs = [...document.querySelectorAll(".notebook-phone-tab")].map((t) => Math.round(t.getBoundingClientRect().top)); return { stage: Math.round(stage.bottom), tabs, screen: innerHeight }; })()`);
   assert.ok(short.stage > short.screen && short.tabs.every((top) => top >= short.stage - 6), `屏幕放不下一整本时索引贴不盖在纸上：${JSON.stringify(short)}`);
 
+  // 7c. 翻页时，底下那页的胶带不画到空中那张纸上面（2026-12-06 站长真机录屏：第 9 页的字还盖在上面，第 10 页漫画的胶带已经压在字上；
+  //     往回翻也一样）。胶带的 z-index 原来没圈在自己那页里：手机上书页和空中的纸是平着叠的，谁在上面只看 z-index，它就排到了后画的纸前面。
+  //     量法：纸拖到一半停住，把底下那页的胶带藏掉，纸盖着的那一块不该跟着变。摊开的本子按远近分上下，本来不透，一并守住。
+  //     纸弯着的地方条和条之间有一像素宽、很淡的缝（抗锯齿），底下的东西会透出一点，这不算：胶带真画在上面时那一块有一半以上的颜色都变了
+  {
+  const pixels = async (clip) => sharp(Buffer.from((await browser.send("Page.captureScreenshot", { format: "png", clip: { ...clip, scale: 1 } })).result.data, "base64")).raw().toBuffer();
+  // under：底下那页贴的图。返回空中有几张纸、图读好没有、胶带是不是整条在纸下面、藏掉胶带前后那一块有百分之几的颜色变了
+  const through = async (under) => {
+    const held = await browser.evaluate(`(() => {
+      const print = document.querySelector(${JSON.stringify(under)}), box = print.getBoundingClientRect(), tape = getComputedStyle(print, "::before"), img = print.querySelector("img");
+      const strips = [...document.querySelectorAll(".notebook-strip")].filter((strip) => strip.checkVisibility()).map((strip) => strip.getBoundingClientRect());
+      const clip = { x: Math.round(box.x + parseFloat(tape.left)), y: Math.round(box.y + parseFloat(tape.top)), width: Math.round(parseFloat(tape.width)), height: Math.round(parseFloat(tape.height)) };
+      return { clip, flying: document.querySelectorAll(".notebook-turning").length, ready: img.complete && img.naturalWidth > 0 && getComputedStyle(print).opacity === "1" && print.checkVisibility({ visibilityProperty: true }), covered: Math.min(...strips.map((r) => r.left)) < clip.x - 8 && Math.max(...strips.map((r) => r.right)) > clip.x + clip.width + 8 };
+    })()`);
+    const seen = await pixels(held.clip);
+    await browser.evaluate(`document.head.append(Object.assign(document.createElement("style"), { id: "no-tape", textContent: ${JSON.stringify(`${under}::before { visibility: hidden }`)} }))`);
+    const without = await pixels(held.clip);
+    await browser.evaluate(`document.getElementById("no-tape").remove()`);
+    return { flying: held.flying, ready: held.ready, covered: held.covered, changed: Math.round((1000 * seen.reduce((count, value, i) => count + (Math.abs(value - without[i]) > 8 ? 1 : 0), 0)) / seen.length) / 10 };
+  };
+  const hidden = (state) => state.flying === 1 && state.ready && state.covered && state.changed < 2;
+
+  // 手机：停在贴着图那页的前一页，往后拖一点（前一页还盖着它）；翻过去再往回拖（前一页从书脊出来盖住它）
+  await browser.setViewport(390, 844, 2);
+  await browser.goto(`${base}/notebook?id=${comic.id}`, 2500);
+  await sleep(800);
+  const at = () => browser.evaluate(`Number(document.querySelector(".notebook-phone-page[data-page]:not([data-motion])").dataset.page)`);
+  const next = () => browser.evaluate(`document.querySelector(".notebook-phone-tab:nth-child(3)").click()`);
+  const taped = await browser.evaluate(`Math.min(...[...document.querySelectorAll(".notebook-phone-stage > .notebook-phone-page[data-page]")].filter((page) => Number(page.dataset.page) > ${await at()} && page.querySelector(".notebook-print")).map((page) => Number(page.dataset.page)))`);
+  const phonePrint = `.notebook-phone-stage > .notebook-phone-page[data-page="${taped}"] .notebook-print`;
+  while ((await at()) < taped - 1) { await next(); await sleep(1300); }
+  await browser.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  const touch = (type, x) => browser.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: 620 }] });
+  const drag = async (from, to) => {
+    await touch("touchStart", from);
+    for (let i = 1; i <= 8; i++) { await touch("touchMove", from + ((to - from) * i) / 8); await sleep(16); }
+    await sleep(200);
+  };
+  await drag(330, 290);
+  let leaf = await through(phonePrint);
+  assert.ok(hidden(leaf), `手机往后翻：第 ${taped - 1} 页还盖着，第 ${taped} 页的胶带不透上来：${JSON.stringify(leaf)}`);
+  await touch("touchEnd");
+  await sleep(1300);
+  await next();
+  await sleep(1300);
+  await drag(60, 330);
+  leaf = await through(phonePrint);
+  assert.ok(hidden(leaf), `手机往回翻：第 ${taped - 1} 页盖回来，第 ${taped} 页的胶带不透上来：${JSON.stringify(leaf)}`);
+  await touch("touchEnd");
+  await sleep(1300);
+  await browser.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+
+  // 摊开的本子：翻到下一面右页贴着图的那一面，捏住右页边往里拖一点
+  await browser.setViewport(1920, 991);
+  await browser.goto(`${base}/notebook?id=${comic.id}`, 4500);
+  const bookPrint = () => browser.evaluate(`(() => { const left = document.querySelector(".notebook-scene > .notebook-page[data-side=left]:not([data-motion])"), under = '.notebook-scene > .notebook-page[data-page="' + (Number(left.dataset.page) + 3) + '"] .notebook-print'; return document.querySelector(under) ? under : null; })()`);
+  let under = await bookPrint();
+  for (let i = 0; i < 6 && !under; i++) { await key("ArrowRight"); await sleep(1600); under = await bookPrint(); }
+  assert.ok(under, "摊开的本子里有一面，它下一面的右页贴着图");
+  const [px, py] = await browser.evaluate(`(() => { const r = document.querySelector('.notebook-grip[data-side="right"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height * 0.8]; })()`);
+  const pointer = (type, x, down) => browser.send("Input.dispatchMouseEvent", { type, x, y: py, button: down ? "left" : "none", buttons: down ? 1 : 0, clickCount: 1 });
+  await pointer("mouseMoved", px);
+  await sleep(700);
+  await pointer("mousePressed", px, true);
+  for (let i = 1; i <= 8; i++) { await pointer("mouseMoved", px - i * 15, true); await sleep(16); }
+  await sleep(250);
+  leaf = await through(under);
+  assert.ok(hidden(leaf), `摊开的本子往后翻：右页还盖着，下一面右页的胶带不透上来：${JSON.stringify(leaf)}`);
+  await browser.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: px - 120, y: py, button: "left", buttons: 0, clickCount: 1 });
+  await pointer("mouseMoved", px - 500);
+  await sleep(1600);
+  }
+
   // 8. 外文页面：中文内容都标了语言
   await browser.setViewport(1920, 991);
   await browser.goto(`${base}/en/notebook`, 4000);
