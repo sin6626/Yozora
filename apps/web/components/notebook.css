@@ -56,6 +56,14 @@
   --ring: var(--book-pen);
 }
 
+/* 一页就是一张纸：纸上的东西谁压着谁，只在这张纸里排，z-index 不出这一页。
+   手机上书页和空中的纸是平着叠的（不分远近），不圈住的话胶带的 z-index: 1 会排到后画的那张纸前面：
+   上一页还盖着，下一页的胶带已经压在它的字上（2026-12-06 站长真机录屏）。空中那张纸是从页面抄的，也一样圈住，胶带不会跑到纸的明暗上面 */
+.notebook-page,
+.notebook-phone-page {
+  isolation: isolate;
+}
+
 /* 书页、封面和翻动的纸在同一个立体空间里，谁高谁盖住谁 */
 .notebook-scene {
   position: absolute;
