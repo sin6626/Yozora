@@ -1,3 +1,4 @@
+import { createEnvelope } from '@suzuri/editor/schema'
 import { APP_INTERCEPTOR } from '@nestjs/core'
 import { createE2EApp } from 'test/helper/create-e2e-app'
 import { authPassHeader } from 'test/mock/guard/auth.guard'
@@ -115,51 +116,50 @@ describe('Post ContentFormat (e2e)', async () => {
     expect(json.content_format).toBe('markdown')
   })
 
-  it('creates lexical post with auto-generated text', async () => {
+  it('creates plate post with auto-generated text', async () => {
+    const plateContent = JSON.stringify(
+      createEnvelope({
+        children: [
+          { type: 'heading', level: 1, children: [{ text: 'Hello Plate' }] },
+          {
+            type: 'paragraph',
+            children: [{ text: 'This is paragraph text.' }],
+          },
+        ],
+      }),
+    )
+
+    const res = await proxy.app.inject({
+      method: 'POST',
+      url: `${apiRoutePrefix}/posts`,
+      headers: authPassHeader,
+      payload: {
+        title: 'Plate Post',
+        text: '',
+        slug: 'plate-post',
+        categoryId,
+        contentFormat: ContentFormat.Plate,
+        content: plateContent,
+      },
+    })
+
+    expect(res.statusCode).toBe(201)
+    const json = res.json()
+    expect(json.content_format).toBe('plate')
+    expect(json.text).toContain('Hello Plate')
+    expect(json.text).toContain('This is paragraph text.')
+  })
+
+  it('rejects creating a legacy lexical post with 400', async () => {
     const lexicalContent = JSON.stringify({
       root: {
         children: [
           {
-            children: [
-              {
-                detail: 0,
-                format: 0,
-                mode: 'normal',
-                style: '',
-                text: 'Hello Lexical',
-                type: 'text',
-                version: 1,
-              },
-            ],
-            direction: 'ltr',
-            format: '',
-            indent: 0,
-            type: 'heading',
-            version: 1,
-            tag: 'h1',
-          },
-          {
-            children: [
-              {
-                detail: 0,
-                format: 0,
-                mode: 'normal',
-                style: '',
-                text: 'This is paragraph text.',
-                type: 'text',
-                version: 1,
-              },
-            ],
-            direction: 'ltr',
-            format: '',
-            indent: 0,
+            children: [{ text: 'Hello Lexical', type: 'text', version: 1 }],
             type: 'paragraph',
             version: 1,
           },
         ],
-        direction: 'ltr',
-        format: '',
-        indent: 0,
         type: 'root',
         version: 1,
       },
@@ -179,19 +179,6 @@ describe('Post ContentFormat (e2e)', async () => {
       },
     })
 
-    expect(res.statusCode).toBe(201)
-    const json = res.json()
-    expect(json.content_format).toBe('lexical')
-    const parsed = JSON.parse(json.content)
-    expect(parsed.root.children).toHaveLength(2)
-    expect(parsed.root.children[0].$.blockId).toMatch(/^[\w-]{8}$/)
-    expect(parsed.root.children[1].$.blockId).toMatch(/^[\w-]{8}$/)
-    expect(parsed.root.children[0].children[0].text).toBe('Hello Lexical')
-    expect(parsed.root.children[1].children[0].text).toBe(
-      'This is paragraph text.',
-    )
-    // text should be auto-generated from lexical content
-    expect(json.text).toContain('Hello Lexical')
-    expect(json.text).toContain('This is paragraph text.')
+    expect(res.statusCode).toBe(400)
   })
 })

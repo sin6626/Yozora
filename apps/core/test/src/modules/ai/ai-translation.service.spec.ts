@@ -13,14 +13,12 @@ import { AITranslationModel } from '~/modules/ai/ai-translation/ai-translation.m
 import { AiTranslationService } from '~/modules/ai/ai-translation/ai-translation.service'
 import { TranslationConsistencyService } from '~/modules/ai/ai-translation/translation-consistency.service'
 import {
-  LEXICAL_TRANSLATION_STRATEGY,
   MARKDOWN_TRANSLATION_STRATEGY,
   PLATE_TRANSLATION_STRATEGY,
 } from '~/modules/ai/ai-translation/translation-strategy.interface'
 import { ConfigsService } from '~/modules/configs/configs.service'
 import { DatabaseService } from '~/processors/database/database.service'
 import { EventManagerService } from '~/processors/helper/helper.event.service'
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
 import { TaskQueueProcessor } from '~/processors/task-queue'
 import { ContentFormat } from '~/shared/types/content-format.type'
 import { getModelToken } from '~/transformers/model.transformer'
@@ -106,7 +104,6 @@ describe('AiTranslationService', () => {
       createTranslationTask: vi.fn(),
     }
 
-    const mockLexicalStrategy = { translate: vi.fn() }
     const mockMarkdownStrategy = { translate: vi.fn() }
     mockPlateStrategy = { translate: vi.fn() }
     mockTranslationConsistencyService = {
@@ -138,35 +135,10 @@ describe('AiTranslationService', () => {
         { provide: AiInFlightService, useValue: mockAiInFlightService },
         { provide: EventManagerService, useValue: mockEventManager },
         { provide: TaskQueueProcessor, useValue: mockTaskProcessor },
-        {
-          provide: LexicalService,
-          useValue: {
-            lexicalToMarkdown: vi.fn().mockReturnValue(''),
-            extractRootBlocks: vi.fn((content: string) => {
-              try {
-                const parsed = JSON.parse(content)
-                const children = parsed?.root?.children ?? []
-                return children.map((child: any, index: number) => ({
-                  id: child?.$?.blockId ?? '',
-                  type: child?.type ?? 'unknown',
-                  text: '',
-                  fingerprint: `fp_${index}`,
-                  index,
-                }))
-              } catch {
-                return []
-              }
-            }),
-          },
-        },
         { provide: AiTaskService, useValue: mockAiTaskService },
         {
           provide: TranslationConsistencyService,
           useValue: mockTranslationConsistencyService,
-        },
-        {
-          provide: LEXICAL_TRANSLATION_STRATEGY,
-          useValue: mockLexicalStrategy,
         },
         {
           provide: MARKDOWN_TRANSLATION_STRATEGY,
@@ -605,48 +577,6 @@ describe('AiTranslationService', () => {
       await expect(
         (service as any).resolveArticleForTranslation('article-1'),
       ).rejects.toThrow()
-    })
-  })
-
-  describe('buildSourceSnapshots', () => {
-    it('should return undefined for non-lexical content', () => {
-      const content = { title: 'test', text: 'text' }
-      const result = (service as any).buildSourceSnapshots(content)
-      expect(result).toBeUndefined()
-    })
-
-    it('should extract block snapshots for lexical content', () => {
-      const editorState = JSON.stringify({
-        root: {
-          children: [
-            {
-              type: 'paragraph',
-              children: [{ type: 'text', text: 'Hello' }],
-              $: { blockId: 'a1' },
-            },
-            {
-              type: 'heading',
-              children: [{ type: 'text', text: 'Title' }],
-              $: { blockId: 'b2' },
-            },
-          ],
-          type: 'root',
-        },
-      })
-      const content = {
-        title: 'test',
-        text: 'text',
-        contentFormat: 'lexical',
-        content: editorState,
-      }
-      const result = (service as any).buildSourceSnapshots(content)
-      expect(result).toHaveLength(2)
-      expect(result[0].id).toBe('a1')
-      expect(result[0].type).toBe('paragraph')
-      expect(result[0].index).toBe(0)
-      expect(result[1].id).toBe('b2')
-      expect(result[1].index).toBe(1)
-      expect(typeof result[0].fingerprint).toBe('string')
     })
   })
 
@@ -1383,6 +1313,22 @@ describe('AiTranslationService', () => {
           content: JSON.stringify(broken),
         }),
       ).rejects.toThrow(/Invalid Plate content/)
+      expect(doc.save).not.toHaveBeenCalled()
+    })
+
+    it('rejects rich content updates on non-Plate translations with 400', async () => {
+      const doc = {
+        ...mockTranslation,
+        contentFormat: ContentFormat.Lexical,
+        save: vi.fn(),
+      }
+      mockTranslationModel.findById.mockResolvedValue(doc)
+
+      await expect(
+        service.updateTranslation('trans-1', {
+          content: '{"root":{"children":[]}}',
+        }),
+      ).rejects.toThrow(/Only Plate translations/i)
       expect(doc.save).not.toHaveBeenCalled()
     })
 

@@ -654,252 +654,6 @@ describe('DraftService with FileReference integration', () => {
     })
   })
 
-  describe('Lexical contentFormat history', () => {
-    const makeState = (texts: string[]) => ({
-      root: {
-        type: 'root',
-        version: 1,
-        children: texts.map((text, index) => ({
-          type: 'paragraph',
-          version: 1,
-          $: { blockId: `block-${index}` },
-          children: [{ type: 'text', version: 1, text }],
-        })),
-      },
-    })
-    const makeLexical = (text: string) => JSON.stringify(makeState([text]))
-
-    it('autosaves while a freshly inserted link still has its https:// placeholder', async () => {
-      const state = makeState(['see '])
-      state.root.children[0].children.push({
-        type: 'link',
-        version: 1,
-        url: 'https://',
-        children: [{ type: 'text', version: 1, text: 'docs' }],
-      } as any)
-      const content = JSON.stringify(state)
-      mockDrafts.push({
-        _id: 'linkdraft1',
-        id: 'linkdraft1',
-        refType: DraftRefType.Post,
-        title: 'Link',
-        text: 'see',
-        contentFormat: ContentFormat.Lexical,
-        content: makeLexical('see'),
-        version: 1,
-        history: [],
-        updated: new Date(),
-        created: new Date(),
-      })
-
-      await draftService.update('linkdraft1', { content })
-
-      const saved = mockDrafts.find((d) => d.id === 'linkdraft1')
-      expect(JSON.parse(saved.content).root.children[0].children[1].url).toBe('https://')
-      expect(saved.text).toBe('see')
-    })
-
-    it('should store first Lexical version as full snapshot with content', async () => {
-      const content1 = makeLexical('Hello')
-      const draft = {
-        _id: 'lexdraft1',
-        id: 'lexdraft1',
-        refType: DraftRefType.Post,
-        title: 'Lexical v1',
-        text: '',
-        contentFormat: ContentFormat.Lexical,
-        content: content1,
-        version: 1,
-        history: [],
-        updated: new Date(),
-        created: new Date(),
-      }
-      mockDrafts.push(draft)
-
-      const content2 = makeLexical('Hello World')
-      await draftService.update('lexdraft1', { content: content2 })
-
-      const updatedDraft = mockDrafts.find((d) => d.id === 'lexdraft1')
-      expect(updatedDraft.history).toHaveLength(1)
-      expect(updatedDraft.history[0].isFullSnapshot).toBe(true)
-      expect(updatedDraft.history[0].content).toBe(content1)
-      expect(updatedDraft.history[0].contentFormat).toBe(ContentFormat.Lexical)
-    })
-
-    it('should store incremental diff for Lexical intermediate versions', async () => {
-      const baseObj = makeState(
-        Array.from({ length: 20 }, (_, i) => `Paragraph ${i}`),
-      )
-      const base = JSON.stringify(baseObj)
-
-      const updatedObj = structuredClone(baseObj)
-      updatedObj.root.children[0].children[0].text = 'Modified Paragraph 0'
-      const updated = JSON.stringify(updatedObj)
-
-      const draft = {
-        _id: 'lexdraft2',
-        id: 'lexdraft2',
-        refType: DraftRefType.Post,
-        title: 'Lexical v2',
-        text: '',
-        contentFormat: ContentFormat.Lexical,
-        content: updated,
-        version: 2,
-        history: [
-          {
-            version: 1,
-            title: 'Lexical v1',
-            content: base,
-            contentFormat: ContentFormat.Lexical,
-            savedAt: new Date(),
-            isFullSnapshot: true,
-          },
-        ],
-        updated: new Date(),
-        created: new Date(),
-      }
-      mockDrafts.push(draft)
-
-      const nextObj = structuredClone(updatedObj)
-      nextObj.root.children[1].children[0].text = 'Modified Paragraph 1'
-      await draftService.update('lexdraft2', {
-        content: JSON.stringify(nextObj),
-      })
-
-      const updatedDraft = mockDrafts.find((d) => d.id === 'lexdraft2')
-      expect(updatedDraft.history).toHaveLength(2)
-      expect(updatedDraft.history[0].isFullSnapshot).toBe(false)
-    })
-
-    it('should restore Lexical version from history', async () => {
-      const content1 = makeLexical('Version 1')
-      const content2 = makeLexical('Version 2')
-      const content3 = makeLexical('Version 3')
-
-      const draft = {
-        _id: 'lexdraft3',
-        id: 'lexdraft3',
-        refType: DraftRefType.Post,
-        title: 'Lexical v3',
-        text: '',
-        contentFormat: ContentFormat.Lexical,
-        content: content3,
-        version: 3,
-        history: [
-          {
-            version: 2,
-            title: 'Lexical v2',
-            content: content2,
-            contentFormat: ContentFormat.Lexical,
-            savedAt: new Date(),
-            isFullSnapshot: true,
-          },
-          {
-            version: 1,
-            title: 'Lexical v1',
-            content: content1,
-            contentFormat: ContentFormat.Lexical,
-            savedAt: new Date(),
-            isFullSnapshot: true,
-          },
-        ],
-        updated: new Date(),
-        created: new Date(),
-      }
-      mockDrafts.push(draft)
-
-      const restored = await draftService.restoreVersion('lexdraft3', 1)
-      expect(restored.content).toBe(content1)
-      expect(restored.title).toBe('Lexical v1')
-    })
-
-    it('should store full Lexical snapshot at interval boundary', async () => {
-      const content6 = makeLexical('Version 6')
-      const draft = {
-        _id: 'lexdraft4',
-        id: 'lexdraft4',
-        refType: DraftRefType.Post,
-        title: 'Lexical v6',
-        text: '',
-        contentFormat: ContentFormat.Lexical,
-        content: content6,
-        version: 6,
-        history: [
-          {
-            version: 5,
-            title: 'v5',
-            content: makeLexical('Version 5'),
-            contentFormat: ContentFormat.Lexical,
-            savedAt: new Date(),
-            isFullSnapshot: false,
-          },
-          {
-            version: 1,
-            title: 'v1',
-            content: makeLexical('Version 1'),
-            contentFormat: ContentFormat.Lexical,
-            savedAt: new Date(),
-            isFullSnapshot: true,
-          },
-        ],
-        updated: new Date(),
-        created: new Date(),
-      }
-      mockDrafts.push(draft)
-
-      await draftService.update('lexdraft4', {
-        content: makeLexical('Version 7'),
-      })
-
-      const updatedDraft = mockDrafts.find((d) => d.id === 'lexdraft4')
-      expect(updatedDraft.history).toHaveLength(3)
-      expect(updatedDraft.history[0].isFullSnapshot).toBe(true)
-      expect(updatedDraft.history[0].content).toBe(content6)
-    })
-
-    it('should trim Lexical history and materialize entries', async () => {
-      const content1 = makeLexical('Same content')
-      const draft = {
-        _id: 'lexdraft5',
-        id: 'lexdraft5',
-        refType: DraftRefType.Post,
-        title: 'Lexical v150',
-        text: '',
-        contentFormat: ContentFormat.Lexical,
-        content: content1,
-        version: 151,
-        history: [] as any[],
-        updated: new Date(),
-        created: new Date(),
-      }
-
-      const now = Date.now()
-      for (let i = 150; i >= 1; i -= 1) {
-        const isFullSnapshot = i === 1
-        draft.history.push({
-          version: i,
-          title: `Lexical v${i}`,
-          content: isFullSnapshot ? content1 : undefined,
-          contentFormat: ContentFormat.Lexical,
-          savedAt: new Date(now - i * 1000),
-          isFullSnapshot,
-          ...(isFullSnapshot ? {} : { refVersion: 1 }),
-        })
-      }
-
-      mockDrafts.push(draft)
-
-      await draftService.update('lexdraft5', { title: 'Lexical v152' })
-
-      const updatedDraft = mockDrafts.find((d) => d.id === 'lexdraft5')
-      expect(updatedDraft.history.length).toBeLessThanOrEqual(100)
-      expect(updatedDraft.history.some((h: any) => h.version === 1)).toBe(false)
-      expect(updatedDraft.history[0].isFullSnapshot).toBe(true)
-      expect(updatedDraft.history[0].refVersion).toBeUndefined()
-      expect(updatedDraft.history[0].content).toBe(content1)
-    })
-  })
-
   describe('Plate contentFormat history', () => {
     const makePlate = (text: string, url?: string) =>
       JSON.stringify(
@@ -1237,6 +991,23 @@ describe('DraftService with FileReference integration', () => {
       )
       expect(capturedUrls).toContain(fullImg)
       expect(capturedUrls).toContain(deltaImg)
+
+      // Restoring a legacy Lexical history entry must fail with 400 and leave draft + history untouched
+      const snapshotBeforeRestore = structuredClone({
+        version: saved.version,
+        contentFormat: saved.contentFormat,
+        content: saved.content,
+        history: saved.history,
+      })
+      await expect(
+        draftService.restoreVersion('plate-with-legacy', 98),
+      ).rejects.toThrow(/read-only legacy data/i)
+      expect({
+        version: saved.version,
+        contentFormat: saved.contentFormat,
+        content: saved.content,
+        history: saved.history,
+      }).toEqual(snapshotBeforeRestore)
     })
 
     it('upgrades a Lexical draft to Plate without 400 when tail history entries reference a pruned baseVersion (Hot 100 scenario)', async () => {

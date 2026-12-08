@@ -7,16 +7,13 @@ export default defineConfig({
   test: {
     include: [
       'test/editor/content-contract.spec.ts',
-      'test/editor/live-photo.spec.ts',
       'test/editor/live-photo-formats.spec.ts',
-      'test/editor/lexical-projection.spec.ts',
-      'test/editor/legacy-quote.spec.ts',
       'test/editor/suzuri-spike.spec.ts',
       'test/editor/plate-content.spec.ts',
       'test/editor/plate-guest-sanitization.spec.ts',
       'test/editor/manual-translation-source.spec.ts',
+      'test/src/utils/content.util.spec.ts',
       'test/src/modules/ai/plate-translation.strategy.spec.ts',
-      'test/src/processors/helper/helper.lexical.service.spec.ts',
       'test/src/modules/draft/draft.service.spec.ts',
       'test/src/modules/post/post.service.spec.ts',
       'test/src/modules/file/file-reference.service.spec.ts',

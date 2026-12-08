@@ -1,5 +1,6 @@
 import 'reflect-metadata'
 
+import { createEnvelope } from '@suzuri/editor/schema'
 import { BadRequestException } from '@nestjs/common'
 import { FastifyAdapter } from '@nestjs/platform-fastify'
 import type { TestingModule } from '@nestjs/testing'
@@ -34,27 +35,56 @@ import { LexicalService } from '~/processors/helper/helper.lexical.service'
 import { ContentFormat } from '~/shared/types/content-format.type'
 import { getModelToken } from '~/transformers/model.transformer'
 import { extractImagesFromContent } from '~/utils/content.util'
+import { projectPlateContent } from '~/utils/plate-content.util'
 
-import {
-  fixtures,
-  legacyMarkdown,
-} from '../../../../../../test/editor/fixtures.mjs'
+const projection = new LexicalService()
+const legacyMarkdown = '# Legacy Markdown\n\nBody paragraph.'
+const plateEmpty = JSON.stringify(
+  createEnvelope({
+    children: [{ type: 'paragraph', children: [{ text: '' }] }],
+  }),
+)
+const plateBasic = JSON.stringify(
+  createEnvelope({
+    children: [
+      { type: 'heading', level: 2, children: [{ text: 'Hello Plate' }] },
+      { type: 'paragraph', children: [{ text: 'Body paragraph.' }] },
+    ],
+  }),
+)
+const expectedText = projectPlateContent(plateBasic).text
+const invalidPlateContents = [
+  '{broken',
+  JSON.stringify(
+    createEnvelope({
+      children: [{ type: 'paragraph', children: [{ text: 'x' }] }],
+    }),
+  ).replace('"paragraph"', '"unsupported-editor-node"'),
+]
+const legacyLexicalContent = JSON.stringify({
+  root: {
+    type: 'root',
+    version: 1,
+    children: [
+      {
+        type: 'paragraph',
+        version: 1,
+        children: [{ type: 'text', version: 1, text: 'Legacy Lexical' }],
+      },
+    ],
+  },
+})
 
-const lexical = new LexicalService()
-const content = JSON.stringify(fixtures.basic)
-const expectedText = lexical.lexicalToMarkdown(content)
-const invalidContents = ['{broken', JSON.stringify(fixtures.invalid)]
-
-async function services(format = ContentFormat.Lexical) {
+async function services(format = ContentFormat.Plate) {
   const history: DraftHistoryModel[] = []
   const stored = {
     id: '507f1f77bcf86cd799439011',
     title: 'Existing',
     slug: 'existing',
     categoryId: '507f1f77bcf86cd799439012',
-    text: format === ContentFormat.Lexical ? 'stale' : legacyMarkdown,
+    text: format === ContentFormat.Plate ? 'stale' : legacyMarkdown,
     contentFormat: format,
-    content: JSON.stringify(fixtures.empty),
+    content: format === ContentFormat.Lexical ? legacyLexicalContent : plateEmpty,
     version: 1,
     history,
     related: [],
@@ -116,94 +146,59 @@ async function services(format = ContentFormat.Lexical) {
 
 describe('content write contract', () => {
   it('keeps partial draft updates free of format defaults', () => {
-    expect(UpdateDraftSchema.parse({ content })).toEqual({ content })
+    expect(UpdateDraftSchema.parse({ content: plateBasic })).toEqual({
+      content: plateBasic,
+    })
   })
 
-  it('does not normalize content on title-only updates', () => {
-    const current = {
-      contentFormat: ContentFormat.Lexical,
-      content,
-      text: 'existing',
+  it('does not project content on title-only updates (including legacy Lexical docs)', () => {
+    for (const current of [
+      {
+        contentFormat: ContentFormat.Plate,
+        content: plateBasic,
+        text: 'existing',
+      },
+      {
+        contentFormat: ContentFormat.Lexical,
+        content: legacyLexicalContent,
+        text: 'existing',
+      },
+    ]) {
+      const update: Partial<PostModel> = { title: 'Renamed' }
+      expect(projection.populateText(update, current)).toBe(false)
+      expect(update).toEqual({ title: 'Renamed' })
     }
-    const update: Partial<PostModel> = { title: 'Renamed' }
-    expect(lexical.populateText(update, current)).toBe(false)
-    expect(update).toEqual({ title: 'Renamed' })
-    expect(current.content).toBe(content)
   })
 
-  it('requires content when switching to lexical and text when switching to markdown', () => {
+  it('requires content when switching to Plate and text when switching to markdown', () => {
     expect(() =>
-      lexical.populateText(
-        { contentFormat: ContentFormat.Lexical },
+      projection.populateText(
+        { contentFormat: ContentFormat.Plate },
         {
           contentFormat: ContentFormat.Markdown,
-          content,
           text: legacyMarkdown,
         },
       ),
     ).toThrow(BadRequestException)
     expect(() =>
-      lexical.populateText(
+      projection.populateText(
         { contentFormat: ContentFormat.Markdown },
         {
-          contentFormat: ContentFormat.Lexical,
-          content,
+          contentFormat: ContentFormat.Plate,
+          content: plateBasic,
           text: expectedText,
         },
       ),
     ).toThrow(BadRequestException)
   })
 
-  it('recomputes text-only lexical updates without changing JSON', () => {
+  it('recomputes text-only Plate updates from the stored envelope', () => {
     const update = { text: 'untrusted text' }
-    lexical.populateText(update, {
-      contentFormat: ContentFormat.Lexical,
-      content,
+    projection.populateText(update, {
+      contentFormat: ContentFormat.Plate,
+      content: plateBasic,
     })
     expect(update).toEqual({ text: expectedText })
-  })
-
-  it('rejects unknown nested nodes without mutating the submitted JSON', () => {
-    const invalid = JSON.stringify({
-      root: {
-        ...fixtures.empty.root,
-        children: [
-          {
-            type: 'nested-doc',
-            version: 1,
-            content: fixtures.invalid,
-          },
-        ],
-      },
-    })
-    const update = {
-      contentFormat: ContentFormat.Lexical,
-      content: invalid,
-      text: 'before',
-    }
-    expect(() => lexical.populateText(update)).toThrow(
-      'Unsupported Lexical node: unsupported-editor-node',
-    )
-    expect(update.content).toBe(invalid)
-    expect(update.text).toBe('before')
-  })
-
-  it('rejects a malformed nested editor state', () => {
-    const malformed = JSON.stringify({
-      root: {
-        ...fixtures.empty.root,
-        children: [
-          {
-            type: 'nested-doc',
-            version: 1,
-            content: { broken: true },
-          },
-        ],
-      },
-    })
-    expect(() => lexical.lexicalToMarkdown(malformed)).toThrow(
-      BadRequestException,
-    )
   })
 
   for (const { name, create } of [
@@ -223,26 +218,38 @@ describe('content write contract', () => {
         module.get(PageService).create(Object.assign(new PageModel(), data)),
     },
   ]) {
-    it(`${name} derives text on create`, async () => {
+    it(`${name} derives text on Plate create`, async () => {
       const { module, model, stored } = await services()
       await create(module, {
         title: 'Created',
         slug: 'created',
         categoryId: new Types.ObjectId(stored.categoryId),
-        contentFormat: ContentFormat.Lexical,
-        content,
+        contentFormat: ContentFormat.Plate,
+        content: plateBasic,
         text: 'client text',
       })
       expect(model.create.mock.calls[0][0].text).toBe(expectedText)
       await module.close()
     })
 
-    it(`${name} rejects invalid create before persistence`, async () => {
+    it(`${name} rejects Lexical create with 400 before persistence`, async () => {
       const { module, model } = await services()
       await expect(
         create(module, {
           contentFormat: ContentFormat.Lexical,
-          content: invalidContents[1],
+          content: legacyLexicalContent,
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException)
+      expect(model.create).not.toHaveBeenCalled()
+      await module.close()
+    })
+
+    it(`${name} rejects invalid Plate create before persistence`, async () => {
+      const { module, model } = await services()
+      await expect(
+        create(module, {
+          contentFormat: ContentFormat.Plate,
+          content: invalidPlateContents[1],
         }),
       ).rejects.toBeInstanceOf(BadRequestException)
       expect(model.create).not.toHaveBeenCalled()
@@ -251,11 +258,10 @@ describe('content write contract', () => {
   }
 
   for (const Service of [PostService, NoteService, PageService]) {
-    it(`${Service.name} derives text for content-only updates`, async () => {
+    it(`${Service.name} derives text for Plate content-only updates`, async () => {
       const { module, stored } = await services()
-      await module.get(Service).updateById(stored.id, { content })
+      await module.get(Service).updateById(stored.id, { content: plateBasic })
       expect(stored.text).toBe(expectedText)
-      expect(JSON.parse(stored.content).root.children).toHaveLength(2)
       await module.close()
     })
 
@@ -267,8 +273,22 @@ describe('content write contract', () => {
       await module.close()
     })
 
-    for (const invalid of invalidContents) {
-      it(`${Service.name} rejects invalid content before writes`, async () => {
+    it(`${Service.name} rejects Lexical content updates before writes`, async () => {
+      const { module, model, stored } = await services(ContentFormat.Lexical)
+      const oldContent = stored.content
+      await expect(
+        module
+          .get(Service)
+          .updateById(stored.id, { content: legacyLexicalContent }),
+      ).rejects.toBeInstanceOf(BadRequestException)
+      expect(stored.save).not.toHaveBeenCalled()
+      expect(model.findOneAndUpdate).not.toHaveBeenCalled()
+      expect(stored.content).toBe(oldContent)
+      await module.close()
+    })
+
+    for (const invalid of invalidPlateContents) {
+      it(`${Service.name} rejects invalid Plate content before writes`, async () => {
         const { module, model, stored } = await services()
         const oldContent = stored.content
         await expect(
@@ -282,118 +302,117 @@ describe('content write contract', () => {
     }
   }
 
-  it('draft create and update derive text using the same converter', async () => {
+  it('draft create and update derive text for Plate', async () => {
     const { module, stored, references } = await services()
     const draftService = module.get(DraftService)
     const created = await draftService.create({
       refType: DraftRefType.Post,
       meta: null,
-      contentFormat: ContentFormat.Lexical,
-      content,
+      contentFormat: ContentFormat.Plate,
+      content: plateBasic,
       text: 'client text',
     })
     expect(created.text).toBe(expectedText)
-    const updated = await draftService.update(stored.id, { content })
+    const updated = await draftService.update(stored.id, { content: plateBasic })
     expect(updated.text).toBe(expectedText)
     expect(references.updateReferencesForDocument).toHaveBeenCalledTimes(2)
     await module.close()
   })
 
-  for (const invalid of invalidContents) {
-    it('draft rejects invalid content without saving or changing history', async () => {
-      const { module, model, stored } = await services()
-      const service = module.get(DraftService)
-      await expect(
-        service.create({
-          refType: DraftRefType.Post,
-          meta: null,
-          contentFormat: ContentFormat.Lexical,
-          content: invalid,
-        }),
-      ).rejects.toBeInstanceOf(BadRequestException)
-      await expect(
-        service.update(stored.id, { content: invalid }),
-      ).rejects.toBeInstanceOf(BadRequestException)
-      expect(model.create).not.toHaveBeenCalled()
-      expect(stored.save).not.toHaveBeenCalled()
-      expect(stored.history).toEqual([])
-      expect(stored.version).toBe(1)
-      await module.close()
-    })
-  }
+  it('draft rejects Lexical create and update with 400 without mutating history', async () => {
+    const { module, model, stored } = await services(ContentFormat.Lexical)
+    const service = module.get(DraftService)
+    await expect(
+      service.create({
+        refType: DraftRefType.Post,
+        meta: null,
+        contentFormat: ContentFormat.Lexical,
+        content: legacyLexicalContent,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException)
+    await expect(
+      service.update(stored.id, { content: legacyLexicalContent }),
+    ).rejects.toBeInstanceOf(BadRequestException)
+    expect(model.create).not.toHaveBeenCalled()
+    expect(stored.save).not.toHaveBeenCalled()
+    expect(stored.history).toEqual([])
+    expect(stored.version).toBe(1)
+    await module.close()
+  })
 
-  it('tracks images inside nested editor states', () => {
+  it('tracks images inside legacy nested Lexical editor states (read-only)', () => {
+    const nestedImage = 'https://img.example/nested-legacy.png'
+    const nestedLexical = JSON.stringify({
+      root: {
+        type: 'root',
+        children: [
+          {
+            type: 'alert-quote',
+            content: {
+              root: {
+                type: 'root',
+                children: [{ type: 'image', src: nestedImage }],
+              },
+            },
+          },
+        ],
+      },
+    })
     expect(
       extractImagesFromContent({
         text: '',
         contentFormat: ContentFormat.Lexical,
-        content: JSON.stringify(fixtures.nested),
+        content: nestedLexical,
       }),
-    ).toContain(fixtures.imageOnly.root.children[0].src)
+    ).toContain(nestedImage)
   })
 
-  it('restores lexical history through the same converter and tracks its attachments', async () => {
+  it('restores Plate history and rejects restoring legacy Lexical history without mutation', async () => {
     const { module, stored, references } = await services()
-    stored.version = 2
-    stored.history.push({
-      version: 1,
-      title: 'Earlier',
-      content,
-      contentFormat: ContentFormat.Lexical,
-      isFullSnapshot: true,
-      savedAt: new Date(),
-    })
-    const restored = await module.get(DraftService).restoreVersion(stored.id, 1)
-    expect(restored.text).toBe(expectedText)
-    expect(references.updateReferencesForDocument).toHaveBeenCalledOnce()
-    await module.close()
-  })
+    stored.version = 3
+    stored.history.push(
+      {
+        version: 2,
+        title: 'Plate snapshot',
+        content: plateBasic,
+        contentFormat: ContentFormat.Plate,
+        isFullSnapshot: true,
+        savedAt: new Date(),
+      },
+      {
+        version: 1,
+        title: 'Legacy Lexical snapshot',
+        content: legacyLexicalContent,
+        contentFormat: ContentFormat.Lexical,
+        isFullSnapshot: true,
+        savedAt: new Date(),
+      },
+    )
 
-  it('rejects invalid history without changing the draft or its history', async () => {
-    const { module, stored, references } = await services()
-    stored.history.push({
-      version: 1,
-      title: 'Invalid history',
-      content: invalidContents[0],
-      contentFormat: ContentFormat.Lexical,
-      isFullSnapshot: true,
-      savedAt: new Date(),
-    })
-    const history = [...stored.history]
+    const beforeHistory = [...stored.history]
     await expect(
       module.get(DraftService).restoreVersion(stored.id, 1),
     ).rejects.toBeInstanceOf(BadRequestException)
     expect(stored.save).not.toHaveBeenCalled()
-    expect(stored.history).toEqual(history)
-    expect(stored.version).toBe(1)
+    expect(stored.history).toEqual(beforeHistory)
+    expect(stored.version).toBe(3)
     expect(references.updateReferencesForDocument).not.toHaveBeenCalled()
-    await module.close()
-  })
 
-  it('converts an empty root without an editor-state exception', () => {
-    expect(
-      lexical.lexicalToMarkdown(
-        JSON.stringify({
-          ...fixtures.empty,
-          root: { ...fixtures.empty.root, children: [] },
-        }),
-      ),
-    ).toBe('')
+    const restored = await module.get(DraftService).restoreVersion(stored.id, 2)
+    expect(restored.text).toBe(expectedText)
+    expect(references.updateReferencesForDocument).toHaveBeenCalledOnce()
+    await module.close()
   })
 })
 
 describe('persisted draft history', () => {
   registerJSONGlobal()
   const model = getModelForClass(DraftModel)
-  const baseContent = lexical.normalizeBlockIds(
-    JSON.stringify(fixtures.empty),
-  ).content
-  const fullContent = lexical.normalizeBlockIds(content).content
   const base: DraftHistoryModel = {
     version: 1,
     title: 'Base',
-    contentFormat: ContentFormat.Lexical,
-    content: baseContent,
+    contentFormat: ContentFormat.Plate,
+    content: plateEmpty,
     isFullSnapshot: true,
     savedAt: new Date('2026-01-01'),
   }
@@ -405,7 +424,7 @@ describe('persisted draft history', () => {
       title: 'Current Markdown',
       contentFormat: ContentFormat.Markdown,
       text: legacyMarkdown,
-      content: baseContent,
+      content: plateEmpty,
       version: 3,
       history: [entry, base],
     })
@@ -427,19 +446,19 @@ describe('persisted draft history', () => {
   }
 
   for (const kind of ['snapshot', 'diff', 'reference'] as const) {
-    it(`restores ${kind} fields from Mongoose history subdocuments`, async () => {
-      const restoredContent = kind === 'reference' ? baseContent : fullContent
+    it(`restores Plate ${kind} fields from Mongoose history subdocuments`, async () => {
+      const restoredContent = kind === 'reference' ? plateEmpty : plateBasic
       const entry: DraftHistoryModel = {
         ...base,
         version: 2,
-        title: 'Restored Lexical',
+        title: 'Restored Plate',
         typeSpecificData: JSON.stringify({ mood: 'restored' }),
         isFullSnapshot: kind === 'snapshot',
         content:
           kind === 'snapshot'
-            ? fullContent
+            ? plateBasic
             : kind === 'diff'
-              ? jsonDiffStrategy.createPatch(baseContent, fullContent)
+              ? jsonDiffStrategy.createPatch(plateEmpty, plateBasic)
               : undefined,
         refVersion: kind === 'reference' ? 1 : undefined,
         baseVersion: kind === 'snapshot' ? undefined : 1,
@@ -451,9 +470,9 @@ describe('persisted draft history', () => {
           .restoreVersion(stored.id, 2)
         expect(restored).toMatchObject({
           title: entry.title,
-          contentFormat: ContentFormat.Lexical,
+          contentFormat: ContentFormat.Plate,
           content: restoredContent,
-          text: lexical.lexicalToMarkdown(restoredContent),
+          text: projectPlateContent(restoredContent).text,
           typeSpecificData: entry.typeSpecificData,
           version: 4,
         })
@@ -471,8 +490,8 @@ describe('persisted draft history', () => {
   }
 
   for (const kind of ['snapshot', 'diff'] as const) {
-    it(`rejects invalid ${kind} content before mutating a Mongoose draft`, async () => {
-      const invalid = invalidContents[1]
+    it(`rejects non-envelope Plate ${kind} content before mutating a Mongoose draft`, async () => {
+      const invalid = JSON.stringify({ notAnEnvelope: true })
       const { module, stored, save, references } = await restoreService({
         ...base,
         version: 2,
@@ -480,7 +499,7 @@ describe('persisted draft history', () => {
         content:
           kind === 'snapshot'
             ? invalid
-            : jsonDiffStrategy.createPatch(baseContent, invalid),
+            : jsonDiffStrategy.createPatch(plateEmpty, invalid),
         baseVersion: kind === 'diff' ? 1 : undefined,
       })
       const before = stored.toObject()
@@ -499,7 +518,7 @@ describe('persisted draft history', () => {
 })
 
 describe('preview HTTP contract', () => {
-  it('requires authentication and never invokes the persistence service', async () => {
+  it('requires authentication, accepts Plate/Markdown, rejects Lexical, and never invokes persistence', async () => {
     const auth = {
       getSessionUser: vi.fn().mockResolvedValue(null),
       getApiKeyFromRequest: vi.fn().mockReturnValue(null),
@@ -522,8 +541,8 @@ describe('preview HTTP contract', () => {
     const http = app.getHttpAdapter().getInstance()
     await http.ready()
     const payload = {
-      contentFormat: ContentFormat.Lexical,
-      content,
+      contentFormat: ContentFormat.Plate,
+      content: plateBasic,
       text: 'client text',
     }
     try {
@@ -553,12 +572,13 @@ describe('preview HTTP contract', () => {
       expect(markdown.json()).toEqual({ text: legacyMarkdown })
 
       for (const invalid of [
-        { content },
-        { contentFormat: 'unknown', content },
+        { content: plateBasic },
+        { contentFormat: 'unknown', content: plateBasic },
         { contentFormat: ContentFormat.Markdown },
-        { contentFormat: ContentFormat.Lexical },
-        ...invalidContents.map((content) => ({
-          contentFormat: ContentFormat.Lexical,
+        { contentFormat: ContentFormat.Plate },
+        { contentFormat: ContentFormat.Lexical, content: legacyLexicalContent },
+        ...invalidPlateContents.map((content) => ({
+          contentFormat: ContentFormat.Plate,
           content,
         })),
       ]) {

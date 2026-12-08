@@ -1,5 +1,6 @@
 export enum ContentFormat {
   Markdown = 'markdown',
+  /** Legacy read-only storage marker; writes are rejected by content projection. */
   Lexical = 'lexical',
   Plate = 'plate',
 }

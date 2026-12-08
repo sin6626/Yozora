@@ -362,28 +362,43 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
       ).toThrow('content is required when contentFormat is plate')
     })
 
-    it('leaves Markdown and Lexical behaviour unchanged', () => {
+    it('leaves Markdown unchanged, rejects Lexical writes with 400, allows title-only legacy updates, and allows Lexical drafts to migrate to Plate', () => {
       const markdown = { contentFormat: ContentFormat.Markdown, text: '# hi' }
       expect(service.populateText(markdown)).toBe(false)
+
+      const lexicalContent = JSON.stringify({
+        root: {
+          type: 'root',
+          version: 1,
+          children: [
+            {
+              type: 'paragraph',
+              version: 1,
+              children: [{ type: 'text', version: 1, text: 'lexical' }],
+            },
+          ],
+        },
+      })
       const lexical = {
         contentFormat: ContentFormat.Lexical,
         text: '',
-        content: JSON.stringify({
-          root: {
-            type: 'root',
-            version: 1,
-            children: [
-              {
-                type: 'paragraph',
-                version: 1,
-                children: [{ type: 'text', version: 1, text: 'lexical' }],
-              },
-            ],
-          },
-        }),
+        content: lexicalContent,
       }
-      expect(service.populateText(lexical)).toBe(true)
-      expect(lexical.text).toBe('lexical')
+      expect(() => service.populateText(lexical)).toThrow(BadRequestException)
+      expect(() => service.populateDraftText(lexical)).toThrow(
+        BadRequestException,
+      )
+
+      const titleOnly = { title: 'Renamed' }
+      expect(service.populateText(titleOnly as any, lexical)).toBe(false)
+
+      const upgradeDraft = {
+        contentFormat: ContentFormat.Plate,
+        content: mediaDoc,
+        text: '',
+      }
+      expect(service.populateDraftText(upgradeDraft, lexical)).toBe(true)
+      expect(upgradeDraft.contentFormat).toBe(ContentFormat.Plate)
     })
   })
 

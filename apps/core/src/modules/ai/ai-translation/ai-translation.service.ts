@@ -1,4 +1,10 @@
-import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common'
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  Logger,
+  type OnModuleInit,
+} from '@nestjs/common'
 
 import { BizException } from '~/common/exceptions/biz.exception'
 import { BusinessEvents, EventScope } from '~/constants/business-event.constant'
@@ -8,7 +14,6 @@ import { FileReferenceService } from '~/modules/file/file-reference.service'
 import { FileReferenceType } from '~/modules/file/file-reference.model'
 import { DatabaseService } from '~/processors/database/database.service'
 import { EventManagerService } from '~/processors/helper/helper.event.service'
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
 import {
   type TaskExecuteContext,
   TaskQueueProcessor,
@@ -56,7 +61,6 @@ import { TranslationConsistencyService } from './translation-consistency.service
 import type { TranslationSourceSnapshot } from './translation-consistency.types'
 import type { ITranslationStrategy } from './translation-strategy.interface'
 import {
-  LEXICAL_TRANSLATION_STRATEGY,
   MARKDOWN_TRANSLATION_STRATEGY,
   PLATE_TRANSLATION_STRATEGY,
 } from './translation-strategy.interface'
@@ -79,10 +83,7 @@ export class AiTranslationService
     private readonly aiInFlightService: AiInFlightService,
     private readonly eventManager: EventManagerService,
     private readonly taskProcessor: TaskQueueProcessor,
-    private readonly lexicalService: LexicalService,
     private readonly aiTaskService: AiTaskService,
-    @Inject(LEXICAL_TRANSLATION_STRATEGY)
-    private readonly lexicalStrategy: ITranslationStrategy,
     @Inject(MARKDOWN_TRANSLATION_STRATEGY)
     private readonly markdownStrategy: ITranslationStrategy,
     @Inject(PLATE_TRANSLATION_STRATEGY)
@@ -92,7 +93,6 @@ export class AiTranslationService
   }
 
   private getStrategy(contentFormat?: string): ITranslationStrategy {
-    if (contentFormat === ContentFormat.Lexical) return this.lexicalStrategy
     if (contentFormat === ContentFormat.Plate) return this.plateStrategy
     return this.markdownStrategy
   }
@@ -587,20 +587,6 @@ export class AiTranslationService
     )
   }
 
-  private buildSourceSnapshots(
-    content: ArticleContent,
-  ): AITranslationModel['sourceBlockSnapshots'] {
-    if (content.contentFormat !== ContentFormat.Lexical || !content.content) {
-      return undefined
-    }
-    return this.lexicalService.extractRootBlocks(content.content).map((b) => ({
-      id: b.id ?? '',
-      fingerprint: b.fingerprint,
-      type: b.type,
-      index: b.index,
-    }))
-  }
-
   private buildSourceMetaHashes(
     content: ArticleContent,
   ): AITranslationModel['sourceMetaHashes'] {
@@ -714,8 +700,6 @@ export class AiTranslationService
         const { sourceLang } = translated
         const hash = this.computeContentHash(content, sourceLang)
 
-        // Build source snapshots for future incremental translations
-        const sourceSnapshots = this.buildSourceSnapshots(content)
         const sourceMetaHashes = this.buildSourceMetaHashes(content)
 
         if (existing) {
@@ -733,7 +717,7 @@ export class AiTranslationService
           }
           existing.aiModel = translated.aiModel
           existing.aiProvider = translated.aiProvider
-          existing.sourceBlockSnapshots = sourceSnapshots
+          existing.sourceBlockSnapshots = undefined
           existing.sourceMetaHashes = sourceMetaHashes
           await existing.save()
           this.logger.log(
@@ -761,7 +745,7 @@ export class AiTranslationService
           sourceModified,
           aiModel: translated.aiModel,
           aiProvider: translated.aiProvider,
-          sourceBlockSnapshots: sourceSnapshots,
+          sourceBlockSnapshots: undefined,
           sourceMetaHashes,
         })
         this.logger.log(
@@ -1091,14 +1075,17 @@ export class AiTranslationService
     if (data.summary !== undefined) doc.summary = data.summary
     if (data.tags !== undefined) doc.tags = data.tags
 
-    if (doc.contentFormat === ContentFormat.Plate &&
-      (data.content !== undefined || data.text !== undefined)) {
+    if (
+      doc.contentFormat === ContentFormat.Plate &&
+      (data.content !== undefined || data.text !== undefined)
+    ) {
       const projected = projectPlateContent(data.content ?? doc.content ?? '')
       doc.content = projected.content
       doc.text = projected.text
     } else if (data.content !== undefined) {
-      doc.content = data.content
-      doc.text = this.lexicalService.lexicalToMarkdown(data.content)
+      throw new BadRequestException(
+        'Only Plate translations accept rich content updates',
+      )
     } else if (data.text !== undefined) {
       doc.text = data.text
     }

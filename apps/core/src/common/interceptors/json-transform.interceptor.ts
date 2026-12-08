@@ -3,20 +3,17 @@ import type {
   ExecutionContext,
   NestInterceptor,
 } from '@nestjs/common'
-import { BadRequestException, Injectable } from '@nestjs/common'
+import { Injectable } from '@nestjs/common'
 import { Reflector } from '@nestjs/core'
-import { RESPONSE_PASSTHROUGH_METADATA } from '~/constants/system.constant'
-import { snakecaseKeysWithCompat } from '~/utils/case.util'
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
 import { isObjectLike } from 'es-toolkit/compat'
 import { map, Observable } from 'rxjs'
 
+import { RESPONSE_PASSTHROUGH_METADATA } from '~/constants/system.constant'
+import { snakecaseKeysWithCompat } from '~/utils/case.util'
+
 @Injectable()
 export class JSONTransformInterceptor implements NestInterceptor {
-  constructor(
-    private readonly reflector: Reflector,
-    private readonly lexical: LexicalService,
-  ) {}
+  constructor(private readonly reflector: Reflector) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     const bypass = this.reflector.getAllAndOverride<boolean>(
@@ -31,13 +28,13 @@ export class JSONTransformInterceptor implements NestInterceptor {
     return next.handle().pipe(map((data) => this.serialize(data)))
   }
 
-  private serialize(obj: any, normalizeContent = true): any {
+  private serialize(obj: any): any {
     if (!isObjectLike(obj)) {
       return obj
     }
 
     if (Array.isArray(obj)) {
-      return Array.from(obj).map((i) => this.serialize(i, normalizeContent))
+      return Array.from(obj).map((i) => this.serialize(i))
     }
 
     if (obj.toJSON || obj.toObject) {
@@ -49,19 +46,6 @@ export class JSONTransformInterceptor implements NestInterceptor {
     }
 
     obj = { ...obj }
-    if (normalizeContent
-      && (obj.contentFormat ?? obj.content_format) === 'lexical'
-      && typeof obj.content === 'string') {
-      const content = this.lexical.normalizeLegacyQuotes(obj.content)
-      if (content !== obj.content) {
-        try {
-          const text = this.lexical.lexicalToMarkdown(content).trim()
-          obj = { ...obj, content, text }
-        } catch (error) {
-          if (!(error instanceof BadRequestException)) throw error
-        }
-      }
-    }
     Reflect.deleteProperty(obj, '__v')
 
     for (const key of Object.keys(obj)) {
@@ -77,7 +61,7 @@ export class JSONTransformInterceptor implements NestInterceptor {
         }
         Reflect.deleteProperty(obj[key], '__v')
       }
-      obj[key] = this.serialize(obj[key], normalizeContent && key !== 'history')
+      obj[key] = this.serialize(obj[key])
     }
 
     return snakecaseKeysWithCompat(obj)

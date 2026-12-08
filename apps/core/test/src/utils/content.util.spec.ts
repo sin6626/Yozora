@@ -1,3 +1,5 @@
+import { createEnvelope } from '@suzuri/editor/schema'
+
 import { ContentFormat } from '~/shared/types/content-format.type'
 import {
   computeContentHash,
@@ -33,7 +35,7 @@ describe('content.util', () => {
       ])
     })
 
-    it('lexical: extract images from content JSON', () => {
+    it('lexical (read-only legacy): extract images from content JSON', () => {
       const doc = {
         title: 'test',
         text: '',
@@ -94,17 +96,22 @@ describe('content.util', () => {
       })
     })
 
-    it('lexical → returns content', () => {
+    it('plate → returns content', () => {
+      const plate = JSON.stringify(
+        createEnvelope({
+          children: [{ type: 'paragraph', children: [{ text: 'Hello' }] }],
+        }),
+      )
       const result = getTranslationPayload({
         title: 'Title',
-        text: '',
-        contentFormat: ContentFormat.Lexical,
-        content: '{"root":{}}',
+        text: 'Hello',
+        contentFormat: ContentFormat.Plate,
+        content: plate,
       })
       expect(result).toEqual({
-        format: 'lexical',
+        format: 'plate',
         title: 'Title',
-        content: '{"root":{}}',
+        content: plate,
       })
     })
   })
@@ -119,31 +126,6 @@ describe('content.util', () => {
       const hash = computeContentHash(doc, 'en')
       expect(typeof hash).toBe('string')
       expect(hash.length).toBe(32)
-    })
-
-    it('lexical: hash based on content', () => {
-      const doc = {
-        title: 'T',
-        text: 'degraded',
-        contentFormat: ContentFormat.Lexical,
-        content: '{"root":{}}',
-      }
-      const hash = computeContentHash(doc, 'en')
-      expect(typeof hash).toBe('string')
-      expect(hash.length).toBe(32)
-    })
-
-    it('same doc different format → different hash', () => {
-      const base = { title: 'T', text: 'hello', content: '{"root":{}}' }
-      const h1 = computeContentHash(
-        { ...base, contentFormat: ContentFormat.Markdown },
-        'en',
-      )
-      const h2 = computeContentHash(
-        { ...base, contentFormat: ContentFormat.Lexical },
-        'en',
-      )
-      expect(h1).not.toBe(h2)
     })
 
     it('markdown: same input → stable hash', () => {
@@ -162,139 +144,6 @@ describe('content.util', () => {
       expect(computeContentHash(doc, 'en')).not.toBe(
         computeContentHash(doc, 'zh'),
       )
-    })
-
-    it('lexical: ignores blockId-only changes', () => {
-      const contentA = JSON.stringify({
-        root: {
-          type: 'root',
-          version: 1,
-          format: '',
-          indent: 0,
-          direction: null,
-          children: [
-            {
-              type: 'paragraph',
-              version: 1,
-              format: '',
-              indent: 0,
-              direction: null,
-              $: { blockId: 'aaaa1111' },
-              children: [
-                {
-                  type: 'text',
-                  version: 1,
-                  text: 'hello',
-                  detail: 0,
-                  format: 0,
-                  mode: 'normal',
-                  style: '',
-                },
-              ],
-            },
-          ],
-        },
-      })
-
-      const contentB = JSON.stringify({
-        root: {
-          direction: null,
-          indent: 0,
-          format: '',
-          version: 1,
-          type: 'root',
-          children: [
-            {
-              direction: null,
-              indent: 0,
-              format: '',
-              version: 1,
-              type: 'paragraph',
-              $: { blockId: 'bbbb2222' },
-              children: [
-                {
-                  style: '',
-                  mode: 'normal',
-                  format: 0,
-                  detail: 0,
-                  text: 'hello',
-                  version: 1,
-                  type: 'text',
-                },
-              ],
-            },
-          ],
-        },
-      })
-
-      const hashA = computeContentHash(
-        {
-          title: 'T',
-          text: 'degraded',
-          contentFormat: ContentFormat.Lexical,
-          content: contentA,
-        },
-        'en',
-      )
-      const hashB = computeContentHash(
-        {
-          title: 'T',
-          text: 'degraded',
-          contentFormat: ContentFormat.Lexical,
-          content: contentB,
-        },
-        'en',
-      )
-
-      expect(hashA).toBe(hashB)
-    })
-
-    it('lexical: keeps semantic text changes hash-sensitive', () => {
-      const contentA = JSON.stringify({
-        root: {
-          children: [
-            {
-              type: 'paragraph',
-              version: 1,
-              $: { blockId: 'same1111' },
-              children: [{ type: 'text', version: 1, text: 'hello' }],
-            },
-          ],
-        },
-      })
-      const contentB = JSON.stringify({
-        root: {
-          children: [
-            {
-              type: 'paragraph',
-              version: 1,
-              $: { blockId: 'same1111' },
-              children: [{ type: 'text', version: 1, text: 'hello world' }],
-            },
-          ],
-        },
-      })
-
-      const hashA = computeContentHash(
-        {
-          title: 'T',
-          text: 'degraded',
-          contentFormat: ContentFormat.Lexical,
-          content: contentA,
-        },
-        'en',
-      )
-      const hashB = computeContentHash(
-        {
-          title: 'T',
-          text: 'degraded',
-          contentFormat: ContentFormat.Lexical,
-          content: contentB,
-        },
-        'en',
-      )
-
-      expect(hashA).not.toBe(hashB)
     })
   })
 })

@@ -3,9 +3,6 @@ import type { IModelRuntime } from '../runtime'
 import type { AITranslationModel } from './ai-translation.model'
 import type { ArticleContent } from './ai-translation.types'
 
-export const LEXICAL_TRANSLATION_STRATEGY = Symbol(
-  'LEXICAL_TRANSLATION_STRATEGY',
-)
 export const MARKDOWN_TRANSLATION_STRATEGY = Symbol(
   'MARKDOWN_TRANSLATION_STRATEGY',
 )
