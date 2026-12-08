@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
+import { createEnvelope } from "@suzuri/editor/schema";
 import Link from "@/components/locale-provider";
 import { notFound } from "next/navigation";
 import ArticleBody from "@/components/article-body";
@@ -108,15 +109,17 @@ const sampleNotebookSrcs: Record<string, readonly string[]> = {
   "debug-no-size": [sampleStripPng, "/api/og"],
 };
 
-// 富文本加粗示例（不读库）：第一段有首字下沉，所以对比的两行放在第二、三段，同一句话一行正文、一行加粗
+// 富文本加粗示例（不读库）：同一句话一行正文、一行加粗
 const boldSample = "而且早在大二下的时候我就问过班主任能不能请假";
-const lexicalText = (text: string, format = 0) => ({ detail: 0, format, mode: "normal", style: "", text, type: "text", version: 1 });
-const lexicalParagraph = (children: object[]) => ({ children, direction: "ltr", format: "", indent: 0, type: "paragraph", version: 1, textFormat: 0, textStyle: "" });
-const sampleBoldLexical = JSON.stringify({ root: { children: [
-  lexicalParagraph([lexicalText("首段会有首字下沉，下面两段比较正文和加粗。")]),
-  lexicalParagraph([lexicalText(boldSample)]),
-  lexicalParagraph([lexicalText(boldSample, 1)]),
-], direction: "ltr", format: "", indent: 0, type: "root", version: 1 } });
+const sampleBoldPlate = JSON.stringify(
+  createEnvelope({
+    children: [
+      { type: "paragraph", children: [{ text: "下面两段比较正文和加粗。" }] },
+      { type: "paragraph", children: [{ text: boldSample }] },
+      { type: "paragraph", children: [{ text: boldSample, bold: true }] },
+    ],
+  }),
+);
 
 const sampleMarkdown = `## 二级标题
 
@@ -177,7 +180,7 @@ export default function DebugPage() {
         <ul className="debug-sections">
           <li>
             <StyleGuide />
-            <Link href="/debug/live-photo">实况图阅读预览</Link>
+            <Link href="/debug/suzuri">Suzuri 富文本与实况图预览</Link>
           </li>
           <li>
             <h2>导航菜单</h2>
@@ -371,17 +374,16 @@ export default function DebugPage() {
           </li>
           <li>
             <h2>文章正文</h2>
-            <p className="post-meta">直接使用详情页的 article-body（Markdown + Shiki 高亮）；Lexical 富文本见任意 Lexical 文章</p>
+            <p className="post-meta">直接使用详情页的 article-body（Markdown + Shiki 高亮）；Plate 富文本见任意 Plate 文章或 /debug/suzuri</p>
             <ArticleBody text={sampleMarkdown} emptyText="" />
           </li>
           <li id="debug-rich-bold">
             <h2>富文本加粗</h2>
-            <p className="post-meta">article-body：手记富文本、手记 Markdown（正文思源宋体，加粗换黑体）、文章富文本各一份，第三段是加粗；手记的加粗要和文章一样明显（e2e rich-bold.mjs）</p>
-            {/* 富文本渲染器在浏览器里生成随机 id，要包在 Suspense 里，否则整页静态的 /debug 预渲染时报 Math.random() */}
+            <p className="post-meta">article-body：手记 Plate、手记 Markdown（正文思源宋体，加粗换黑体）、文章 Plate 各一份，第三段是加粗（e2e rich-bold.mjs）</p>
             <Suspense>
-              <div className="note-detail" data-sample="note"><ArticleBody text={boldSample} contentFormat="lexical" content={sampleBoldLexical} emptyText="" variant="note" /></div>
+              <div className="note-detail" data-sample="note"><ArticleBody text={boldSample} contentFormat="plate" content={sampleBoldPlate} emptyText="" variant="note" /></div>
               <div className="note-detail" data-sample="note-markdown"><ArticleBody text={`Markdown 手记，下面两段比较正文和加粗。\n\n${boldSample}\n\n**${boldSample}**`} emptyText="" variant="note" /></div>
-              <div data-sample="article"><ArticleBody text={boldSample} contentFormat="lexical" content={sampleBoldLexical} emptyText="" /></div>
+              <div data-sample="article"><ArticleBody text={boldSample} contentFormat="plate" content={sampleBoldPlate} emptyText="" /></div>
             </Suspense>
           </li>
           <li>

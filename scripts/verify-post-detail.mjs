@@ -21,7 +21,7 @@ const bodyCode = ts.transpileModule(readFileSync(new URL('../apps/web/components
 const articleBody = { exports: {} }
 // 代码框 code-frame 也用真实代码，依赖和正文一样换成替身。
 const codeFrame = { exports: {} }
-const bodyRequire = (id) => id.endsWith('.css') ? {} : id === './code-frame' ? codeFrame.exports : id === 'next/cache' ? { cacheLife() {} } : id === 'shiki' ? { bundledLanguages: {}, codeToHtml: async () => '' } : id === '../lib/config' ? { getApiUrl: () => 'http://api.test' } : id === './code-copy' ? { default: ({ code }) => createElement('button', { 'data-copy': code }) } : id === './rich-content' ? { default: ({ content, apiUrl, children }) => createElement('div', { 'data-rich': content, 'data-api': apiUrl }, children) } : id === './plate-content' ? { default: ({ content, variant, children }) => createElement('div', { 'data-plate': content, 'data-variant': variant }, children) } : require(id)
+const bodyRequire = (id) => id.endsWith('.css') ? {} : id === './code-frame' ? codeFrame.exports : id === 'next/cache' ? { cacheLife() {} } : id === 'shiki' ? { bundledLanguages: {}, codeToHtml: async () => '' } : id === '../lib/config' ? { getApiUrl: () => 'http://api.test' } : id === './code-copy' ? { default: ({ code }) => createElement('button', { 'data-copy': code }) } : id === './plate-content' ? { default: ({ content, variant, children }) => createElement('div', { 'data-plate': content, 'data-variant': variant }, children) } : require(id)
 const codeFrameCode = ts.transpileModule(readFileSync(new URL('../apps/web/components/code-frame.tsx', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText
 vm.runInNewContext(codeFrameCode, { module: codeFrame, exports: codeFrame.exports, require: bodyRequire })
 vm.runInNewContext(bodyCode, { module: articleBody, exports: articleBody.exports, require: bodyRequire })
@@ -60,19 +60,18 @@ assert.ok(original.includes('lang="zh-CN">测试</h1>') && original.includes('<d
 aiState = { summary: null, languages: [], locale: 'zh', translation: null }
 post.contentFormat = 'lexical'
 post.content = '{"root":{"type":"root","version":1,"children":[],"format":"","indent":0,"direction":null}}'
-const richHtml = renderToStaticMarkup(await render())
-assert.ok(richHtml.includes('data-rich=') && richHtml.includes('data-api="http://api.test"'))
-assert.ok(richHtml.includes('<h2 id="标题">标题</h2>'), 'Markdown 作为富文本的兜底 children 传入')
-assert.equal(richHtml.includes('简化阅读版'), false)
+const legacyLexicalHtml = renderToStaticMarkup(await render())
+assert.equal(legacyLexicalHtml.includes('data-plate='), false, '旧 lexical 文档不再走富文本渲染器')
+assert.ok(legacyLexicalHtml.includes('<h2 id="标题">标题</h2>'), '旧 lexical 文档自动退回 Core 存好的 Markdown text')
 post.contentFormat = 'plate'
 post.content = '{"document":{"children":[]},"schema":{"kind":"named","id":"suzuri","version":1,"fingerprint":"x"}}'
 const plateHtml = renderToStaticMarkup(await render())
-assert.ok(plateHtml.includes('data-plate=') && !plateHtml.includes('data-rich='), 'Plate 正文交给 Suzuri 渲染，不走 Haklex')
+assert.ok(plateHtml.includes('data-plate='), 'Plate 正文交给 Suzuri 渲染')
 assert.ok(plateHtml.includes('<h2 id="标题">标题</h2>'), 'Markdown 作为 Plate 的兜底 children 传入')
 delete post.content
 assert.equal(renderToStaticMarkup(await render()).includes('data-plate='), false, 'plate 但没有 content 时只用 Markdown')
 post.contentFormat = 'lexical'
-assert.equal(renderToStaticMarkup(await render()).includes('data-rich='), false, 'lexical 但没有 content 时只用 Markdown')
+assert.equal(renderToStaticMarkup(await render()).includes('data-plate='), false, 'lexical 没有 content 时只用 Markdown')
 delete post.text
 assert.ok(renderToStaticMarkup(await render()).includes('暂时没有可展示的正文'))
 failure = 'missing'
@@ -110,7 +109,6 @@ const shikiRequire = (id) =>
   } :
   id === '../lib/config' ? { getApiUrl: () => 'http://api.test' } :
   id === './code-copy' ? { default: ({ code }) => createElement('button', { 'data-copy': code }) } :
-  id === './rich-content' ? { default: ({ children }) => children } :
   id === './plate-content' ? { default: ({ children }) => children } :
   require(id)
 vm.runInNewContext(codeFrameCode, { module: shikiCodeFrame, exports: shikiCodeFrame.exports, require: shikiRequire })
@@ -187,4 +185,4 @@ assert.equal(protoHtml.includes('[native code]') || protoHtml.includes('[object 
 const fallbackHighlightHtml = await shikiCodeFrame.exports.highlight('plain', 'constructor')
 assert.ok(fallbackHighlightHtml.includes('data-prehighlighted="text"'), '直接调用 highlight 传入原型键名时回退到 text')
 
-console.log('PASS detail routes, AI translation follows the site language with Chinese fallback, Markdown/GFM, HTML/script safety, Lexical rich renderer with Markdown fallback, 404 and retry')
+console.log('PASS detail routes, AI translation follows the site language with Chinese fallback, Markdown/GFM, HTML/script safety, Plate renderer with Markdown fallback, legacy lexical fallback, 404 and retry')

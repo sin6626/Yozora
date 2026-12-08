@@ -3,49 +3,7 @@
   overflow-wrap: anywhere;
 }
 
-/* 富文本正文外层（rich-content.tsx）；不要用 rich-content 类名，Haklex 渲染器根元素已占用 */
-.article-rich {
-  max-width: var(--article-max-width);
-}
-
-/* Haklex 图片外框可聚焦（点击打开预览），没有自带焦点样式时 Chrome 会画默认蓝框 */
-.article-rich .rr-image-frame:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
-/* 高图限高（如人物全身照）：等比缩到最高 min(70vh, 42rem) 并居中，宽图和比栏窄的小图不受影响。
-   Haklex 把外框宽度（原图宽）、比例写在行内样式里，只能用 !important 覆盖：fit-content 让外框跟着图片的实际宽度走，
-   max-height 再经比例反推出宽度。只在加载完（rr-image-loaded）后生效：加载前图片没有尺寸，fit-content 会让占位框塌掉。
-   以后想按张调大小见 docs/article-image-size-plan.md */
-.article-rich .rr-image-frame.rr-image-loaded {
-  width: fit-content !important;
-  max-height: min(70vh, 42rem);
-}
-
-/* 图片加载失败：透明的 <img> 仍占满宽度，会把提示挤到框外，让它脱离排版后提示才能居中 */
-.article-rich .rr-image-frame.rr-image-error {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-}
-
-.article-rich .rr-image-img[data-state="error"] {
-  position: absolute;
-  inset: 0;
-}
-
-/* 外框和提示共用 rr-image-error 类名，用 span 区分出提示 */
-.article-rich .rr-image-frame > span.rr-image-error {
-  position: relative;
-  padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--muted-foreground);
-  white-space: nowrap;
-}
-
-/* Markdown 正文（article-body.tsx）：与 Haklex 富文本同样的 16px / 1.8 行高，标题、引用、代码块的样子也对齐 */
+/* Markdown 正文（article-body.tsx）：16px / 1.8 行高，标题、引用、代码块与站点风格统一 */
 .article-body {
   max-width: var(--article-max-width);
   font-size: var(--text-base);
@@ -201,51 +159,16 @@
   color: var(--moonlight);
 }
 
-/* 手记：标题与 Markdown 正文用衬线体；富文本用 Haklex 的手记主题（variant="note"），字体换成站点加载的思源宋体 */
+/* 手记：标题与 Markdown 正文用衬线体（Plate 手记字体由 Suzuri 主题控制） */
 .note-detail .post-detail-title,
 .article-body-note {
   font-family: var(--font-serif);
 }
 
-.note-detail .article-rich .rich-content {
-  --rc-font-family: var(--font-serif);
-  --rc-font-family-serif: var(--font-serif);
-}
-
-/* 手记的加粗用黑体：宋体正文里的强调按中文排版习惯用黑体，思源宋体自己加粗笔画还是细，和正文分不太出来（后台编辑器同样如此）。
-   富文本沿用 Haklex 手记主题的 600，只把字体换成主题自带的无衬线字体栈；Markdown 换成站点正文的无衬线字体 */
-.note-detail .article-rich .rich-text-bold {
-  font-family: var(--rc-font-family-sans);
-}
-
+/* 手记的加粗用黑体：宋体正文里的强调按中文排版习惯用黑体，思源宋体自己加粗笔画还是细，和正文分不太出来 */
 .article-body-note :is(strong, b) {
   font-family: var(--font-latin), "PingFang SC", var(--font-cjk-sans), "Microsoft YaHei", sans-serif;
   font-weight: 600;
-}
-
-/* Haklex 富文本自带一套颜色（强调色是蓝色），而且主题类直接定义在渲染器根元素上，
-   必须在同一元素上覆盖，链接、引用条、强调色才会跟随站点配色方案。 */
-.article-rich .rich-content {
-  /* Haklex 自带正文最宽 700px，比站点正文窄一截；让它铺满外层（外层宽度由 --article-max-width 控制） */
-  --rc-max-width: none;
-  --rc-text: var(--foreground);
-  --rc-text-tertiary: var(--muted-foreground);
-  --rc-bg: var(--background);
-  --rc-border: var(--border);
-  --rc-hr-border: var(--border);
-  --rc-accent: var(--primary);
-  --rc-accent-light: color-mix(in srgb, var(--primary) 14%, transparent);
-  --rc-link: var(--link);
-  --rc-quote-border: var(--primary);
-  --rc-quote-bg: var(--muted);
-  /* Haklex 自己的灰阶底色（代码块、嵌套文档、折叠块等）换成站点的淡底，避免夜空里出现一块纯黑 */
-  --rc-bg-secondary: var(--muted);
-  --rc-bg-tertiary: var(--accent);
-  --rc-code-bg: var(--muted);
-  --rc-fill: var(--accent-active);
-  --rc-fill-secondary: var(--accent);
-  --rc-fill-tertiary: var(--muted);
-  --rc-fill-quaternary: color-mix(in srgb, var(--muted) 60%, transparent);
 }
 
 /* 详情页标题区：面包屑 → 标题 → 一行元信息（日期、阅读、正在读、阅读语言） */
@@ -456,9 +379,7 @@
   text-underline-offset: 3px;
 }
 
-/* 代码块的复制按钮：Haklex 按语言给它上色（--rr-code-accent：TypeScript 蓝、JavaScript 黄、没收录的语言灰），
-   同一个按钮在不同代码块里长得不一样。统一成站内弹层同款的玻璃按钮，语言只留在右下角的图标里（e2e code-copy-button.mjs） */
-.article-rich .rr-code-copy,
+/* Markdown 代码块的复制按钮：统一成站内弹层同款的玻璃按钮，语言留在右下角（e2e code-copy-button.mjs） */
 .article-body .code-copy {
   border-color: var(--glass-border);
   background: var(--glass-popup);
@@ -466,21 +387,18 @@
   transition: opacity 0.2s ease, color var(--duration-fast);
 }
 
-.article-rich .rr-code-copy:hover,
 .article-body .code-copy:hover {
   color: var(--foreground);
 }
 
 /* 键盘也能找到它：聚焦时显示（原来只在鼠标悬停代码块时出现） */
-.article-rich .rr-code-copy:focus-visible,
 .article-body .code-copy:focus-visible {
   opacity: 1;
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 
-/* Markdown 代码块（article-body.tsx 的 CodeBlock）：外框给复制按钮定位，按钮不跟着代码横向滚动；
-   按钮的位置、大小、出现方式照 Haklex 的 .rr-code-copy（右上角 0.5rem、内边距和圆角 0.375rem、悬停代码块才出现） */
+/* Markdown 代码块（article-body.tsx 的 CodeBlock）：外框给复制按钮定位，按钮不跟着代码横向滚动 */
 .article-body .code-frame {
   position: relative;
   margin-block: 1em;
@@ -541,21 +459,4 @@
 .article-body .code-lang-icon svg {
   width: 100%;
   height: 100%;
-}
-
-/* 富文本里的“原生 CodeNode”代码块（rich-code-block）Haklex 没给内边距，字贴着边框；和 Shiki 代码卡片的文字缩进对齐 */
-.article-rich pre.rich-code-block {
-  padding: 1rem 1.25rem;
-  overflow-x: auto;
-}
-
-/* 富文本表格里作者设了底色的单元格（编辑器给的都是 #dbeafe、#fef3c7 这类浅色）：深色主题下字也换成深色，
-   否则浅色字压在浅色底上看不见 */
-:root[data-theme="dark"] .article-rich :is(td, th)[style*="background-color"] {
-  color: var(--background);
-}
-
-/* 富文本链接前的网站小图标：Haklex 只留 2.4px，图标贴着链接文字、左边也贴着前面的字；右边留 0.3em、左边 0.15em */
-.article-rich .rich-link-favicon {
-  margin-inline: 0.15em 0.3em;
 }

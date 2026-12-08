@@ -1,4 +1,3 @@
-export { bindLivePhoto } from './player';
 import { validateMp4 } from './index';
 
 export type NormalizeMedia = (file: File, kind: 'image' | 'video', signal?: AbortSignal) =>

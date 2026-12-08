@@ -118,7 +118,7 @@ const projects = await cache.getProjects()
 assert.equal('text' in projects[0], false)
 const page = await cache.getPage('about')
 assert.equal(page.text, 'page body')
-assert.equal(page.content, 'unused JSON', 'Lexical 页面缓存 content 给富文本渲染器')
+assert.equal(page.content, undefined, '旧 Lexical 页面不再缓存 content，直接走 Markdown 兜底')
 assert.equal(page.allowComment, true, '评论区需要这篇内容自己的允许评论开关')
 const foundPosts = await cache.searchPosts('关键词')
 const foundNotes = await cache.searchNotes('关键词')
@@ -152,9 +152,9 @@ assert.equal((await cache.getMatchedNotes({ keyword: '近况' }, 2)).data.length
 assert.equal(lifetimes.length, 18)
 assert.ok(lifetimes.every(p => p.revalidate >= 300 && p.expire === p.revalidate), "缓存不留过期窗口（见 scripts/verify-cache-life.mjs）")
 post.contentFormat = 'lexical'
-assert.equal((await cache.getPost('technology', 'lexical')).content, 'unused JSON', 'Lexical 文章缓存 content 给富文本渲染器')
+assert.equal((await cache.getPost('technology', 'lexical')).content, undefined, '旧 Lexical 文章不再缓存 content，走 Markdown 兜底')
 post.contentFormat = 'plate'
-assert.equal((await cache.getPost('technology', 'plate')).content, 'unused JSON', 'Plate 文章同样缓存 content（Suzuri 信封）')
+assert.equal((await cache.getPost('technology', 'plate')).content, 'unused JSON', 'Plate 文章缓存 content（Suzuri 信封）')
 post.contentFormat = 'markdown'
 assert.equal((await cache.getPost('technology', 'markdown')).content, undefined, 'Markdown 文章不缓存 content')
 delete post.contentFormat

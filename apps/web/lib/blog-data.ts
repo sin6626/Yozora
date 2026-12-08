@@ -29,9 +29,9 @@ function httpStatus(error: unknown) {
   return typeof error === "object" && error !== null && "status" in error ? error.status : undefined;
 }
 
-// 富文本正文 JSON（Lexical 或 Plate 信封）只在这两种格式时缓存，给富文本渲染器用；Markdown 只需要 text。
+// 富文本正文 JSON（Plate 信封）只在 Plate 格式时缓存，给 Suzuri 渲染器用；Markdown 与旧数据只需要 text。
 function richContent(doc: { contentFormat?: string; content?: string }) {
-  return (doc.contentFormat === "lexical" || doc.contentFormat === "plate") && typeof doc.content === "string" ? { content: doc.content } : {};
+  return doc.contentFormat === "plate" && typeof doc.content === "string" ? { content: doc.content } : {};
 }
 
 async function orNotFound<T>(request: Promise<T>) {

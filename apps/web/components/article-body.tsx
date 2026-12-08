@@ -4,10 +4,8 @@ import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { getApiUrl } from "../lib/config";
 import CodeFrame, { canHighlight, highlight } from "./code-frame";
 import PlateContent from "./plate-content";
-import RichContent from "./rich-content";
 import "./post-detail.css";
 
 type HastNode = NonNullable<ExtraProps["node"]>["children"][number];
@@ -52,7 +50,7 @@ function collectMarkdownCodeBlocks(markdown: string): { code: string; lang: stri
 }
 
 // 标题锚点：给 Markdown 标题生成与 GitHub 类似的 slug（保留中文，去标点，空格变 -），同一篇里重名依次加 -1、-2。
-// 右栏目录（article-toc.tsx）读取渲染后的标题 id；Lexical 标题的 id 由同版 Haklex 渲染器生成。
+// 右栏目录（article-toc.tsx）读取渲染后的标题 id；Plate 标题的 id 由 Suzuri 渲染器生成。
 export function createSlugger() {
   const seen = new Map<string, number>();
   return (text: string) => {
@@ -101,7 +99,7 @@ async function PrehighlightedMarkdown({
   );
 }
 
-// 文章、手记、页面共用的正文：Plate 用 Suzuri 在服务端渲染，Lexical 用同版 Haklex 富文本渲染器，Markdown（以及富文本的兜底）用 react-markdown。
+// 文章、手记、页面共用的正文：Plate 用 Suzuri 在服务端渲染，Markdown（以及富文本或旧数据的兜底）用 react-markdown。
 export default function ArticleBody({ text, contentFormat, content, emptyText, variant = "article" }: {
   text?: string;
   contentFormat?: string;
@@ -123,6 +121,5 @@ export default function ArticleBody({ text, contentFormat, content, emptyText, v
     markdown = <p role="status">{emptyText}</p>;
   }
   if (contentFormat === "plate" && content) return <PlateContent content={content} variant={variant}>{markdown}</PlateContent>;
-  if (contentFormat !== "lexical" || !content) return markdown;
-  return <RichContent content={content} apiUrl={getApiUrl()} variant={variant}>{markdown}</RichContent>;
+  return markdown;
 }

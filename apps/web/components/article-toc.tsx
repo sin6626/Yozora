@@ -5,11 +5,11 @@ import { useT } from "./locale-provider";
 import "./article-toc.css";
 
 // 文章目录：读取正文里实际渲染出来的标题。
-// Lexical 标题的 id 由同版 Haklex 渲染器生成（整篇唯一 slug），Markdown 标题的 id 由 article-body.tsx 生成，
+// Plate 标题的 id 由 Suzuri 渲染器生成（整篇唯一 slug），Markdown 标题的 id 由 article-body.tsx 生成，
 // 直接读 DOM 可以保证锚点与正文一致，不必在这里重复实现两套 slug 规则。
 type Entry = { id: string; text: string; level: number };
 
-const headingSelector = ".article-rich :is(h1, h2, h3, h4), .article-body :is(h1, h2, h3, h4), .article-plate :is(h1, h2, h3, h4)";
+const headingSelector = ".article-body :is(h1, h2, h3, h4), .article-plate :is(h1, h2, h3, h4)";
 // 滚动到距视口顶部这么近时，视为进入该章节。
 const activeOffset = 120;
 
