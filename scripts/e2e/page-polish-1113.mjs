@@ -2,7 +2,6 @@
 //   divider   没有标题的页面（关于我等）右侧栏不显示目录，可操作栏上面那条“和目录隔开”的线还在，孤零零飘着；有目录的文章照旧有线
 //   projects  作品卡片：GitHub 地址显示成仓库名 + GitHub 图标（原来只写“项目地址”），右上角是做的年月（对得上 Core 的创建时间），
 //             整张卡可点、去主链接（仓库，没有就预览、文档）
-//   favicon   富文本链接前的网站小图标紧贴着文字（Haklex 只留 2.4px）
 //   placeholder 输入框的占位提示和标签同一个颜色，浅色主题下“不公开，只用来通知审核结果”看着像已经填好的内容
 // 需要先运行 pnpm dev。用法：node scripts/e2e/page-polish-1113.mjs [检查名…]
 import assert from "node:assert/strict";
@@ -67,19 +66,6 @@ const checks = {
       if (github) assert.ok(card.repo.some((link) => link.text === github[1] && link.github && link.href === repo), `“${project.name}”的仓库链接显示 ${github[1]} 和 GitHub 图标：${JSON.stringify(card.repo)}`);
       assert.ok(card.links.every((link) => link.lines === 1), `“${project.name}”的链接都在一行里（仓库名太长就省略）：${JSON.stringify(card.links)}`);
     }
-  },
-
-  async favicon() {
-    await b.setViewport(1920, 991);
-    await b.goto(`${web}/notes/10`, 4000);
-    assert.ok(await waitFor(`!!document.querySelector('.article-rich .rich-link-favicon')`, 40000), "手记 10 的富文本里有带网站小图标的链接");
-    const gaps = await b.evaluate(`[...document.querySelectorAll('.article-rich .rich-link-favicon')].map((icon) => {
-      const link = icon.closest('a'); const r = icon.getBoundingClientRect(); const range = document.createRange(); range.selectNodeContents(link)
-      const text = [...range.getClientRects()].find((x) => x.left > r.right - 1 && x.width > 0)
-      return text ? text.left - r.right : null
-    }).filter((gap) => gap !== null)`);
-    assert.ok(gaps.length > 0);
-    for (const gap of gaps) assert.ok(gap >= 4, `小图标和文字之间要留出空隙（现在 ${gap.toFixed(1)}px）`);
   },
 
   async placeholder() {

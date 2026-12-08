@@ -304,7 +304,7 @@ export async function getNotes(page: number, lang: ContentLang = "zh") {
 }
 
 // RSS（feed.xml）：最新 10 篇文章 + 手记按发布时间合并取 10 条（和 Shiro 读的 Core /aggregate/feed 同样多）。
-// 正文 text 是 Markdown：Lexical 富文本保存时 Core 会同步生成 Markdown 版（populateText），所以两种格式都用它。
+// 正文 text 是 Markdown：富文本保存时 Core 会同步生成 Markdown 版（populateText），所以两种格式都用它。
 // 列表接口本身就过滤了草稿和定时手记；带密码的手记列表里只有标题（locked），这里去掉；文章按 created 排，不让置顶的旧文章占位。描述同列表摘要：AI 摘要 → 手写摘要 → 正文开头。
 export async function getFeedItems() {
   "use cache";

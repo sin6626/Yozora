@@ -1,9 +1,8 @@
-// 浏览器回归测试：2026-11-10 上线前审查里站长看过截图、要求修的五处（截图说明 .local/previews/audit-explain/）。
+// 浏览器回归测试：2026-11-10 上线前审查里站长看过截图、要求修的四处（截图说明 .local/previews/audit-explain/）。
 // ① 文章开头的过期提示不再是一个带描边、底色的盒子（原来和 AI 摘要、正文引用三种盒子摞在一起），只是一行淡色小字；
-// ② 富文本里的“原生 CodeNode”代码块有内边距，文字离左边框的距离和普通代码块一样（原来字贴着边框）；
-// ③ 手机上页面标题和下面正文左边对齐（原来标题缩进 24px、正文 16px）；
-// ④ 一言页标题下有一句提示，告诉读者把鼠标移到星星上（触屏是点一颗星）；
-// ⑤ 浅色主题下首页技术栈用浅色版图标（skill-icons 的 -light），深色主题仍用 -dark。
+// ② 手机上页面标题和下面正文左边对齐（原来标题缩进 24px、正文 16px）；
+// ③ 一言页标题下有一句提示，告诉读者把鼠标移到星星上（触屏是点一颗星）；
+// ④ 浅色主题下首页技术栈用浅色版图标（skill-icons 的 -light），深色主题仍用 -dark。
 // 需要先运行 pnpm dev（默认 http://127.0.0.1:2323，可用 WEB_URL 覆盖）。
 import assert from "node:assert/strict";
 import { openBrowser, sleep } from "../headless-browser.mjs";
@@ -23,20 +22,7 @@ try {
   assert.match(outdated.bg, /rgba\(0, 0, 0, 0\)|transparent/, `过期提示没有底色：${outdated.bg}`);
   assert.equal(outdated.pad, "0px", "过期提示没有内边距（和正文左边对齐）");
 
-  // ② 原生 CodeNode 的文字离左边框的距离和普通代码块一样
-  await browser.goto(`${base}/posts/default/rich-text-components-20261014`);
-  await wait(".article-rich pre.rich-code-block");
-  await sleep(1500);
-  const inset = await browser.evaluate(`(() => {
-    const left = (box) => { const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT, { acceptNode: (n) => n.textContent.trim() ? 1 : 3 }); const text = walker.nextNode(); const range = document.createRange(); range.setStart(text, text.textContent.search(/\\S/)); range.setEnd(text, text.textContent.search(/\\S/) + 1); return range.getBoundingClientRect().left - box.getBoundingClientRect().left; };
-    const native = document.querySelector(".article-rich pre.rich-code-block");
-    const card = [...document.querySelectorAll(".article-rich .rr-code-card")].find((c) => c.checkVisibility() && getComputedStyle(c).pointerEvents !== "none");
-    return { native: Math.round(left(native)), card: Math.round(left(card.querySelector(".rr-code-body") ?? card)) };
-  })()`);
-  assert.ok(inset.native >= 12, `原生 CodeNode 文字不贴边框：${inset.native}px`);
-  assert.ok(Math.abs(inset.native - inset.card) <= 4, `原生 CodeNode 和普通代码块的文字缩进一致：${inset.native} / ${inset.card}`);
-
-  // ④ 一言页的提示（桌面是“把鼠标移到星星上”）
+  // ③ 一言页的提示（桌面是“把鼠标移到星星上”）
   await browser.goto(`${base}/says`);
   await wait(".says-hint");
   const hint = await browser.evaluate(`[...document.querySelectorAll(".says-hint")].filter((el) => el.checkVisibility()).map((el) => el.textContent.trim())`);
@@ -73,7 +59,7 @@ try {
   assert.equal(touchHint.length, 1, `触屏只显示一种提示：${touchHint}`);
   assert.match(touchHint[0], /点/, `触屏提示说点一颗星：${touchHint[0]}`);
 
-  console.log("PASS 审查五处：过期提示是一行字、原生代码块有内边距、手机标题对齐、一言页有提示、浅色技术栈用浅色图标");
+  console.log("PASS 审查四处：过期提示是一行字、手机标题对齐、一言页有提示、浅色技术栈用浅色图标");
 } finally {
   browser.close();
 }

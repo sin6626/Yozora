@@ -13,26 +13,24 @@
 
 ## 文章、手记、页面：`apps/core/scripts/manual-translation`
 
-用 vitest 跑，但不是测试：借 Core 测试的 swc 和路径别名，直接调用 Core 自己的 Lexical 解析、还原、Markdown 转换和内容哈希，写进去的译文和后台 AI 翻译是同一种数据，Core 会当作有效译文（以原文的修改时间判断新鲜度）。
+用 vitest 跑，但不是测试：借 Core 测试的 swc 和路径别名，直接调用 Core 自己的 Markdown 翻译哈希逻辑，写进去的译文和后台 AI 翻译是同一种数据，Core 会当作有效译文（以原文的修改时间判断新鲜度）。Phase 5 拆除 Haklex / Lexical 依赖后，该工具仅处理 Markdown 原文；Suzuri（`plate`）富文本译文通过后台 AI 翻译任务与编辑面板管理。
 
 在 `apps/core` 目录下：
 
 ```bash
 # 1. 拆出要翻译的片段 → .local/manual-translation/<id>.source.json
-MT_MODE=extract MT_IDS=<id>,<id> npx vitest run --config scripts/manual-translation/vitest.config.ts
+MT_MODE=extract MT_IDS=<id>,<id> pnpm exec vitest run --config scripts/manual-translation/vitest.config.ts
 # 2. 照着 source.json 写 <id>.en.json / <id>.ja.json：
-#    { title, subtitle?, summary?, tags?, text?（Markdown 原文时整篇译文）, entries?（Lexical 时，片段 id → 译文）, overrides? }
-#    overrides：Core 的提取器不管的字段（图片说明、标签节点、链接卡片描述等），按路径替换，如 { "root.children.45.caption": "…" }
+#    { title, subtitle?, summary?, tags?, text }
 # 3. 写入（已有同语言译文时跳过；MT_FORCE=1 覆盖），写完给订阅了 TRANSLATION_* 的 Webhook 发事件，前台缓存随之失效
-MT_MODE=apply MT_IDS=<id> MT_LANGS=en,ja npx vitest run --config scripts/manual-translation/vitest.config.ts
+MT_MODE=apply MT_IDS=<id> MT_LANGS=en,ja pnpm exec vitest run --config scripts/manual-translation/vitest.config.ts
 # 其他：check 用库里已有译文核对哈希算法；refresh 给前台发 CONTENT_REFRESH（直接改了库、Core 不发事件时用）
-MT_MODE=check MT_IDS=<id> MT_LANGS=en npx vitest run --config scripts/manual-translation/vitest.config.ts
-MT_MODE=refresh npx vitest run --config scripts/manual-translation/vitest.config.ts
+MT_MODE=check MT_IDS=<id> MT_LANGS=en pnpm exec vitest run --config scripts/manual-translation/vitest.config.ts
+MT_MODE=refresh pnpm exec vitest run --config scripts/manual-translation/vitest.config.ts
 ```
 
 - 默认连本地开发库（Mongo 27018、`shrio-import-20261014`），`MONGO`、`DB` 环境变量可改；写线上前先确认。
 - `aiModel` 记为 `claude-opus-5-5`、`aiProvider` 记为 `manual`（`MT_MODEL` 可改），详情页的“由 AI 翻译”说明会显示这个模型名。
-- 有的 Lexical 文章含 Core 转换器不认识的旧节点，`lexicalToMarkdown` 会拒绝整篇（后台 AI 翻译同样会失败）；工具这时把 `text` 退回成按块拼的纯文本，正文仍用 `content`，不受影响。
 - 工作文件放在 `.local/manual-translation/`（不进 git）。
 
 ## 翻译条目、AI 摘要

@@ -1,6 +1,6 @@
 // 浏览器回归测试：Plate（@suzuri/editor）正文（Phase 1b ReaderPane parity）。
 // 直接往隔离库 Mongo 插几篇临时内容（不经 Core 接口，不发订阅邮件、不触发 AI），跑完删掉：
-// 一篇全节点 Plate 文章、一篇 Plate 手记、一篇坏信封的 Plate 文章，以及 Markdown、Lexical 文章各一篇做回归。
+// 一篇全节点 Plate 文章、一篇 Plate 手记、一篇坏信封的 Plate 文章，以及一篇 Markdown 文章做回归。
 // 只在隔离环境跑（scripts/lib/e2e-guard.mjs）：node scripts/dev.mjs --test 后运行 pnpm e2e:plate。
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -72,26 +72,6 @@ const envelope = createEnvelope(document);
 const content = JSON.stringify(envelope);
 const text = toMarkdown(envelope).markdown;
 const broken = JSON.stringify({ ...envelope, document: { children: [{ type: "banner", children: [{ text: "x" }] }] } });
-const lexical = JSON.stringify({
-  root: {
-    type: "root",
-    version: 1,
-    format: "",
-    indent: 0,
-    direction: null,
-    children: [
-      {
-        type: "heading",
-        tag: "h2",
-        version: 1,
-        format: "",
-        indent: 0,
-        direction: null,
-        children: [{ type: "text", version: 1, text: "Lexical 标题", format: 0, detail: 0, mode: "normal", style: "" }],
-      },
-    ],
-  },
-});
 
 const waitFor = async (browser, expression, ms = 20000) => {
   for (let t = 0; t < ms; t += 200) {
@@ -131,7 +111,7 @@ try {
   assert.ok(category, "库里要有分类");
   const posts = db.collection("posts");
   const notes = db.collection("notes");
-  const slugs = ["plate", "plate-broken", "markdown", "lexical"].map((kind) => `e2e-${kind}-${run}`);
+  const slugs = ["plate", "plate-broken", "markdown"].map((kind) => `e2e-${kind}-${run}`);
   const nid = 900_000_000 + Math.floor(Math.random() * 90_000_000);
   const now = new Date();
   const post = (slug, title, extra) => ({
@@ -156,7 +136,6 @@ try {
     post(slugs[0], "e2e Plate 全节点（测试会自动删除）", { contentFormat: "plate", content, text }),
     post(slugs[1], "e2e Plate 坏信封（测试会自动删除）", { contentFormat: "plate", content: broken, text: "## 兜底标题\n\n兜底正文。" }),
     post(slugs[2], "e2e Markdown（测试会自动删除）", { contentFormat: "markdown", text: "## Markdown 标题\n\n正文。" }),
-    post(slugs[3], "e2e Lexical（测试会自动删除）", { contentFormat: "lexical", content: lexical, text: "## Lexical 标题" }),
   ];
   for (const doc of postDocs) inserted.posts.push((await posts.insertOne(doc)).insertedId);
   inserted.notes.push(
@@ -378,34 +357,13 @@ try {
   assert.ok(await waitFor(browser, `Boolean(document.querySelector(".article-body")) && !document.querySelector(".article-plate")`, 60000), "坏信封安全退回 .article-body 且不出 .article-plate");
   assert.equal(await browser.evaluate(`Boolean(document.querySelector(".article-plate"))`), false);
 
-  // 回归：Markdown 和 Lexical 文章照旧
+  // 回归：Markdown 文章照旧
   await browser.goto(postUrl(slugs[2]), 4000);
   assert.ok(await waitFor(browser, `document.getElementById("markdown-标题")?.checkVisibility() === true`, 60000), "Markdown 文章照旧");
-  await browser.goto(postUrl(slugs[3]), 4000);
-  assert.ok(await waitFor(browser, `Boolean(document.querySelector(".article-rich .rich-content h2")?.checkVisibility())`, 60000), "Lexical 文章照旧走 Haklex");
-
-  // 迁移预演对比页正常渲染
-  await browser.goto(base + "/debug/plate-migration?sample=1");
-  assert.ok(
-    await waitFor(
-      browser,
-      `Boolean(document.querySelector('[data-side="lexical"] .rich-content') && document.querySelector('[data-side="plate"] .suzuri-root'))`,
-      60000,
-    ),
-    "示例应从同一份 Lexical 原稿渲染出新旧两栏",
-  );
-  const preview = await browser.evaluate(`(() => {
-    const root = document.querySelector('[data-side="plate"] .suzuri-root');
-    return {
-      complete: ["a", ".katex", ".plate-zoom img", "table", ".plate-code-copy", "[data-suzuri-live-photo] video"].every((s) => root.querySelector(s)),
-      text: root.innerText,
-    };
-  })()`);
-  assert.ok(preview.complete && !preview.text.includes("\uFEFF"));
 
   const errors = browser.errors.filter((e) => !/fn\/ps\/update|security vulnerability|Download the React DevTools/.test(e));
   assert.deepEqual(errors, [], `控制台没有报错和水合警告：${JSON.stringify(errors)}`);
-  console.log("PASS Plate article/note render with full ReaderPane parity (neutral theme, TOC, Shiki, Mermaid, Gallery, Lightbox, LivePhoto mute/play, Spoiler, Details anchor, KaTeX, serif notes, mobile), broken envelopes fall back to Markdown, Markdown and Lexical unchanged");
+  console.log("PASS Plate article/note render with full ReaderPane parity (neutral theme, TOC, Shiki, Mermaid, Gallery, Lightbox, LivePhoto mute/play, Spoiler, Details anchor, KaTeX, serif notes, mobile), broken envelopes fall back to Markdown, Markdown unchanged");
 } finally {
   await browser?.close();
   if (process.env.PLATE_E2E_KEEP !== "1") {

@@ -21,7 +21,7 @@ const read = `(() => {
   const match = (document.querySelector("nextjs-portal")?.shadowRoot?.textContent ?? "").match(/(\\d+)\\s*Issues?/);
   const issues = match ? Number(match[1]) : 0;
   if (!el) return { issues };
-  const body = el.closest(".post-list-content")?.querySelector(".article-body, .article-rich");
+  const body = el.closest(".post-list-content")?.querySelector(".article-body, .article-plate");
   return { issues, text: el.innerText, role: el.getAttribute("role"), beforeBody: !!body && !!(el.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING) };
 })()`;
 

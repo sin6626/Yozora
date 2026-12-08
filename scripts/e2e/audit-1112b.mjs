@@ -1,6 +1,4 @@
 // 2026-11-12 第二轮巡查（浅色主题、英文页面、浅色手机）发现的问题，每个问题一组检查，修之前都会失败：
-//   table       富文本表格的样式没加载（单元格没有内边距、表格没有撑满），“正文 A”和“正常”贴在一起
-//   toc         白板（Excalidraw）给读屏用的隐藏标题 “Canvas actions” 被收进了文章目录
 //   outdated    没修改过的文章，过期提示写“最后修改于 N 天前”，和版权块“暂没有修改过”互相矛盾
 //   copyright   版权块的文章链接显示成 study%26think（decodeURI 不解码 & 这类保留字符）
 //   timeline    时间线标题换行时，小星落在整条的竖直中间，没对齐第一行
@@ -42,45 +40,6 @@ const open = async (path, { width = 1920, height = 991, theme = "dark" } = {}) =
 };
 
 const checks = {
-  async table() {
-    await open(rich, { theme: "light" });
-    assert.ok(await waitFor(`!!document.querySelector('.article-rich table td')`), "富文本表格渲染出来");
-    const table = await b.evaluate(`(() => {
-      const td = document.querySelector('.article-rich table td'); const table = td.closest('table')
-      return { padding: parseFloat(getComputedStyle(td).paddingLeft), table: table.getBoundingClientRect().width, box: table.parentElement.getBoundingClientRect().width }
-    })()`);
-    assert.ok(table.padding >= 8, `单元格要有内边距（现在 ${table.padding}px）`);
-    assert.ok(table.table >= table.box - 1, `表格撑满（表格 ${table.table}px，外框 ${table.box}px）`);
-    // 深色主题下，作者设了浅色底的单元格，字要看得清（对比度 ≥ 4.5）
-    await open(rich);
-    assert.ok(await waitFor(`!!document.querySelector('.article-rich table td')`));
-    const contrast = await b.evaluate(`(() => {
-      const rgb = (c) => c.match(/[\\d.]+/g).slice(0, 3).map(Number)
-      const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
-      return [...document.querySelectorAll('.article-rich table [style*=background-color]')].map((cell) => {
-        const style = getComputedStyle(cell); const [a, b] = [lum(style.color), lum(style.backgroundColor)].sort((x, y) => y - x)
-        return { text: cell.textContent.trim(), ratio: (a + 0.05) / (b + 0.05) }
-      })
-    })()`);
-    assert.ok(contrast.length > 0, "示例表格里有带底色的单元格");
-    for (const cell of contrast) assert.ok(cell.ratio >= 4.5, `深色主题下“${cell.text}”看不清（对比度 ${cell.ratio.toFixed(2)}）`);
-  },
-
-  async toc() {
-    await open(rich);
-    assert.ok(await waitFor(`!!document.querySelector('.site-details .article-toc a')`), "目录出来");
-    // 白板是懒加载的：滚到“白板”那一节，再往下一点，等 Excalidraw 挂上它给读屏用的隐藏标题
-    const hidden = `[...document.querySelectorAll('.article-rich h2')].some((h) => h.textContent.trim() === 'Canvas actions')`;
-    for (let i = 0; i < 40 && !(await b.evaluate(hidden)); i++) {
-      await b.evaluate(`(() => { const h = [...document.querySelectorAll('.article-rich :is(h1, h2, h3)')].find((h) => h.textContent.includes('白板')); if (h) window.scrollTo(0, h.getBoundingClientRect().top + scrollY + ${(i % 4) * 300}) })()`);
-      await sleep(500);
-    }
-    assert.ok(await b.evaluate(hidden), "白板加载出来（带着它的隐藏标题）");
-    await sleep(500);
-    const entries = await b.evaluate(`[...document.querySelectorAll('.site-details .article-toc a')].map((a) => a.textContent.trim())`);
-    assert.ok(!entries.includes("Canvas actions"), `目录里不应有白板的隐藏标题：${entries.join("、")}`);
-  },
-
   async outdated() {
     await open(zod);
     assert.ok(await waitFor(`!!document.querySelector('.post-outdated') && !!document.querySelector('#copyright')`), "Zod 有过期提示和版权块");

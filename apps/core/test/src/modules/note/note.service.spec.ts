@@ -349,7 +349,6 @@ describe('NoteService', () => {
         {
           provide: ContentProjectionService,
           useValue: {
-            lexicalToMarkdown: vi.fn().mockReturnValue(''),
             populateText: vi.fn(),
           },
         },

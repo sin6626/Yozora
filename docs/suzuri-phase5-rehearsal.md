@@ -43,4 +43,4 @@ node scripts/migrate-lexical-to-plate.mjs --mongo mongodb://127.0.0.1:27029 --db
 node scripts/rollback-plate-migration.mjs --mongo mongodb://127.0.0.1:27029 --db sinpersonalspace-verify --backup <backup.json> --write --bust-cache --redis redis://127.0.0.1:6391
 ```
 
-装依赖后先跑 `node scripts/verify-haklex-patches.mjs`。报“导出次数异常”时，用 `pnpm install --frozen-lockfile --force --config.side-effects-cache=false` 重装。
+> Phase 5 已彻底拆除 `@haklex/*` / `lexical` 依赖与 13 个补丁（仅保留 `patches/next@16.4.2.patch`），原 `verify-haklex-patches.mjs` 已移除；重装依赖沿用 `pnpm install --config.side-effects-cache=false`。

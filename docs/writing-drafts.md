@@ -67,26 +67,25 @@ gallery: grid         # 多图相册的布局：grid / masonry / carousel
 
 ## 正文支持的写法
 
-| Markdown | 后台节点 |
+| Markdown | 后台节点（Suzuri / Plate） |
 | --- | --- |
 | `## 标题`、段落、`**粗**`、`*斜*`、`~~删~~`、`` `码` ``、链接 | heading / paragraph / text / link |
-| 列表、嵌套列表、`- [x]` 复选列表 | list / listitem |
-| `> 引用` | quote |
-| `> [!NOTE]`（还有 TIP、IMPORTANT、WARNING、CAUTION） | alert-quote |
-| 代码块 | code-block |
-| `---` | horizontalrule |
+| 列表、嵌套列表、`- [x]` 复选列表 | list（bulleted / numbered / todo） |
+| `> 引用` | blockquote |
+| `> [!NOTE]`（还有 TIP、IMPORTANT、WARNING、CAUTION） | callout |
+| 代码块 | codeBlock |
+| `---` | hr |
 | GFM 表格（第一行是表头） | table |
 | `![说明](./图.png "图片标题")` 单独一段 | image（标题作为图片说明） |
 | 一段里连着放多张图 | gallery |
 | `++下划线++`、`==高亮==`（可以和粗斜体叠用，如 `++*文字*++`） | 文字格式 underline / highlight |
-| `\|\|剧透\|\|` | spoiler（点开才显示） |
-| `::: note` … `:::`（还有 tip、important、warning、caution） | banner 横幅 |
+| `\|\|剧透\|\|` | spoiler（点开才显示，公开投影自动遮罩为 `■■■`） |
+| `::: note` … `:::`（还有 tip、important、warning、caution） | callout 提示框 |
 | `::: details 标题` … `:::`，加 `open` 默认展开（也认 `::: details{summary="标题" open}`） | details 折叠块，里面可以嵌套别的块 |
-| `[^1]` 引用 + 文末 `[^1]: 说明` | footnote + 文末 footnote-section |
-| 单独一行的裸网址 `<https://…>` | link-card，脚本自动抓网页标题与描述 |
+| `[^1]` 引用 + 文末 `[^1]: 说明` | footnoteRef + 文末 footnoteDef |
+| 单独一行的裸网址 `<https://…>` | linkCard，脚本自动抓网页标题与描述（抓不到回退域名） |
 
-这些扩展写法是 Haklex 自己的 Markdown 方言（Core 生成纯文本字段用的也是它），高亮除外。落单的 `++`、`==`、`||` 按原文字保留。
-不认识的块会直接报错并给出行号，不会生成坏数据。
+`pnpm draft` 输出 Suzuri 信封（`contentFormat: 'plate'`）并经 `@suzuri/editor/schema` 严格校验与脱敏投影。落单的 `++`、`==`、`||` 按原文字保留；不认识的块会直接报错并给出行号，不会生成坏数据。
 
 ## 图片
 
@@ -100,7 +99,7 @@ gallery: grid         # 多图相册的布局：grid / masonry / carousel
 
 ## 相关代码
 
-- `scripts/lib/markdown-to-lexical.mjs`：纯转换，Markdown 语法树按对照表生成节点，最后用 Core 同款 `allHeadlessNodes` 重新加载校验。
+- `scripts/lib/markdown-to-plate.mjs`：纯转换，Markdown 语法树按对照表生成 Suzuri（Plate）信封，经 `@suzuri/editor/schema` 的 `validateDocument` 校验，并导出 `collectImageUrls` / `collectLinkCardUrls`。
 - `scripts/write-draft.mjs`：命令行，负责元数据、图片上传、分类/话题换算和草稿接口。
-- `scripts/verify-markdown-to-lexical.mjs`：转换检查（`pnpm verify`）。
+- `scripts/verify-admin-plate.mjs`：包含 `markdown-to-plate.mjs` 转换、剧透脱敏与围栏/列表边界回归检查（`pnpm verify`）。
 - 以后 Core 升到 v13 以上，接口格式会变（V3、Snowflake ID），这个脚本要跟着改，或者改用上游的 `mxs`。

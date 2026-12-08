@@ -1,6 +1,6 @@
 // 浏览器回归测试：博客手记的加粗要看得出来（2026-11-11）。
 // 曾经的问题：手记正文和加粗都是思源宋体，宋体加粗笔画还是细（可变字重下 600 就真是 600），和正文几乎分不出来
-// （站长在后台写手记时发现，前台同一套主题同样如此；后台的检查在 admin-note-font.mjs）。现在手记的加粗换成黑体。
+// （站长在后台写手记时发现，前台同一套主题同样如此）。现在手记的加粗换成黑体。
 // 用 /debug 的“富文本加粗”示例（真实 article-body，同一句话一段正文、一段加粗；手记富文本、手记 Markdown、文章富文本各一份），
 // 截图数两行的亮像素（默认熄灯，字比底色亮），比较“加粗/正文”之比：手记不少于文章。截图前藏起背景星空，免得星星算进笔画。
 // 需要先运行 pnpm dev。用法：node scripts/e2e/rich-bold.mjs（WEB_URL 可改地址）
@@ -16,7 +16,7 @@ const browser = await openBrowser({ port: 9448 });
 async function textBox(sample, n) {
   return browser.evaluate(`(async () => {
     const p = document.querySelectorAll('#debug-rich-bold [data-sample="${sample}"]  p')[${n}];
-    const text = p.querySelector('[data-lexical-text], span') ?? p;
+    const text = p.querySelector('strong, span') ?? p;
     await document.fonts.load(getComputedStyle(text).font, p.textContent);
     const range = document.createRange();
     range.selectNodeContents(p);
