@@ -310,12 +310,20 @@ export class DraftHistoryService {
         const format = entry.contentFormat ?? ContentFormat.Markdown
         const strategy = this.getStrategy(format)
         const field = this.getPrimaryField(format)
-        const resolvedValue = this.restoreFromHistory(
-          entry.version,
-          history,
-          strategy,
-          field,
-        )
+        let resolvedValue: string
+        try {
+          resolvedValue = this.restoreFromHistory(
+            entry.version,
+            history,
+            strategy,
+            field,
+          )
+        } catch (error) {
+          if (error instanceof UnrestorableDraftVersion) {
+            continue
+          }
+          throw error
+        }
         if (field === 'content') {
           entry.content = resolvedValue
         } else {
