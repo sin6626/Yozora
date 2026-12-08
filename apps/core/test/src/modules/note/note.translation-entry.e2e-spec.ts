@@ -1,4 +1,4 @@
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
+import { ContentProjectionService } from '~/processors/helper/helper.content-projection.service'
 import { APP_INTERCEPTOR, Reflector } from '@nestjs/core'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { dbHelper } from 'test/helper/db-mock.helper'
@@ -33,7 +33,7 @@ describe('NoteController translation entry (e2e)', () => {
     app = await setupE2EApp({
       controllers: [NoteController],
       providers: [
-        LexicalService,
+        ContentProjectionService,
         {
           provide: NoteService,
           useValue: {

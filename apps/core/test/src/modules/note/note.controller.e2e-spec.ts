@@ -29,7 +29,7 @@ import { SlugTrackerService } from '~/modules/slug-tracker/slug-tracker.service'
 import { TopicModel } from '~/modules/topic/topic.model'
 import { HttpService } from '~/processors/helper/helper.http.service'
 import { ImageService } from '~/processors/helper/helper.image.service'
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
+import { ContentProjectionService } from '~/processors/helper/helper.content-projection.service'
 import { TranslationService } from '~/processors/helper/helper.translation.service'
 
 import MockDbData from './note.e2e-mock.db'
@@ -101,7 +101,7 @@ describe('NoteController (e2e)', async () => {
     providers: [
       NoteService,
       ImageService,
-      LexicalService,
+      ContentProjectionService,
 
       {
         provide: APP_INTERCEPTOR,

@@ -13,7 +13,7 @@ type ContentDocument = {
 }
 
 @Injectable()
-export class LexicalService {
+export class ContentProjectionService {
   // Autosave runs mid-edit (a new link starts as "https://"), so a Plate draft keeps
   // any well-formed envelope with its last good text; publish re-checks.
   populateDraftText<T extends ContentDocument>(

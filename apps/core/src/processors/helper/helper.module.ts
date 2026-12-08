@@ -20,7 +20,7 @@ import { EventPayloadEnricherService } from './helper.event-payload.service'
 import { HttpService } from './helper.http.service'
 import { ImageService } from './helper.image.service'
 import { JWTService } from './helper.jwt.service'
-import { LexicalService } from './helper.lexical.service'
+import { ContentProjectionService } from './helper.content-projection.service'
 import { TranslationService } from './helper.translation.service'
 import { UploadService } from './helper.upload.service'
 import { UrlBuilderService } from './helper.url-builder.service'
@@ -29,7 +29,7 @@ const providers: Provider<any>[] = [
   AssetService,
   BarkPushService,
   EventPayloadEnricherService,
-  LexicalService,
+  ContentProjectionService,
   CountingService,
   EmailService,
   EventManagerService,

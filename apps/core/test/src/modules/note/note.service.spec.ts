@@ -20,7 +20,7 @@ import { NoteService } from '~/modules/note/note.service'
 import { SlugTrackerService } from '~/modules/slug-tracker/slug-tracker.service'
 import { EventManagerService } from '~/processors/helper/helper.event.service'
 import { ImageService } from '~/processors/helper/helper.image.service'
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
+import { ContentProjectionService } from '~/processors/helper/helper.content-projection.service'
 import { getModelToken } from '~/transformers/model.transformer'
 import { scheduleManager } from '~/utils/schedule.util'
 
@@ -347,7 +347,7 @@ describe('NoteService', () => {
           useValue: mockDraftService,
         },
         {
-          provide: LexicalService,
+          provide: ContentProjectionService,
           useValue: {
             lexicalToMarkdown: vi.fn().mockReturnValue(''),
             populateText: vi.fn(),

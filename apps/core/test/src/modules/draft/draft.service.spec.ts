@@ -17,7 +17,7 @@ import { jsonDiffStrategy } from '~/modules/draft/diff'
 import { DraftHistoryService } from '~/modules/draft/draft-history.service'
 import { FileReferenceType } from '~/modules/file/file-reference.model'
 import { FileReferenceService } from '~/modules/file/file-reference.service'
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
+import { ContentProjectionService } from '~/processors/helper/helper.content-projection.service'
 import { ContentFormat } from '~/shared/types/content-format.type'
 import { getModelToken } from '~/transformers/model.transformer'
 
@@ -118,7 +118,7 @@ describe('DraftService with FileReference integration', () => {
 
     const module = await Test.createTestingModule({
       providers: [
-        LexicalService,
+        ContentProjectionService,
         DraftHistoryService,
         DraftService,
         {

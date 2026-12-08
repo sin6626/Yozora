@@ -5,7 +5,7 @@ import { BizException } from '~/common/exceptions/biz.exception'
 import { ErrorCodeEnum } from '~/constants/error-code.constant'
 import { FileReferenceType } from '~/modules/file/file-reference.model'
 import { FileReferenceService } from '~/modules/file/file-reference.service'
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
+import { ContentProjectionService } from '~/processors/helper/helper.content-projection.service'
 import { ContentFormat } from '~/shared/types/content-format.type'
 import { InjectModel } from '~/transformers/model.transformer'
 import { dbTransforms } from '~/utils/db-transform.util'
@@ -21,7 +21,7 @@ export class DraftService {
     private readonly draftModel: MongooseModel<DraftModel>,
     private readonly fileReferenceService: FileReferenceService,
     private readonly draftHistoryService: DraftHistoryService,
-    private readonly lexicalService: LexicalService,
+    private readonly contentProjectionService: ContentProjectionService,
   ) {}
 
   get model() {
@@ -39,7 +39,7 @@ export class DraftService {
       }
     }
 
-    this.lexicalService.populateDraftText(dto)
+    this.contentProjectionService.populateDraftText(dto)
     const draft = await this.draftModel.create({
       ...dto,
       refId: dto.refId
@@ -71,7 +71,7 @@ export class DraftService {
     if (!draft) {
       throw new BizException(ErrorCodeEnum.DraftNotFound)
     }
-    this.lexicalService.populateDraftText(dto, draft)
+    this.contentProjectionService.populateDraftText(dto, draft)
 
     const hasContentChange = this.draftHistoryService.hasContentChange(
       {
@@ -261,7 +261,7 @@ export class DraftService {
         storedHistory,
       ),
     }
-    this.lexicalService.populateDraftText(resolved)
+    this.contentProjectionService.populateDraftText(resolved)
 
     const { history } = this.draftHistoryService.pushHistoryEntry(
       {

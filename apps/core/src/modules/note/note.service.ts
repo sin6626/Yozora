@@ -20,7 +20,7 @@ import { FileReferenceType } from '~/modules/file/file-reference.model'
 import { FileReferenceService } from '~/modules/file/file-reference.service'
 import { EventManagerService } from '~/processors/helper/helper.event.service'
 import { ImageService } from '~/processors/helper/helper.image.service'
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
+import { ContentProjectionService } from '~/processors/helper/helper.content-projection.service'
 import { InjectModel } from '~/transformers/model.transformer'
 import { isRichContent } from '~/utils/content.util'
 import { dbTransforms } from '~/utils/db-transform.util'
@@ -66,7 +66,7 @@ export class NoteService {
     private readonly imageService: ImageService,
     private readonly fileReferenceService: FileReferenceService,
     private readonly eventManager: EventManagerService,
-    private readonly lexicalService: LexicalService,
+    private readonly contentProjectionService: ContentProjectionService,
     private readonly slugTrackerService: SlugTrackerService,
     private readonly aiSlugBackfillService: AiSlugBackfillService,
     @Inject(forwardRef(() => CommentService))
@@ -330,7 +330,7 @@ export class NoteService {
   }
 
   public async create(document: NoteModel & { draftId?: string }) {
-    this.lexicalService.populateText(document)
+    this.contentProjectionService.populateText(document)
 
     const { draftId } = document
     const normalizedSlug = this.normalizeSlug(document.slug)
@@ -401,7 +401,7 @@ export class NoteService {
     if (!oldDoc) {
       throw new NoContentCanBeModifiedException()
     }
-    this.lexicalService.populateText(data, oldDoc)
+    this.contentProjectionService.populateText(data, oldDoc)
 
     const { draftId } = data
     const hasSlugInput = Object.prototype.hasOwnProperty.call(data, 'slug')

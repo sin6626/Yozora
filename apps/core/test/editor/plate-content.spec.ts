@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 
 import { zPrefer } from '~/common/zod'
 import { PostSchema } from '~/modules/post/post.schema'
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
+import { ContentProjectionService } from '~/processors/helper/helper.content-projection.service'
 import { WriteBaseSchemaWithRefine } from '~/shared/schema/write-base.schema'
 import { ContentFormat } from '~/shared/types/content-format.type'
 import {
@@ -27,7 +27,7 @@ import {
   stripLegacyPlateTagsFromText,
 } from '~/utils/plate-content.util'
 
-const service = new LexicalService()
+const service = new ContentProjectionService()
 
 const envelopeOf = (children: unknown[]) =>
   JSON.stringify(createEnvelope({ children } as any))

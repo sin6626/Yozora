@@ -10,7 +10,7 @@ import { FileReferenceType } from '~/modules/file/file-reference.model'
 import { FileReferenceService } from '~/modules/file/file-reference.service'
 import { EventManagerService } from '~/processors/helper/helper.event.service'
 import { ImageService } from '~/processors/helper/helper.image.service'
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
+import { ContentProjectionService } from '~/processors/helper/helper.content-projection.service'
 import { InjectModel } from '~/transformers/model.transformer'
 import { isRichContent } from '~/utils/content.util'
 import { dbTransforms } from '~/utils/db-transform.util'
@@ -29,7 +29,7 @@ export class PageService {
     private readonly imageService: ImageService,
     private readonly fileReferenceService: FileReferenceService,
     private readonly eventManager: EventManagerService,
-    private readonly lexicalService: LexicalService,
+    private readonly contentProjectionService: ContentProjectionService,
     @Inject(forwardRef(() => DraftService))
     private readonly draftService: DraftService,
   ) {}
@@ -39,7 +39,7 @@ export class PageService {
   }
 
   public async create(doc: PageModel & { draftId?: string }) {
-    this.lexicalService.populateText(doc)
+    this.contentProjectionService.populateText(doc)
 
     const { draftId } = doc
     const count = await this.model.countDocuments({})
@@ -107,7 +107,7 @@ export class PageService {
     if (!oldDoc) {
       throw new NoContentCanBeModifiedException()
     }
-    this.lexicalService.populateText(doc, oldDoc)
+    this.contentProjectionService.populateText(doc, oldDoc)
 
     const { draftId } = doc
 

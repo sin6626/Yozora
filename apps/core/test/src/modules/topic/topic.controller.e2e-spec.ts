@@ -1,4 +1,4 @@
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
+import { ContentProjectionService } from '~/processors/helper/helper.content-projection.service'
 import { APP_INTERCEPTOR, Reflector } from '@nestjs/core'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { dbHelper } from 'test/helper/db-mock.helper'
@@ -38,7 +38,7 @@ describe('TopicBaseController translation (e2e)', () => {
     app = await setupE2EApp({
       controllers: [TopicBaseController],
       providers: [
-        LexicalService,
+        ContentProjectionService,
         ...eventEmitterProvider,
         {
           provide: getModelToken(TopicModel.name),

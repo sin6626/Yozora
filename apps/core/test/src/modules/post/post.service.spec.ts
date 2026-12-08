@@ -24,7 +24,7 @@ import { PostService } from '~/modules/post/post.service'
 import { SlugTrackerService } from '~/modules/slug-tracker/slug-tracker.service'
 import { EventManagerService } from '~/processors/helper/helper.event.service'
 import { ImageService } from '~/processors/helper/helper.image.service'
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
+import { ContentProjectionService } from '~/processors/helper/helper.content-projection.service'
 import { scheduleManager } from '~/utils/schedule.util'
 import { getModelToken } from '~/transformers/model.transformer'
 
@@ -304,7 +304,7 @@ describe('PostService', () => {
           useValue: mockSlugTrackerService,
         },
         {
-          provide: LexicalService,
+          provide: ContentProjectionService,
           useValue: {
             lexicalToMarkdown: vi.fn().mockReturnValue(''),
             populateText: vi.fn(),

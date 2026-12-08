@@ -31,13 +31,13 @@ import { PageModel } from '~/modules/page/page.model'
 import { PageService } from '~/modules/page/page.service'
 import { PostModel } from '~/modules/post/post.model'
 import { PostService } from '~/modules/post/post.service'
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
+import { ContentProjectionService } from '~/processors/helper/helper.content-projection.service'
 import { ContentFormat } from '~/shared/types/content-format.type'
 import { getModelToken } from '~/transformers/model.transformer'
 import { extractImagesFromContent } from '~/utils/content.util'
 import { projectPlateContent } from '~/utils/plate-content.util'
 
-const projection = new LexicalService()
+const projection = new ContentProjectionService()
 const legacyMarkdown = '# Legacy Markdown\n\nBody paragraph.'
 const plateEmpty = JSON.stringify(
   createEnvelope({
@@ -121,7 +121,7 @@ async function services(format = ContentFormat.Plate) {
       PageService,
       DraftService,
       DraftHistoryService,
-      LexicalService,
+      ContentProjectionService,
       ...[PostModel, NoteModel, PageModel, DraftModel].map((modelClass) => ({
         provide: getModelToken(modelClass.name),
         useValue: model,
@@ -434,7 +434,7 @@ describe('persisted draft history', () => {
       providers: [
         DraftService,
         DraftHistoryService,
-        LexicalService,
+        ContentProjectionService,
         {
           provide: getModelToken(DraftModel.name),
           useValue: { findById: vi.fn().mockResolvedValue(stored) },
@@ -530,7 +530,7 @@ describe('preview HTTP contract', () => {
     const module = await Test.createTestingModule({
       controllers: [MarkdownController],
       providers: [
-        LexicalService,
+        ContentProjectionService,
         { provide: MarkdownService, useValue: markdownService },
         { provide: AuthService, useValue: auth },
       ],

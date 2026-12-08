@@ -35,7 +35,7 @@ import { PostService } from '~/modules/post/post.service'
 import { SlugTrackerModel } from '~/modules/slug-tracker/slug-tracker.model'
 import { SlugTrackerService } from '~/modules/slug-tracker/slug-tracker.service'
 import { HttpService } from '~/processors/helper/helper.http.service'
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
+import { ContentProjectionService } from '~/processors/helper/helper.content-projection.service'
 import { ContentFormat } from '~/shared/types/content-format.type'
 
 describe('Post ContentFormat (e2e)', async () => {
@@ -49,7 +49,7 @@ describe('Post ContentFormat (e2e)', async () => {
         provide: POST_SERVICE_TOKEN,
         useExisting: PostService,
       },
-      LexicalService,
+      ContentProjectionService,
       imageServiceProvider,
       CategoryService,
       {

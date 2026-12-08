@@ -1,4 +1,4 @@
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
+import { ContentProjectionService } from '~/processors/helper/helper.content-projection.service'
 import type { ModuleMetadata } from '@nestjs/common'
 import { APP_INTERCEPTOR } from '@nestjs/core'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
@@ -43,8 +43,8 @@ export const createE2EApp = (module: ModuleMetadata & E2EAppMetaData) => {
     nestModule.providers ||= []
 
     if (!nestModule.providers.some((provider) =>
-      typeof provider === 'function' ? provider === LexicalService : provider.provide === LexicalService,
-    )) nestModule.providers.push(LexicalService)
+      typeof provider === 'function' ? provider === ContentProjectionService : provider.provide === ContentProjectionService,
+    )) nestModule.providers.push(ContentProjectionService)
 
     nestModule.providers.push(
       {

@@ -22,7 +22,7 @@ import { FileReferenceType } from '~/modules/file/file-reference.model'
 import { FileReferenceService } from '~/modules/file/file-reference.service'
 import { EventManagerService } from '~/processors/helper/helper.event.service'
 import { ImageService } from '~/processors/helper/helper.image.service'
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
+import { ContentProjectionService } from '~/processors/helper/helper.content-projection.service'
 import { InjectModel } from '~/transformers/model.transformer'
 import { isRichContent } from '~/utils/content.util'
 import { dbTransforms } from '~/utils/db-transform.util'
@@ -52,7 +52,7 @@ export class PostService implements OnApplicationBootstrap {
     private readonly fileReferenceService: FileReferenceService,
     private readonly eventManager: EventManagerService,
     private readonly slugTrackerService: SlugTrackerService,
-    private readonly lexicalService: LexicalService,
+    private readonly contentProjectionService: ContentProjectionService,
     private readonly moduleRef: ModuleRef,
   ) {}
 
@@ -70,7 +70,7 @@ export class PostService implements OnApplicationBootstrap {
   }
 
   async create(post: PostModel & { draftId?: string }) {
-    this.lexicalService.populateText(post)
+    this.contentProjectionService.populateText(post)
 
     const { categoryId, draftId } = post
 
@@ -253,7 +253,7 @@ export class PostService implements OnApplicationBootstrap {
     if (!oldDocument) {
       throw new BizException(ErrorCodeEnum.PostNotFound)
     }
-    this.lexicalService.populateText(data, oldDocument)
+    this.contentProjectionService.populateText(data, oldDocument)
 
     const { draftId } = data
 

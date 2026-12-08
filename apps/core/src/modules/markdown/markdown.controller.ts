@@ -10,7 +10,7 @@ import { ApiController } from '~/common/decorators/api-controller.decorator'
 import { Auth } from '~/common/decorators/auth.decorator'
 import { HTTPDecorators } from '~/common/decorators/http.decorator'
 import { ArticleTypeEnum } from '~/constants/article.constant'
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
+import { ContentProjectionService } from '~/processors/helper/helper.content-projection.service'
 import { MongoIdDto } from '~/shared/dto/id.dto'
 
 import type { CategoryModel } from '../category/category.model'
@@ -26,14 +26,14 @@ import { MarkdownService } from './markdown.service'
 export class MarkdownController {
   constructor(
     private readonly service: MarkdownService,
-    private readonly lexicalService: LexicalService,
+    private readonly contentProjectionService: ContentProjectionService,
   ) {}
 
   @Post('/preview')
   @Auth()
   preview(@Body() body: ContentPreviewDto) {
     const content = { ...body }
-    this.lexicalService.populateText(content)
+    this.contentProjectionService.populateText(content)
     return { text: content.text ?? '' }
   }
 
