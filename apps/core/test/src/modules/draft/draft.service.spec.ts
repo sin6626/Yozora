@@ -13,6 +13,7 @@ import {
 import { BizException } from '~/common/exceptions/biz.exception'
 import { DraftModel, DraftRefType } from '~/modules/draft/draft.model'
 import { DraftService } from '~/modules/draft/draft.service'
+import { jsonDiffStrategy } from '~/modules/draft/diff'
 import { DraftHistoryService } from '~/modules/draft/draft-history.service'
 import { FileReferenceType } from '~/modules/file/file-reference.model'
 import { FileReferenceService } from '~/modules/file/file-reference.service'
@@ -1022,6 +1023,361 @@ describe('DraftService with FileReference integration', () => {
       const restored = await draftService.restoreVersion('platedraft4', 1)
       expect(restored.content).toBe(v1)
       expect(restored.title).toBe('Plate v1')
+    })
+  })
+
+  describe('Plate drafts with legacy Lexical history', () => {
+    const makeLexicalJson = (
+      paragraphs: string[],
+      images: string[] = [],
+    ) =>
+      JSON.stringify({
+        root: {
+          type: 'root',
+          version: 1,
+          children: [
+            ...paragraphs.map((text, index) => ({
+              type: 'paragraph',
+              version: 1,
+              $: { blockId: `p-${index}` },
+              children: [{ type: 'text', version: 1, text }],
+            })),
+            ...images.map((src, index) => ({
+              type: 'image',
+              version: 1,
+              $: { blockId: `img-${index}` },
+              src,
+            })),
+          ],
+        },
+      })
+
+    const makePlate = (text: string) =>
+      JSON.stringify(
+        createEnvelope({
+          children: [{ type: 'paragraph', children: [{ text }] }],
+        } as any),
+      )
+
+    const buildLegacyHistory = (options: {
+      startVersion: number
+      count: number
+      fullImage?: string
+      deltaImage?: string
+      brokenTailVersions?: number[]
+      missingBaseVersion?: number
+    }) => {
+      const baseParagraphs = Array.from(
+        { length: 20 },
+        (_, i) => `Legacy paragraph ${i} with enough text for compact JSON diffs.`,
+      )
+      const brokenSet = new Set(options.brokenTailVersions ?? [])
+      const now = Date.now()
+      const entries: any[] = []
+      const oldestVersion = options.startVersion - options.count + 1
+      let currentBaseVersion = oldestVersion
+      let currentBaseContent = makeLexicalJson(baseParagraphs)
+
+      for (let v = oldestVersion; v <= options.startVersion; v += 1) {
+        if (brokenSet.has(v)) {
+          const brokenBase = makeLexicalJson(baseParagraphs)
+          const brokenNext = makeLexicalJson([
+            `Broken delta v${v}`,
+            ...baseParagraphs.slice(1),
+          ])
+          entries.push({
+            version: v,
+            title: `Legacy v${v}`,
+            contentFormat: ContentFormat.Lexical,
+            content: jsonDiffStrategy.createPatch(brokenBase, brokenNext),
+            savedAt: new Date(now - (options.startVersion - v) * 1000),
+            isFullSnapshot: false,
+            baseVersion: options.missingBaseVersion ?? oldestVersion - 1,
+          })
+          continue
+        }
+
+        const isPlateTop = v === options.startVersion
+        if (isPlateTop) {
+          entries.push({
+            version: v,
+            title: `Plate v${v}`,
+            contentFormat: ContentFormat.Plate,
+            content: makePlate(`Plate snapshot v${v}`),
+            savedAt: new Date(now - (options.startVersion - v) * 1000),
+            isFullSnapshot: true,
+          })
+          continue
+        }
+
+        const isFull =
+          v % 5 === 1 || !entries.some((e) => e.isFullSnapshot)
+        if (isFull) {
+          const imgs =
+            options.fullImage && v === options.startVersion - 5
+              ? [options.fullImage]
+              : []
+          currentBaseVersion = v
+          currentBaseContent = makeLexicalJson(
+            [`Full snapshot v${v}`, ...baseParagraphs.slice(1)],
+            imgs,
+          )
+          entries.push({
+            version: v,
+            title: `Legacy v${v}`,
+            contentFormat: ContentFormat.Lexical,
+            content: currentBaseContent,
+            savedAt: new Date(now - (options.startVersion - v) * 1000),
+            isFullSnapshot: true,
+          })
+        } else if (v % 5 === 4) {
+          entries.push({
+            version: v,
+            title: `Legacy ref v${v}`,
+            contentFormat: ContentFormat.Lexical,
+            savedAt: new Date(now - (options.startVersion - v) * 1000),
+            isFullSnapshot: false,
+            refVersion: currentBaseVersion,
+            baseVersion: currentBaseVersion,
+          })
+        } else {
+          const imgs =
+            options.deltaImage && v === options.startVersion - 3
+              ? [options.deltaImage]
+              : []
+          const nextContent = makeLexicalJson(
+            [`Delta snapshot v${v}`, ...baseParagraphs.slice(1)],
+            imgs,
+          )
+          entries.push({
+            version: v,
+            title: `Legacy v${v}`,
+            contentFormat: ContentFormat.Lexical,
+            content: jsonDiffStrategy.createPatch(
+              currentBaseContent,
+              nextContent,
+            ),
+            savedAt: new Date(now - (options.startVersion - v) * 1000),
+            isFullSnapshot: false,
+            baseVersion: currentBaseVersion,
+          })
+        }
+      }
+
+      return entries.reverse()
+    }
+
+    it('trims, reads deltas, and keeps legacy history image references on a Plate draft', async () => {
+      const fullImg = 'https://img.example/legacy-full-only.png'
+      const deltaImg = 'https://img.example/legacy-delta-only.png'
+      const history = buildLegacyHistory({
+        startVersion: 101,
+        count: 100,
+        fullImage: fullImg,
+        deltaImage: deltaImg,
+      })
+      const draft = {
+        _id: 'plate-with-legacy',
+        id: 'plate-with-legacy',
+        refType: DraftRefType.Post,
+        title: 'Plate with legacy history',
+        text: 'Current Plate v102',
+        contentFormat: ContentFormat.Plate,
+        content: makePlate('Current Plate v102'),
+        version: 102,
+        history,
+        updated: new Date(),
+        created: new Date(),
+      }
+      mockDrafts.push(draft)
+
+      // Push updates until version 106 (106 % 5 === 1) triggers a full-snapshot trim
+      for (let next = 103; next <= 107; next += 1) {
+        await draftService.update('plate-with-legacy', {
+          content: makePlate(`Current Plate v${next}`),
+        })
+      }
+
+      const saved = mockDrafts.find((d) => d.id === 'plate-with-legacy')
+      expect(saved.version).toBe(107)
+      expect(saved.history.length).toBe(100)
+      expect(saved.history[0].isFullSnapshot).toBe(true)
+
+      // Read a legacy Lexical JSON delta entry (v98) and refVersion entry (v99)
+      const resolvedDelta = await draftService.getHistoryVersion(
+        'plate-with-legacy',
+        98,
+      )
+      expect(resolvedDelta.contentFormat).toBe(ContentFormat.Lexical)
+      expect(resolvedDelta.content).toContain('Delta snapshot v98')
+      expect(resolvedDelta.content).toContain(deltaImg)
+
+      const resolvedRef = await draftService.getHistoryVersion(
+        'plate-with-legacy',
+        99,
+      )
+      expect(resolvedRef.contentFormat).toBe(ContentFormat.Lexical)
+      expect(resolvedRef.content).toContain('Full snapshot v96')
+      expect(resolvedRef.content).toContain(fullImg)
+
+      // FileReferenceService.documentMedia must retain images that exist only in legacy Lexical history
+      const capturedUrls: string[] = []
+      const fakeModel = {
+        updateMany: vi.fn().mockImplementation(async (filter: any) => {
+          if (Array.isArray(filter?.fileUrl?.$in)) {
+            capturedUrls.push(...filter.fileUrl.$in)
+          }
+        }),
+      }
+      const realFileRef = new FileReferenceService(fakeModel as any, {} as any)
+      await realFileRef.activateReferences(
+        saved,
+        saved.id,
+        FileReferenceType.Draft,
+      )
+      expect(capturedUrls).toContain(fullImg)
+      expect(capturedUrls).toContain(deltaImg)
+    })
+
+    it('upgrades a Lexical draft to Plate without 400 when tail history entries reference a pruned baseVersion (Hot 100 scenario)', async () => {
+      const history = buildLegacyHistory({
+        startVersion: 136,
+        count: 100,
+        brokenTailVersions: [37, 38, 39, 40],
+        missingBaseVersion: 36,
+      })
+      const currentLexical = makeLexicalJson(['Hot 100 binary tree notes'])
+      const draft = {
+        _id: 'hot100-draft',
+        id: 'hot100-draft',
+        refType: DraftRefType.Post,
+        title: 'Hot 100: 二叉树',
+        text: 'Hot 100 binary tree notes',
+        contentFormat: ContentFormat.Lexical,
+        content: currentLexical,
+        version: 137,
+        history,
+        updated: new Date(),
+        created: new Date(),
+      }
+      mockDrafts.push(draft)
+
+      const migratedPlate = makePlate('Hot 100 binary tree notes (Plate)')
+      await draftService.update('hot100-draft', {
+        contentFormat: ContentFormat.Plate,
+        content: migratedPlate,
+      })
+
+      const saved = mockDrafts.find((d) => d.id === 'hot100-draft')
+      expect(saved.contentFormat).toBe(ContentFormat.Plate)
+      expect(saved.version).toBe(138)
+      expect(saved.history).toHaveLength(100)
+      expect(saved.history[0]).toMatchObject({
+        version: 137,
+        contentFormat: ContentFormat.Lexical,
+        isFullSnapshot: true,
+        content: currentLexical,
+      })
+      expect(saved.history[1]).toMatchObject({
+        version: 136,
+        contentFormat: ContentFormat.Plate,
+        isFullSnapshot: true,
+      })
+      // Unrestorable tail entries kept intact rather than aborting trim with 400
+      const brokenV40 = saved.history.find((h: any) => h.version === 40)
+      expect(brokenV40).toMatchObject({
+        version: 40,
+        isFullSnapshot: false,
+        baseVersion: 36,
+      })
+      // Restorable legacy history entries remain readable
+      const resolvedV42 = await draftService.getHistoryVersion(
+        'hot100-draft',
+        42,
+      )
+      expect(resolvedV42.content).toContain('Delta snapshot v42')
+    })
+
+    it('keeps an unrestorable entry as-is during trim while still materializing restorable entries whose base is trimmed away', async () => {
+      const baseParagraphs = Array.from(
+        { length: 20 },
+        (_, i) => `Trim window paragraph ${i} with enough text for diffing.`,
+      )
+      const baseV1 = makeLexicalJson(['Base v1', ...baseParagraphs.slice(1)])
+      const deltaV2 = makeLexicalJson(['Delta v2', ...baseParagraphs.slice(1)])
+      const now = Date.now()
+      const history: any[] = []
+
+      for (let v = 100; v >= 4; v -= 1) {
+        history.push({
+          version: v,
+          title: `v${v}`,
+          contentFormat: ContentFormat.Plate,
+          content: makePlate(`Plate v${v}`),
+          savedAt: new Date(now - (100 - v) * 1000),
+          isFullSnapshot: true,
+        })
+      }
+      // v3 references a non-existent baseVersion 999 (unrestorable)
+      history.push({
+        version: 3,
+        title: 'broken v3',
+        contentFormat: ContentFormat.Lexical,
+        content: jsonDiffStrategy.createPatch(baseV1, deltaV2),
+        savedAt: new Date(now - 97_000),
+        isFullSnapshot: false,
+        baseVersion: 999,
+      })
+      // v2 references v1, which will be trimmed out of the 100-entry window and must be materialized
+      history.push({
+        version: 2,
+        title: 'valid delta v2',
+        contentFormat: ContentFormat.Lexical,
+        content: jsonDiffStrategy.createPatch(baseV1, deltaV2),
+        savedAt: new Date(now - 98_000),
+        isFullSnapshot: false,
+        baseVersion: 1,
+      })
+      history.push({
+        version: 1,
+        title: 'base v1',
+        contentFormat: ContentFormat.Lexical,
+        content: baseV1,
+        savedAt: new Date(now - 99_000),
+        isFullSnapshot: true,
+      })
+
+      mockDrafts.push({
+        _id: 'mixed-broken-trim',
+        id: 'mixed-broken-trim',
+        refType: DraftRefType.Post,
+        title: 'Mixed broken trim',
+        text: 'v101',
+        contentFormat: ContentFormat.Plate,
+        content: makePlate('Plate v101'),
+        version: 101,
+        history,
+        updated: new Date(),
+        created: new Date(),
+      })
+
+      await draftService.update('mixed-broken-trim', {
+        content: makePlate('Plate v102'),
+      })
+
+      const saved = mockDrafts.find((d) => d.id === 'mixed-broken-trim')
+      expect(saved.version).toBe(102)
+      expect(saved.history).toHaveLength(100)
+      expect(saved.history.find((h: any) => h.version === 1)).toBeUndefined()
+      expect(saved.history.find((h: any) => h.version === 3)).toMatchObject({
+        version: 3,
+        isFullSnapshot: false,
+        baseVersion: 999,
+      })
+      const materializedV2 = saved.history.find((h: any) => h.version === 2)
+      expect(materializedV2.isFullSnapshot).toBe(true)
+      expect(materializedV2.baseVersion).toBeUndefined()
+      expect(materializedV2.content).toContain('Delta v2')
     })
   })
 })
