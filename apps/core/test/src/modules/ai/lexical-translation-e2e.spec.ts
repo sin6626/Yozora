@@ -27,7 +27,7 @@ import { TaskQueueProcessor } from '~/processors/task-queue'
 import { ContentFormat } from '~/shared/types/content-format.type'
 import { getModelToken } from '~/transformers/model.transformer'
 
-import { COMPLEX_EN_TO_ZH, complexDocData } from './complex-doc-data'
+import { COMPLEX_EN_TO_ZH, complexDocData } from '../../../../../../scripts/fixtures/complex-doc-data'
 import { lexicalData } from './real-world-lexical-data'
 
 const EN_TO_ZH: Record<string, string> = {

@@ -1,6 +1,6 @@
-// 本地写文章/手记，直接存进后台草稿箱（默认 Plate 富文本格式，保留 --legacy-lexical 兼容选项），
+// 本地写文章/手记，直接存进后台草稿箱（Plate 富文本格式），
 // 在后台打开草稿确认后由站长自己发布。脚本不提供发布。
-// 用法：pnpm draft <文章.md> [--prod] [--dry-run] [--force] [--legacy-lexical]
+// 用法：pnpm draft <文章.md> [--prod] [--dry-run] [--force]
 //   默认写本地 Core；--prod 才写线上；--dry-run 只转换、检查并打印结果，不上传图片、不写草稿。
 // 文件格式、令牌配置见 docs/writing-drafts.md。
 import { coreUrl } from "./lib/core-url.mjs";
@@ -10,8 +10,13 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import yaml from "js-yaml";
 import sharp from "sharp";
 import { rgbaToThumbHash } from "thumbhash";
-import { collectImageUrls, collectLinkCardUrls, lexicalToMarkdown, markdownToLexical } from "./lib/markdown-to-lexical.mjs";
-import { extractHtmlLinkMeta, markdownToPlate, plateToPublicMarkdown } from "./lib/markdown-to-plate.mjs";
+import {
+  collectImageUrls,
+  collectLinkCardUrls,
+  extractHtmlLinkMeta,
+  markdownToPlate,
+  plateToPublicMarkdown,
+} from "./lib/markdown-to-plate.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const configPath = join(root, ".local/publish.json");
@@ -23,8 +28,7 @@ const file = args.find((arg) => !arg.startsWith("--"));
 const target = args.includes("--prod") ? "prod" : "local";
 const dryRun = args.includes("--dry-run");
 const force = args.includes("--force");
-const legacyLexical = args.includes("--legacy-lexical");
-if (!file) fail("用法：pnpm draft <文章.md> [--prod] [--dry-run] [--force] [--legacy-lexical]");
+if (!file) fail("用法：pnpm draft <文章.md> [--prod] [--dry-run] [--force]");
 
 function fail(message) {
   console.error(`✗ ${message}`);
@@ -133,7 +137,7 @@ async function prepareImage(url) {
   const buffer = readFileSync(path);
   const meta = await imageMeta(buffer);
   if (dryRun) {
-    const previewSrc = legacyLexical ? url : `https://dry-run.local/${encodeURIComponent(basename(path))}`;
+    const previewSrc = `https://dry-run.local/${encodeURIComponent(basename(path))}`;
     return { src: previewSrc, ...meta };
   }
   const key = `${target}:${createHash("sha256").update(buffer).digest("hex")}`;
@@ -168,11 +172,9 @@ for (const url of collectLinkCardUrls(body)) links.set(url, await prepareLink(ur
 const galleryLayout = front.gallery ?? "grid";
 if (!["grid", "masonry", "carousel"].includes(galleryLayout)) fail("gallery 只能是 grid / masonry / carousel");
 
-const contentFormat = legacyLexical ? "lexical" : "plate";
-const payload = legacyLexical
-  ? markdownToLexical(body, { images, links, galleryLayout })
-  : markdownToPlate(body, { images, links, galleryLayout });
-const text = legacyLexical ? lexicalToMarkdown(payload) : plateToPublicMarkdown(payload);
+const contentFormat = "plate";
+const payload = markdownToPlate(body, { images, links, galleryLayout });
+const text = plateToPublicMarkdown(payload);
 
 if (dryRun) {
   const count = {};
@@ -181,11 +183,7 @@ if (dryRun) {
     if (node.type) count[node.type] = (count[node.type] ?? 0) + 1;
     node.children?.forEach(walk);
   };
-  if (legacyLexical) {
-    walk(payload.root);
-  } else {
-    payload.document.children.forEach(walk);
-  }
+  payload.document.children.forEach(walk);
   console.log(
     JSON.stringify(
       {
@@ -193,7 +191,7 @@ if (dryRun) {
         type: front.type,
         title: front.title,
         contentFormat,
-        ...(legacyLexical ? {} : { fingerprint: payload.schema.fingerprint }),
+        fingerprint: payload.schema.fingerprint,
         nodes: count,
         images: [...images.values()],
       },

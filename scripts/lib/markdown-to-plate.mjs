@@ -7,6 +7,7 @@
 // - 段落里单个裸网址 → linkCard（附标题、描述、封面、站点名与图标）
 // - 图片回填图床 URL、naturalWidth/naturalHeight/thumbhash；同段连续多图合并为 gallery
 // 输出经严格 validateDocument(..., { requireEnvelope: true }) 校验，保证与当前 Suzuri fingerprint 一致。
+import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import {
@@ -35,6 +36,30 @@ const SPOILER_MASK = "■■■";
 const META_TAG_RE = /<meta\b(?:[^>"']|"[^"]*"|'[^']*')*\/?>/gi;
 
 const remarkCodeParser = unified().use(remarkParse);
+const gfmParser = unified().use(remarkParse).use(remarkGfm);
+const plainAstText = (node) => node.value ?? node.children?.map(plainAstText).join("") ?? "";
+
+function collect(markdown, pick) {
+  const found = new Set();
+  const walk = (node) => {
+    const value = pick(node);
+    if (value) found.add(value);
+    node.children?.forEach(walk);
+  };
+  walk(gfmParser.runSync(gfmParser.parse(markdown)));
+  return [...found];
+}
+
+function cardUrl(paragraphNode) {
+  const [only] = paragraphNode.children;
+  return paragraphNode.children.length === 1 && only.type === "link" && plainAstText(only) === only.url ? only.url : null;
+}
+
+// 正文里出现的全部图片地址（本机路径或网址），供上传与算元数据
+export const collectImageUrls = (markdown) => collect(markdown, (node) => node.type === "image" && node.url);
+
+// 会变成链接卡片的网址（段落里只有一个裸网址），供预先抓标题与描述
+export const collectLinkCardUrls = (markdown) => collect(markdown, (node) => node.type === "paragraph" && cardUrl(node));
 
 // 用 CommonMark AST（unified + remark-parse）计算所有代码块覆盖的 0-based 行号集合。
 // 解析前把容器边界行（::: <kind> / :::）临时替换成保留原缩进的 "#" 避免影响块结构（同时不破坏列表内缩进围栏），行号 1:1 保持不变；

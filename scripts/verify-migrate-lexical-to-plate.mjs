@@ -3,10 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, readdir, rmdir, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
-import { createHeadlessEditor } from '@lexical/headless'
-import { allHeadlessNodes } from '@haklex/rich-headless'
-import { $toProjectedMarkdown } from '../apps/core/src/utils/lexical-projection.util.ts'
-import { complexDocData } from '../apps/core/test/src/modules/ai/complex-doc-data.ts'
+import { complexDocData } from './fixtures/complex-doc-data.ts'
 import {
   collectMedia,
   createEnvelope,
@@ -340,14 +337,10 @@ assert.deepEqual(blockedDoc.report.unsupported.map(({ type, path }) => [type, pa
 ])
 assert.deepEqual({ ...blockedDoc.report.after }, {})
 
-// 6. Core fixture & projection parity
+// 6. Core fixture conversion check
 const adapted = converted(state(...complexDocData.root.children))
 assert.equal(adapted.report.before.banner, 1)
 assert.equal(adapted.report.after.callout, 3)
-const common = { root: { ...complexDocData.root, children: complexDocData.root.children.slice(0, 1) } }
-const editor = createHeadlessEditor({ nodes: allHeadlessNodes, onError(e) { throw e } })
-editor.setEditorState(editor.parseEditorState(JSON.stringify(common)))
-assert.equal(converted(common).markdown.trim(), editor.read(() => $toProjectedMarkdown(() => '')).trim())
 
 for (const doc of [
   state(para({ type: 'link', url: 'javascript:alert(1)', children: [text('bad')] })),

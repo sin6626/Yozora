@@ -1,7 +1,6 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { TEXT_TYPE_TO_FORMAT } from 'lexical'
 import {
   SUZURI_EMBED_PROVIDERS,
   SUZURI_GALLERY_LAYOUTS,
@@ -17,6 +16,21 @@ import {
   parseEmbedUrl,
   validateDocument,
 } from '../../apps/core/node_modules/@suzuri/editor/dist/schema/index.js'
+
+// Inlined from Lexical TEXT_TYPE_TO_FORMAT so the migration bridge stays zero-dependency on `lexical`.
+const TEXT_TYPE_TO_FORMAT = {
+  bold: 1,
+  italic: 2,
+  strikethrough: 4,
+  underline: 8,
+  code: 16,
+  subscript: 32,
+  superscript: 64,
+  highlight: 128,
+  lowercase: 256,
+  uppercase: 512,
+  capitalize: 1024,
+}
 
 // Only these source fields are consumed or deliberately accounted for below.
 // `nested-doc` is intentionally absent so it always blocks as `unsupported`.
