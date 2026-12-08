@@ -6,7 +6,8 @@ import { Types } from 'mongoose'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { RequestContext } from '~/common/contexts/request.context'
-import { CommentModel } from '~/modules/comment/comment.model'
+import { BizException } from '~/common/exceptions/biz.exception'
+import { CommentAnchorMode, CommentModel } from '~/modules/comment/comment.model'
 import {
   AnonymousCommentSchema,
   AnonymousReplyCommentSchema,
@@ -19,7 +20,6 @@ import { OwnerService } from '~/modules/owner/owner.service'
 import { ReaderService } from '~/modules/reader/reader.service'
 import { DatabaseService } from '~/processors/database/database.service'
 import { EventManagerService } from '~/processors/helper/helper.event.service'
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
 import type { BizIncomingMessage } from '~/transformers/get-req.transformer'
 import { getModelToken } from '~/transformers/model.transformer'
 
@@ -119,7 +119,6 @@ describe('CommentService logged-in identity handling', () => {
       providers: [
         CommentService,
         { provide: getModelToken('CommentModel'), useValue: mockCommentModel },
-        { provide: getModelToken('AITranslationModel'), useValue: {} },
         {
           provide: DatabaseService,
           useValue: {
@@ -152,7 +151,6 @@ describe('CommentService logged-in identity handling', () => {
           provide: ReaderService,
           useValue: mockReaderService,
         },
-        { provide: LexicalService, useValue: new LexicalService() },
       ],
     }).compile()
 
@@ -189,6 +187,29 @@ describe('CommentService logged-in identity handling', () => {
     expect(createdDoc.author).toBeUndefined()
     expect(createdDoc.mail).toBeUndefined()
     expect(createdDoc.avatar).toBeUndefined()
+  })
+
+  it('rejects creating comments with an anchor payload', async () => {
+    const request = {
+      isAuthenticated: false,
+      isGuest: true,
+    } as BizIncomingMessage
+    const response = {} as ServerResponse
+
+    await expect(
+      RequestContext.run(new RequestContext(request, response), () =>
+        service.createComment(refId, {
+          text: 'anchored',
+          anchor: {
+            mode: CommentAnchorMode.Block,
+            blockId: 'block-1',
+            blockType: 'paragraph',
+            blockFingerprint: 'fp',
+            snapshotText: 'hello',
+          },
+        }),
+      ),
+    ).rejects.toThrow(BizException)
   })
 
   it('hydrates reader-linked comments with dynamic reader identity', async () => {

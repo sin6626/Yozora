@@ -9,7 +9,6 @@ import { OwnerService } from '~/modules/owner/owner.service'
 import { ReaderService } from '~/modules/reader/reader.service'
 import { DatabaseService } from '~/processors/database/database.service'
 import { EventManagerService } from '~/processors/helper/helper.event.service'
-import { LexicalService } from '~/processors/helper/helper.lexical.service'
 import { getModelToken } from '~/transformers/model.transformer'
 
 const makeQueryChain = (result: unknown) => {
@@ -52,7 +51,6 @@ describe('CommentService thread model', () => {
       providers: [
         CommentService,
         { provide: getModelToken('CommentModel'), useValue: mockCommentModel },
-        { provide: getModelToken('AITranslationModel'), useValue: {} },
         {
           provide: DatabaseService,
           useValue: {
@@ -78,7 +76,6 @@ describe('CommentService thread model', () => {
           provide: ReaderService,
           useValue: { findReaderInIds: vi.fn().mockResolvedValue([]) },
         },
-        { provide: LexicalService, useValue: new LexicalService() },
         {
           provide: ConfigsService,
           useValue: {
