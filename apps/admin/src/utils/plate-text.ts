@@ -14,32 +14,47 @@ export function plateMarkdown(content?: string): string {
   }
 }
 
-/** The Markdown to diff for a document: derived from `content` for Plate, the stored `text` otherwise. */
+/** Zero-dependency plain text extraction for legacy Lexical history entries that omit `text`. */
+export function lexicalPlainText(content?: string): string {
+  if (!content) return ''
+  try {
+    const state = JSON.parse(content)
+    const parts: string[] = []
+    const walk = (node: any) => {
+      if (!node || typeof node !== 'object') return
+      if (typeof node.text === 'string') parts.push(node.text)
+      else if (node.type === 'linebreak') parts.push('\n')
+      else if (typeof node.code === 'string') parts.push(node.code)
+      if (Array.isArray(node.children)) {
+        for (const child of node.children) walk(child)
+        if (['paragraph', 'heading', 'listitem', 'quote'].includes(node.type)) {
+          parts.push('\n')
+        }
+      }
+      if (node.content && typeof node.content === 'object' && 'root' in node.content) {
+        walk(node.content.root)
+      }
+    }
+    walk(state?.root)
+    return parts.join('').replace(/\n{3,}/g, '\n\n').trim()
+  } catch {
+    return ''
+  }
+}
+
+/** The text to diff for a document: derived from `content` for Plate or legacy Lexical without `text`, stored `text` otherwise. */
 export function diffTextOf(doc: {
   contentFormat?: string
   content?: string
   text?: string
 }): string {
-  return doc.contentFormat === 'plate' && doc.content
-    ? plateMarkdown(doc.content)
-    : (doc.text ?? '')
-}
-
-/**
- * Whether two versions can be compared as Lexical JSON (the Haklex rich diff).
- * Only when both sides are Lexical: a Plate envelope fed to the Lexical differ throws
- * (e.g. a migrated Plate post whose old draft is still Lexical); everything else diffs the Markdown.
- */
-export function canLexicalDiff(
-  a: { contentFormat?: string; content?: string },
-  b: { contentFormat?: string; content?: string },
-): boolean {
-  return (
-    a.contentFormat === 'lexical' &&
-    b.contentFormat === 'lexical' &&
-    !!a.content &&
-    !!b.content
-  )
+  if (doc.contentFormat === 'plate' && doc.content) {
+    return plateMarkdown(doc.content)
+  }
+  if (doc.contentFormat === 'lexical' && !doc.text && doc.content) {
+    return lexicalPlainText(doc.content)
+  }
+  return doc.text ?? ''
 }
 
 /** User-facing editor format name (keeps internal `'plate'` storage enum out of UI copy). */
@@ -58,22 +73,19 @@ export function contentFormatLabel(format?: string): string {
 }
 
 /**
- * Whether restoring `candidate` into `published` must be blocked so a migrated
- * Suzuri (`plate`) document cannot be regressed back to the legacy Lexical editor.
+ * Legacy Lexical candidates are strictly read-only and can never be recovered
+ * regardless of the published document format.
  */
 export function isLegacyLexicalRecoveryBlocked(
-  published?: { contentFormat?: string } | null,
+  _published?: { contentFormat?: string } | null,
   candidate?: { contentFormat?: string } | null,
 ): boolean {
-  return (
-    published?.contentFormat === 'plate' &&
-    candidate?.contentFormat === 'lexical'
-  )
+  return candidate?.contentFormat === 'lexical'
 }
 
 /**
  * Whether scene-2 editing of a published document should open the draft recovery modal.
- * Skips stale legacy Lexical drafts when the published document is already Suzuri (`plate`).
+ * Skips stale legacy Lexical drafts since they can no longer be edited or recovered.
  */
 export function shouldPromptDraftRecovery(
   published: { contentFormat?: string },
@@ -83,18 +95,21 @@ export function shouldPromptDraftRecovery(
   return !isLegacyLexicalRecoveryBlocked(published, draft)
 }
 
-/** A short warning when restoring `version` would change the published document's format. */
+/** A short warning when restoring `version` is blocked or would change the published document's format. */
 export function formatChangeNotice(
   published: { contentFormat?: string },
   version: { contentFormat?: string },
 ): string | null {
   const from = published.contentFormat || 'markdown'
   const to = version.contentFormat || 'markdown'
-  if (from === to) return null
   const fromLabel = contentFormatLabel(from)
   const toLabel = contentFormatLabel(to)
   if (isLegacyLexicalRecoveryBlocked(published, version)) {
-    return `这个版本是旧版 ${toLabel} 格式，已发布的是 ${fromLabel} 格式；对比按两边的 Markdown 文字进行，为避免切回旧编辑器，不支持恢复此版本。`
+    if (from === to) {
+      return `这个版本是旧版 ${toLabel} 格式；后台已不支持恢复此版本。`
+    }
+    return `这个版本是旧版 ${toLabel} 格式，已发布的是 ${fromLabel} 格式；对比按两边的文字进行，后台已不支持恢复此版本。`
   }
+  if (from === to) return null
   return `这个版本是 ${toLabel} 格式，已发布的是 ${fromLabel} 格式；对比按两边的 Markdown 文字进行，恢复后会按 ${toLabel} 格式保存。`
 }

@@ -47,7 +47,7 @@ try {
     name: cookie.slice(0, separator), value: cookie.slice(separator + 1),
     domain: base.hostname, path: '/', httpOnly: true, sameSite: 'Lax',
   }])
-  await page.goto(`${baseUrl}#/debug/rich`)
+  await page.goto(`${baseUrl}#/debug/suzuri`)
   const editor = page.locator('[contenteditable=true]').first()
   await editor.waitFor()
   await editor.click()
@@ -109,7 +109,7 @@ try {
   evidence.checks.push(development
     ? 'Monaco accepts native typing and loads both Vite development workers'
     : 'Monaco accepts native typing and loads TypeScript and editor workers under the configured base')
-  await page.goto(`${baseUrl}#/debug/rich`)
+  await page.goto(`${baseUrl}#/debug/suzuri`)
   await page.locator('[contenteditable=true]').first().waitFor()
   evidence.checks.push('React editor remounts after leaving the route')
   assert.deepEqual(evidence.blockedWrites, [])

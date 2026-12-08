@@ -25,8 +25,8 @@ const { hasRichContent, richContentForComparison } = load('utils/rich-content.ts
 const { isRichFormat, lexicalOverwriteError, publishFormatError } = load('shared/types/base.ts')
 const {
   diffTextOf,
+  lexicalPlainText,
   plateMarkdown,
-  canLexicalDiff,
   contentFormatLabel,
   isLegacyLexicalRecoveryBlocked,
   shouldPromptDraftRecovery,
@@ -74,6 +74,26 @@ assert.equal(plateMarkdown(envelope([{ type: 'heading', level: 2, children: [{ t
 assert.equal(plateMarkdown('{oops'), '', '坏内容得到空文本，不报错')
 assert.equal(diffTextOf({ contentFormat: 'plate', content: words, text: '旧的' }), '你好', 'Plate 用派生的 Markdown 对比')
 assert.equal(diffTextOf({ contentFormat: 'lexical', content: '{}', text: 'lexical text' }), 'lexical text')
+const legacyLexicalContent = JSON.stringify({
+  root: {
+    type: 'root',
+    children: [
+      { type: 'heading', children: [{ type: 'text', text: '旧标题' }] },
+      { type: 'paragraph', children: [{ type: 'text', text: '第一段' }, { type: 'linebreak' }, { type: 'text', text: '第二行' }] },
+      { type: 'code-block', code: 'const x = 1' },
+    ],
+  },
+})
+assert.equal(
+  lexicalPlainText(legacyLexicalContent),
+  '旧标题\n第一段\n第二行\nconst x = 1',
+  'lexicalPlainText 零依赖提取旧 Lexical 纯文本',
+)
+assert.equal(
+  diffTextOf({ contentFormat: 'lexical', content: legacyLexicalContent }),
+  '旧标题\n第一段\n第二行\nconst x = 1',
+  '缺 text 的旧 Lexical 历史条目走 diffTextOf 时应提取纯文本',
+)
 assert.equal(diffTextOf({ contentFormat: 'markdown', text: 'md' }), 'md')
 
 // 自动保存 → 重新打开 → 修链接 → 发布：Core 允许草稿带编辑中的占位链接（https://）保存，严格的编辑器初始化会抛错
@@ -195,8 +215,22 @@ assert.match(readFileSync(new URL('src/components/editor/write-editor/PlateWrite
   assert.equal(mixed.newText, '## Plate B', 'Plate 版本从 content 投影，不拿当前格式套旧版本')
   const reverse = diffSides(plateV2, { contentFormat: 'markdown', text: 'md now' })
   assert.equal(reverse.oldText, '## Plate B', '旧版本是 Plate、当前是 Markdown 时旧版本照样投影')
-  assert.equal(diffSides({ contentFormat: 'lexical', content: '{"a":1}' }, { contentFormat: 'lexical', content: '{"a":2}' }).kind, 'rich', '两边都是 Lexical 用富文本对比')
-  assert.equal(diffSides({ contentFormat: 'lexical', content: '{"a":1}', text: 'lex' }, plateV2).kind, 'text', '一边不是 Lexical 就按文字对比')
+  assert.equal(
+    diffSides(
+      { contentFormat: 'lexical', content: legacyLexicalContent },
+      { contentFormat: 'lexical', content: '{"root":{"type":"root","children":[{"type":"paragraph","children":[{"type":"text","text":"新旧对照"}]}]}}' },
+    ).kind,
+    'text',
+    '所有草稿版本对比（含旧版 Lexical）统一按文本对比',
+  )
+  assert.equal(
+    diffSides(
+      { contentFormat: 'lexical', content: legacyLexicalContent },
+      plateV2,
+    ).oldText,
+    '旧标题\n第一段\n第二行\nconst x = 1',
+    '缺 text 的旧版 Lexical 历史在草稿箱对比时提取纯文本',
+  )
   const base = readFileSync(new URL('src/views/drafts/components/draft-detail-base.tsx', admin), 'utf8')
   assert.ok(base.includes('buildVersionList(') && !/isCurrent: index === 0/.test(base), '草稿箱用草稿本身作当前版本')
   assert.ok(readFileSync(new URL('src/views/drafts/components/draft-detail.tsx', admin), 'utf8').includes('diffSides('), '对比按各自格式')
@@ -434,12 +468,8 @@ for (const [file, tag] of usages) {
   })
 }
 
-// 迁移后的 Plate 文章还带着旧的 Lexical 草稿：恢复弹窗不能拿 Plate 信封喂给 Lexical 对比器（@haklex/rich-diff 会抛错），
-// 面向用户文案统一使用 Suzuri（不暴露内部枚举名 plate），并禁止把已发布 Suzuri（plate）内容恢复回旧版 Lexical。
-const lexicalDoc = { contentFormat: 'lexical', content: '{"root":{}}' }
-assert.equal(canLexicalDiff(lexicalDoc, lexicalDoc), true)
-assert.equal(canLexicalDiff({ contentFormat: 'plate', content: words }, lexicalDoc), false, 'Plate 对 Lexical 不走 Lexical 对比')
-assert.equal(canLexicalDiff(lexicalDoc, { contentFormat: 'lexical' }), false, '缺正文不走 Lexical 对比')
+// 拆除 Haklex 后，所有旧版 Lexical 候选一律只读不可恢复，且统一走文本对比；
+// 面向用户文案统一使用 Suzuri（不暴露内部枚举名 plate）。
 
 // 任务 A：用户可见文案统一使用 Suzuri，不暴露内部术语 Plate / plate
 assert.equal(contentFormatLabel('plate'), 'Suzuri')
@@ -453,19 +483,24 @@ const blockedNotice = formatChangeNotice({ contentFormat: 'plate' }, { contentFo
 assert.ok(blockedNotice, '格式不同要提示')
 assert.match(blockedNotice, /Lexical 格式/, '提示应显示 Lexical')
 assert.match(blockedNotice, /Suzuri 格式/, '提示应显示 Suzuri 而非内部枚举 plate')
-assert.match(blockedNotice, /不支持恢复/, '已发布 Suzuri 遇到旧版 Lexical 历史版本时应明确提示不支持恢复')
+assert.match(blockedNotice, /不支持恢复/, '遇到旧版 Lexical 历史版本时应明确提示不支持恢复')
 assert.equal(/plate/i.test(blockedNotice), false, `面向用户提示不得暴露 Plate/plate：${blockedNotice}`)
+const sameLegacyNotice = formatChangeNotice({ contentFormat: 'lexical' }, { contentFormat: 'lexical' })
+assert.ok(sameLegacyNotice && /不支持恢复/.test(sameLegacyNotice) && !/plate/i.test(sameLegacyNotice), '旧版 Lexical 对旧版 Lexical 也应提示不支持恢复')
 const mdToSuzuriNotice = formatChangeNotice({ contentFormat: 'markdown' }, { contentFormat: 'plate' })
 assert.ok(mdToSuzuriNotice)
 assert.match(mdToSuzuriNotice, /Suzuri 格式.*Markdown 格式.*Suzuri 格式保存/)
 assert.equal(/plate/i.test(mdToSuzuriNotice), false, `Markdown → Suzuri 提示不得暴露 Plate/plate：${mdToSuzuriNotice}`)
 assert.equal(formatChangeNotice({ contentFormat: 'plate' }, { contentFormat: 'plate' }), null)
 {
-  const richWriteSrc = readFileSync(new URL('src/components/editor/write-editor/RichWriteEditor.tsx', admin), 'utf8')
-  const alertStart = richWriteSrc.indexOf('data-testid="lexical-legacy-notice"')
-  const alertEnd = richWriteSrc.indexOf('</NAlert>', alertStart)
-  const alertBlock = richWriteSrc.slice(alertStart, alertEnd)
-  assert.ok(alertBlock.includes('新编辑器（Suzuri）') && alertBlock.includes('不会变成 Suzuri'), '旧版 Lexical 警告条应面向用户展示 Suzuri')
+  const writeEditorSrc = readFileSync(new URL('src/components/editor/write-editor/index.tsx', admin), 'utf8')
+  const alertStart = writeEditorSrc.indexOf('data-testid="lexical-legacy-notice"')
+  assert.ok(alertStart > 0, 'write-editor/index.tsx 必须包含旧版 Lexical 只读警告条')
+  const alertEnd = writeEditorSrc.indexOf('</NAlert>', alertStart)
+  const alertBlock = writeEditorSrc.slice(alertStart, alertEnd)
+  assert.ok(alertBlock.includes('新编辑器（Suzuri）') && alertBlock.includes('只读展示'), '旧版 Lexical 警告条应面向用户展示 Suzuri 且说明只读')
+  assert.equal(/plate/i.test(alertBlock), false, '旧版 Lexical 警告条不得暴露 Plate')
+  assert.ok(writeEditorSrc.includes('data-testid="lexical-readonly-text"'), '旧版 Lexical 应渲染纯文本只读区')
   // 全局静态守卫：apps/admin/src 下面向用户的中文文案不得暴露内部术语 "Plate"
   const adminTsFiles = readdirSync(new URL('src/', admin), { recursive: true }).filter(
     (f) => /\.(ts|tsx|vue)$/.test(f) && !f.endsWith('.d.ts'),
@@ -489,13 +524,14 @@ assert.equal(formatChangeNotice({ contentFormat: 'plate' }, { contentFormat: 'pl
   assert.equal(isLegacyLexicalRecoveryBlocked({ contentFormat: 'plate' }, { contentFormat: 'lexical' }), true)
   assert.equal(isLegacyLexicalRecoveryBlocked({ contentFormat: 'plate' }, { contentFormat: 'plate' }), false)
   assert.equal(isLegacyLexicalRecoveryBlocked({ contentFormat: 'plate' }, { contentFormat: 'markdown' }), false)
-  assert.equal(isLegacyLexicalRecoveryBlocked({ contentFormat: 'markdown' }, { contentFormat: 'lexical' }), false)
+  assert.equal(isLegacyLexicalRecoveryBlocked({ contentFormat: 'markdown' }, { contentFormat: 'lexical' }), true, '拆除 Haklex 后，Markdown 文章也不得恢复旧版 Lexical 草稿')
+  assert.equal(isLegacyLexicalRecoveryBlocked({ contentFormat: 'lexical' }, { contentFormat: 'lexical' }), true, '任何旧版 Lexical 候选一律不可恢复')
   assert.equal(isLegacyLexicalRecoveryBlocked({ contentFormat: 'markdown' }, { contentFormat: 'plate' }), false)
   assert.equal(shouldPromptDraftRecovery({ contentFormat: 'plate' }, { contentFormat: 'lexical' }), false)
   assert.equal(shouldPromptDraftRecovery({ contentFormat: 'plate' }, { contentFormat: 'plate' }), true)
   assert.equal(shouldPromptDraftRecovery({ contentFormat: 'markdown' }, { contentFormat: 'markdown' }), true)
   assert.equal(shouldPromptDraftRecovery({ contentFormat: 'markdown' }, { contentFormat: 'plate' }), true)
-  assert.equal(shouldPromptDraftRecovery({ contentFormat: 'markdown' }, { contentFormat: 'lexical' }), true)
+  assert.equal(shouldPromptDraftRecovery({ contentFormat: 'markdown' }, { contentFormat: 'lexical' }), false, 'Markdown 文章遇到旧版 Lexical 关联草稿时跳过恢复弹窗')
   assert.equal(shouldPromptDraftRecovery({ contentFormat: 'plate' }, null), false)
 
   for (const page of ['manage-posts', 'manage-notes', 'manage-pages']) {
@@ -506,8 +542,8 @@ assert.equal(formatChangeNotice({ contentFormat: 'plate' }, { contentFormat: 'pl
   // 直接运行真实 useWriteDraft：覆盖场景 1 / 场景 2 / 场景 3 与历史版本恢复拦截
   const plateTextExports = {
     diffTextOf,
+    lexicalPlainText,
     plateMarkdown,
-    canLexicalDiff,
     contentFormatLabel,
     isLegacyLexicalRecoveryBlocked,
     shouldPromptDraftRecovery,
@@ -744,7 +780,6 @@ assert.equal(formatChangeNotice({ contentFormat: 'plate' }, { contentFormat: 'pl
     const modalMod = { exports: {} }
     const modalMocks = {
       vue: { ...vue, onBeforeUnmount: () => {} },
-      jsondiffpatch: { diff: () => undefined },
       'lucide-vue-next': { GitCompare: stubComp('GitCompare'), X: stubComp('X') },
       'naive-ui': {
         NButton: stubComp('NButton'),
@@ -756,7 +791,6 @@ assert.equal(formatChangeNotice({ contentFormat: 'plate' }, { contentFormat: 'pl
         useQuery: () => ({ data: historyList, isLoading: vue.ref(false) }),
       },
       '~/api/drafts': { draftsApi: fakeDraftsApi },
-      '~/components/editor/rich/RichDiffBridge': { RichDiffBridge: stubComp('RichDiffBridge') },
       '~/components/layout': { SplitPanel: stubComp('SplitPanel') },
       './diff-preview': { DiffPreview: stubComp('DiffPreview') },
       './version-list-item': { VersionListItem: stubComp('VersionListItem') },

@@ -90,9 +90,12 @@ await check(
   'image-only content is dirty and saved with a fallback title',
   async () => {
     const ctx = mount({
-      contentFormat: 'lexical',
+      contentFormat: 'plate',
       content: JSON.stringify({
-        root: { type: 'root', children: [{ type: 'image', src: '/test.png' }] },
+        schema: { name: 'suzuri', version: 1, fingerprint: 'test' },
+        document: {
+          children: [{ type: 'image', url: '/test.png', children: [{ text: '' }] }],
+        },
       }),
     })
     try {
@@ -108,6 +111,38 @@ await check(
     }
   },
 )
+await check(
+  'legacy lexical drafts are strictly read-only and never trigger autosave or manual saves',
+  async () => {
+    const ctx = mount({
+      title: 'Legacy draft',
+      text: 'legacy body',
+      contentFormat: 'lexical',
+      content: JSON.stringify({
+        root: {
+          type: 'root',
+          children: [{ type: 'paragraph', children: [{ type: 'text', text: 'legacy body' }] }],
+        },
+      }),
+    })
+    mock.timers.enable({ apis: ['setInterval'] })
+    try {
+      assert.equal(ctx.draft.checkIsSynced(), true)
+      await ctx.draft.saveImmediately()
+      ctx.draft.saveDraft()
+      ctx.draft.startAutoSave()
+      mock.timers.tick(20000)
+      ctx.data.title = 'Edited legacy title'
+      ctx.data.text = 'Edited legacy body'
+      assert.equal(ctx.draft.checkIsSynced(), true)
+      await ctx.draft.saveImmediately()
+      assert.equal(requests.length, 0)
+    } finally {
+      ctx.unmount()
+      mock.timers.reset()
+    }
+  },
+)
 for (const initialize of [
   'loadDraftById',
   'loadDraftByRef',
@@ -115,17 +150,17 @@ for (const initialize of [
   'saveImmediately',
 ]) {
   await check(
-    `${initialize} ignores derived lexical text but preserves content and metadata changes`,
+    `${initialize} ignores derived plate text but preserves content and metadata changes`,
     async () => {
       const ctx = mount()
       const serverData = {
         title: 'Image draft',
         text: '![](/test.png)',
-        contentFormat: 'lexical',
+        contentFormat: 'plate',
         content: JSON.stringify({
-          root: {
-            type: 'root',
-            children: [{ type: 'image', src: '/test.png' }],
+          schema: { name: 'suzuri', version: 1, fingerprint: 'test' },
+          document: {
+            children: [{ type: 'image', url: '/test.png', children: [{ text: '' }] }],
           },
         }),
         images: [],
@@ -154,7 +189,7 @@ for (const initialize of [
         }
         assert.equal(ctx.draft.checkIsSynced(), true)
 
-        // RichEditor emits this textChange when its native transformers omit images.
+        // Editor textChange projection may differ or omit images without changing rich content.
         ctx.data.text = ''
         assert.equal(ctx.draft.checkIsSynced(), true)
         assert.equal(ctx.draft.hasUnsavedChanges.value, false)
@@ -366,7 +401,7 @@ await check(
 )
 await check('editor caches and JSON key order do not save untouched content', async () => {
   const state = { root: { type: 'root', children: [{ type: 'quote', $: { blockId: 'quote-id' }, children: [{ type: 'paragraph', children: [{ type: 'text', text: 'Bold', format: 1, style: '' }] }] }] } }
-  const ctx = mount({ title: 'Existing quote', contentFormat: 'lexical', content: JSON.stringify(state) })
+  const ctx = mount({ title: 'Existing quote', contentFormat: 'plate', content: JSON.stringify(state) })
   try {
     ctx.draft.syncMemory()
     const rendered = structuredClone(state)
@@ -423,7 +458,7 @@ await check('editor caches and JSON key order do not save untouched content', as
 await check('missing and null link titles are equivalent, real titles still save', async () => {
   const link = { type: 'link', url: 'https://example.invalid/', children: [{ type: 'text', text: 'Link' }] }
   const value = { root: { type: 'root', children: [{ type: 'banner', content: { root: { type: 'root', children: [{ type: 'paragraph', children: [link] }] } } }] } }
-  const ctx = mount({ title: 'Link defaults', contentFormat: 'lexical', content: JSON.stringify(value) })
+  const ctx = mount({ title: 'Link defaults', contentFormat: 'plate', content: JSON.stringify(value) })
   try {
     ctx.draft.syncMemory()
     link.title = null

@@ -66,7 +66,6 @@ export default ({ mode }) => {
     ],
 
     resolve: {
-      dedupe: ['@haklex/rich-editor'],
       alias: {
         path: 'path-browserify',
         os: 'os-browserify',

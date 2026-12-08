@@ -1,7 +1,6 @@
 import type { TopicModel } from '@mx-space/api-client'
 import { add } from 'date-fns'
 import { isString } from 'es-toolkit/compat'
-import type { LexicalEditor } from 'lexical'
 import {
   BookmarkIcon,
   MapPinIcon,
@@ -17,7 +16,6 @@ import {
   onMounted,
   reactive,
   ref,
-  shallowRef,
   toRaw,
   watchEffect,
 } from 'vue'
@@ -31,7 +29,6 @@ import { HeaderActionButton } from '~/components/button/header-action-button'
 import { DraftListModal } from '~/components/draft/draft-list-modal'
 import { DraftRecoveryModal } from '~/components/draft/draft-recovery-modal'
 import { DraftSaveIndicator } from '~/components/draft/draft-save-indicator'
-import { LexicalDebugButton } from '~/components/drawer/lexical-debug-drawer'
 import {
   FieldGroup,
   FormField,
@@ -134,7 +131,6 @@ const NoteWriteView = defineComponent(() => {
   const parsePayloadIntoReactiveData = (payload: NoteModel) =>
     useParsePayloadIntoData(data)(payload)
   const data = reactive<NoteReactiveType>(resetReactive())
-  const lexicalEditor = shallowRef<LexicalEditor | null>(null)
   const nid = ref<number>()
 
   const applyDraft = (
@@ -258,7 +254,7 @@ const NoteWriteView = defineComponent(() => {
       toast.error(uploading)
       return
     }
-    // 旧版 Lexical 只能按 Lexical 保存：提交前现读库里的格式（见 publishFormatError）
+    // 提交前现读库里的格式校验，防止覆盖旧格式内容（见 publishFormatError）
     const formatError = await publishFormatError(
       isString(actualRefId.value) ? actualRefId.value : undefined,
       data.contentFormat,
@@ -345,21 +341,18 @@ const NoteWriteView = defineComponent(() => {
 
     setActions(
       <>
-        {!isMobile.value &&
-          (data.contentFormat === 'lexical' ? (
-            <LexicalDebugButton content={data.content} />
-          ) : data.contentFormat === 'plate' ? null : (
-            <ParseContentButton
-              data={data}
-              onHandleYamlParsedMeta={(meta) => {
-                const { title, mood, weather, ...rest } = meta
-                data.title = title ?? data.title
-                data.mood = mood ?? data.mood
-                data.weather = weather ?? data.weather
-                data.meta = { ...rest }
-              }}
-            />
-          ))}
+        {!isMobile.value && !isRichFormat(data.contentFormat) && (
+          <ParseContentButton
+            data={data}
+            onHandleYamlParsedMeta={(meta) => {
+              const { title, mood, weather, ...rest } = meta
+              data.title = title ?? data.title
+              data.mood = mood ?? data.mood
+              data.weather = weather ?? data.weather
+              data.meta = { ...rest }
+            }}
+          />
+        )}
         {!isMobile.value && <HeaderPreviewButton data={data} />}
         <HeaderActionButton
           icon={<SlidersHIcon />}
@@ -402,9 +395,6 @@ const NoteWriteView = defineComponent(() => {
         onRichContentChange={(v) => {
           data.content = JSON.stringify(v)
         }}
-        onRichEditorReady={(editor) => {
-          lexicalEditor.value = editor
-        }}
         saveConfirmFn={serverDraft.checkIsSynced}
         variant="note"
         subtitleSlot={() => (
@@ -423,7 +413,6 @@ const NoteWriteView = defineComponent(() => {
         onUpdateShow={(s) => {
           drawerShow.value = s
         }}
-        lexicalEditor={lexicalEditor.value}
       >
         <SectionTitle icon={BookmarkIcon}>日记信息</SectionTitle>
 

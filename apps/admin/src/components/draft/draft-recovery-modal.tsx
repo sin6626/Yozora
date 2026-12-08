@@ -1,4 +1,3 @@
-import { diff as jsonDiff } from 'jsondiffpatch'
 import { GitCompare, X } from 'lucide-vue-next'
 import { NButton, NModal, NScrollbar, NSpin } from 'naive-ui'
 import { computed, defineComponent, onBeforeUnmount, ref, watch } from 'vue'
@@ -8,36 +7,15 @@ import type { PropType } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 
 import { draftsApi } from '~/api/drafts'
-import { RichDiffBridge } from '~/components/editor/rich/RichDiffBridge'
 import { SplitPanel } from '~/components/layout'
 
 import { DiffPreview } from './diff-preview'
 import { VersionListItem } from './version-list-item'
 import {
-  canLexicalDiff,
   diffTextOf,
   formatChangeNotice,
   isLegacyLexicalRecoveryBlocked,
 } from '~/utils/plate-text'
-
-function countDeltaOps(delta: any): { added: number; removed: number } {
-  let added = 0
-  let removed = 0
-  if (!delta || typeof delta !== 'object') return { added, removed }
-  for (const key of Object.keys(delta)) {
-    if (key === '_t') continue
-    const val = delta[key]
-    if (Array.isArray(val)) {
-      if (val.length === 1) added++
-      else if (val.length === 3 && val[2] === 0) removed++
-    } else if (typeof val === 'object') {
-      const sub = countDeltaOps(val)
-      added += sub.added
-      removed += sub.removed
-    }
-  }
-  return { added, removed }
-}
 
 export interface PublishedContent {
   title: string
@@ -112,9 +90,6 @@ export const DraftRecoveryModal = defineComponent({
         const stats = calcDiffStats(
           diffTextOf(props.publishedContent),
           diffTextOf(content),
-          props.publishedContent.content,
-          content.content,
-          canLexicalDiff(props.publishedContent, content),
         )
         updates.set(version, stats)
         dirty = true
@@ -358,22 +333,7 @@ export const DraftRecoveryModal = defineComponent({
       }
     }
 
-    const calcDiffStats = (
-      oldText: string,
-      newText: string,
-      oldContent?: string,
-      newContent?: string,
-      lexicalDiff = false,
-    ) => {
-      if (lexicalDiff && oldContent && newContent) {
-        try {
-          const oldJson = JSON.parse(oldContent)
-          const newJson = JSON.parse(newContent)
-          return countDeltaOps(jsonDiff(oldJson, newJson))
-        } catch {
-          // invalid Lexical JSON falls back to plain-text length diff
-        }
-      }
+    const calcDiffStats = (oldText: string, newText: string) => {
       const oldLen = oldText.length
       const newLen = newText.length
       return {
@@ -382,11 +342,6 @@ export const DraftRecoveryModal = defineComponent({
       }
     }
 
-    const isRichMode = computed(
-      () =>
-        !!selectedVersionContent.value &&
-        canLexicalDiff(props.publishedContent, selectedVersionContent.value),
-    )
     const formatNotice = computed(() =>
       selectedVersionContent.value
         ? formatChangeNotice(props.publishedContent, selectedVersionContent.value)
@@ -408,24 +363,6 @@ export const DraftRecoveryModal = defineComponent({
 
     const diffStats = computed(() => {
       if (!selectedVersionContent.value) return null
-
-      if (isRichMode.value) {
-        try {
-          const oldJson = JSON.parse(props.publishedContent.content!)
-          const newJson = JSON.parse(selectedVersionContent.value.content!)
-          const delta = jsonDiff(oldJson, newJson)
-          if (!delta) return { diff: 0, isSame: true }
-          const ops = countDeltaOps(delta)
-          return {
-            diff: ops.added - ops.removed,
-            isSame: false,
-            added: ops.added,
-            removed: ops.removed,
-          }
-        } catch {
-          return { diff: 0, isSame: true }
-        }
-      }
 
       const currentText = diffTextOf(selectedVersionContent.value)
       const publishedText = diffTextOf(props.publishedContent)
@@ -590,29 +527,10 @@ export const DraftRecoveryModal = defineComponent({
 
                     {diffStats.value && !diffStats.value.isSame && (
                       <div class="text-xs text-neutral-500">
-                        {isRichMode.value && diffStats.value.added != null
-                          ? [
-                              diffStats.value.added > 0 && (
-                                <span class="text-green-600">
-                                  +{diffStats.value.added}
-                                </span>
-                              ),
-                              diffStats.value.added > 0 &&
-                                diffStats.value.removed! > 0 &&
-                                ' / ',
-                              diffStats.value.removed! > 0 && (
-                                <span class="text-red-600">
-                                  -{diffStats.value.removed}
-                                </span>
-                              ),
-                              ' 节点',
-                            ]
-                          : [
-                              diffStats.value.diff > 0
-                                ? `+${diffStats.value.diff}`
-                                : diffStats.value.diff,
-                              ' 字',
-                            ]}
+                        {diffStats.value.diff > 0
+                          ? `+${diffStats.value.diff}`
+                          : diffStats.value.diff}{' '}
+                        字
                       </div>
                     )}
                   </div>
@@ -645,19 +563,6 @@ export const DraftRecoveryModal = defineComponent({
                               选择其他版本进行对比
                             </p>
                           </div>
-                        </div>
-                      ) : isRichMode.value ? (
-                        <div class="h-full overflow-hidden">
-                          <RichDiffBridge
-                            variant="comment"
-                            className="!rounded-none !border-0"
-                            oldValue={JSON.parse(
-                              props.publishedContent.content!,
-                            )}
-                            newValue={JSON.parse(
-                              selectedVersionContent.value.content!,
-                            )}
-                          />
                         </div>
                       ) : (
                         <div class="h-full overflow-hidden">

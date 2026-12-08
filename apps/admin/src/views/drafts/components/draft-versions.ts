@@ -50,20 +50,8 @@ export function buildVersionList(
   ]
 }
 
-/** 两边都是 Lexical 才用富文本对比；否则每一边按自己的格式投影成 Markdown 再对比 */
+/** 每一边按各自的格式投影成文本再对比 */
 export function diffSides(selected: VersionContent, current: VersionContent) {
-  if (
-    selected.contentFormat === 'lexical' &&
-    current.contentFormat === 'lexical' &&
-    selected.content &&
-    current.content
-  ) {
-    return {
-      kind: 'rich' as const,
-      oldContent: selected.content,
-      newContent: current.content,
-    }
-  }
   return {
     kind: 'text' as const,
     oldText: diffTextOf(selected),

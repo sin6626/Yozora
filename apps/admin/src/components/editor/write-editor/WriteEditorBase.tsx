@@ -141,7 +141,7 @@ export const WriteEditorBase = defineComponent({
 
     const handleToggleEditorType = () => {
       if (!props.onContentFormatChange) return
-      // 新写的富文本一律是 Plate；旧的 Lexical 文档只能切回 Markdown（空文档时），不会变成 Plate
+      // 新写的富文本一律使用 Suzuri；旧富文本若为空也只能切回 Markdown
       props.onContentFormatChange(isRichMode.value ? 'markdown' : 'plate')
     }
 

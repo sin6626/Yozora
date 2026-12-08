@@ -71,6 +71,8 @@ export const useServerDraft = (
   const doSave = (): Promise<void> => {
     if (disposed || pendingSave) return pendingSave ?? Promise.resolve()
     const data: DraftData = JSON.parse(JSON.stringify(getData()))
+    // Legacy Lexical documents are read-only; never autosave or write them back.
+    if (data.contentFormat === 'lexical') return Promise.resolve()
     if (!hasContent(data) && !memoPreviousData.value) return Promise.resolve()
     if (!hasChanges(data)) return Promise.resolve()
 
@@ -244,6 +246,7 @@ export const useServerDraft = (
   // 检查当前数据是否与已保存的草稿一致
   const checkIsSynced = (): boolean => {
     const data = getData()
+    if (data.contentFormat === 'lexical') return true
     // 如果没有任何内容且没有保存过，视为同步
     if (!hasContent(data) && !memoPreviousData.value) return true
     return !hasChanges(data)

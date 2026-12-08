@@ -19,10 +19,7 @@ import { RouterLink } from 'vue-router'
 import { toast } from 'vue-sonner'
 import type { AITranslation, ArticleInfo } from '~/api/ai'
 import type { SuzuriEnvelope } from '@suzuri/editor/schema'
-import type { SerializedEditorState } from 'lexical'
 import type { PropType } from 'vue'
-
-import { createThemeStyle } from '@haklex/rich-style-token'
 
 import { aiApi, AITaskType } from '~/api/ai'
 import { useAiTaskQueue } from '~/components/ai-task-queue'
@@ -31,13 +28,8 @@ import {
   pendingUploadsError,
   usePlateUploads,
 } from '~/components/editor/plate/uploads'
-import { RichEditor } from '~/components/editor/rich/RichEditor'
 import { SplitPanelEmptyState, SplitPanelLayout } from '~/components/layout'
 import { MarkdownRender } from '~/components/markdown/markdown-render'
-
-const richEditorStyleOverride = createThemeStyle({
-  layout: { maxWidth: '100%' },
-})
 
 type ArticleRefType = ArticleInfo['type']
 
@@ -548,10 +540,7 @@ const TranslationEditPanel = defineComponent({
     },
   },
   setup(props) {
-    const isLexical = computed(
-      () => props.translation.contentFormat === 'lexical',
-    )
-    // Plate 译文：编辑器回传信封（存成字符串），Core 保存时按 Plate 重新生成 Markdown text
+    // 富文本译文：编辑器回传信封（存成字符串），Core 保存时重新投影 Markdown text
     const isPlate = computed(() => props.translation.contentFormat === 'plate')
     const plateContentRef = ref(props.translation.content)
     // 和写作页同一套持久上传：不传的话 Suzuri 默认把图片存成 data:、短片存成 blob:
@@ -561,10 +550,6 @@ const TranslationEditPanel = defineComponent({
     const textRef = ref(props.translation.text)
     const summaryRef = ref(props.translation.summary || '')
     const saving = ref(false)
-
-    const richContentRef = ref<SerializedEditorState | undefined>(
-      parseRichContent(props.translation.content),
-    )
     const editorKey = ref(0)
 
     watch(
@@ -573,7 +558,6 @@ const TranslationEditPanel = defineComponent({
         titleRef.value = props.translation.title
         textRef.value = props.translation.text
         summaryRef.value = props.translation.summary || ''
-        richContentRef.value = parseRichContent(props.translation.content)
         plateContentRef.value = props.translation.content
         plateUploads.cancel()
         editorKey.value++
@@ -590,7 +574,7 @@ const TranslationEditPanel = defineComponent({
         toast.warning('标题不能为空')
         return
       }
-      if (!isLexical.value && !isPlate.value && !textRef.value) {
+      if (!isPlate.value && !textRef.value) {
         toast.warning('内容不能为空')
         return
       }
@@ -601,11 +585,7 @@ const TranslationEditPanel = defineComponent({
           summary: summaryRef.value || undefined,
         }
 
-        if (isLexical.value) {
-          payload.content = richContentRef.value
-            ? JSON.stringify(richContentRef.value)
-            : undefined
-        } else if (isPlate.value) {
+        if (isPlate.value) {
           payload.content = plateContentRef.value
         } else {
           payload.text = textRef.value
@@ -616,11 +596,7 @@ const TranslationEditPanel = defineComponent({
           title: titleRef.value,
           text: textRef.value,
           summary: summaryRef.value || undefined,
-          content: isLexical.value
-            ? JSON.stringify(richContentRef.value)
-            : isPlate.value
-              ? plateContentRef.value
-              : undefined,
+          content: isPlate.value ? plateContentRef.value : undefined,
         })
         toast.success('保存成功')
         props.onClose()
@@ -648,25 +624,6 @@ const TranslationEditPanel = defineComponent({
               onSaveExcalidraw={plateUploads.saveExcalidraw}
               onChange={(envelope: SuzuriEnvelope) => {
                 plateContentRef.value = JSON.stringify(envelope)
-              }}
-              onTextChange={(text: string) => {
-                textRef.value = text
-              }}
-            />
-          </div>
-        )
-      }
-      if (isLexical.value) {
-        return (
-          <div class="min-h-[400px] overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-800">
-            <RichEditor
-              key={editorKey.value}
-              class="h-full min-h-[400px] w-full"
-              editorStyle={richEditorStyleOverride as Record<string, string | number>}
-              initialValue={richContentRef.value}
-              variant="article"
-              onChange={(value: SerializedEditorState) => {
-                richContentRef.value = value
               }}
               onTextChange={(text: string) => {
                 textRef.value = text
@@ -706,11 +663,6 @@ const TranslationEditPanel = defineComponent({
                 <span class="text-xs text-neutral-500">
                   {props.translation.lang.toUpperCase()}
                 </span>
-                {isLexical.value && (
-                  <span class="rounded bg-violet-50 px-1.5 py-0.5 text-xs text-violet-600 dark:bg-violet-950 dark:text-violet-400">
-                    Lexical
-                  </span>
-                )}
               </div>
             </div>
           </div>
@@ -765,32 +717,30 @@ const TranslationEditPanel = defineComponent({
               />
             </div>
 
-            {!isLexical.value && (
-              <div>
-                <label class="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                  预览
-                </label>
-                <div class="rounded-lg border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-900">
-                  <h3 class="mb-3 text-base font-semibold text-neutral-900 dark:text-neutral-100">
-                    {titleRef.value || '无标题'}
-                  </h3>
-                  <MarkdownRender
-                    text={textRef.value || '无内容'}
-                    class="text-sm leading-relaxed text-neutral-700 dark:text-neutral-300"
-                  />
-                  {summaryRef.value && (
-                    <div class="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-700">
-                      <span class="text-xs font-medium text-neutral-500">
-                        摘要
-                      </span>
-                      <p class="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-                        {summaryRef.value}
-                      </p>
-                    </div>
-                  )}
-                </div>
+            <div>
+              <label class="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                预览
+              </label>
+              <div class="rounded-lg border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-900">
+                <h3 class="mb-3 text-base font-semibold text-neutral-900 dark:text-neutral-100">
+                  {titleRef.value || '无标题'}
+                </h3>
+                <MarkdownRender
+                  text={textRef.value || '无内容'}
+                  class="text-sm leading-relaxed text-neutral-700 dark:text-neutral-300"
+                />
+                {summaryRef.value && (
+                  <div class="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-700">
+                    <span class="text-xs font-medium text-neutral-500">
+                      摘要
+                    </span>
+                    <p class="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
+                      {summaryRef.value}
+                    </p>
+                  </div>
+                )}
               </div>
-            )}
+            </div>
 
             {props.translation.tags && props.translation.tags.length > 0 && (
               <div>
@@ -854,17 +804,6 @@ const TranslationEditPanel = defineComponent({
     )
   },
 })
-
-function parseRichContent(
-  content: string | undefined,
-): SerializedEditorState | undefined {
-  if (!content) return undefined
-  try {
-    return JSON.parse(content) as SerializedEditorState
-  } catch {
-    return undefined
-  }
-}
 
 export const TranslationDetailEmptyState = defineComponent({
   name: 'TranslationDetailEmptyState',

@@ -12,7 +12,6 @@ import {
   onMounted,
   reactive,
   ref,
-  shallowRef,
   watchEffect,
 } from 'vue'
 import { useRouter } from 'vue-router'
@@ -22,7 +21,6 @@ import type { DraftModel } from '~/models/draft'
 import type { PostModel } from '~/models/post'
 import type { ContentFormat, WriteBaseType } from '~/shared/types/base'
 import { isRichFormat, publishFormatError } from '~/shared/types/base'
-import type { LexicalEditor } from 'lexical'
 import type { SelectMixedOption } from 'naive-ui/lib/select/src/interface'
 
 import { categoriesApi } from '~/api/categories'
@@ -32,7 +30,6 @@ import { HeaderActionButton } from '~/components/button/header-action-button'
 import { DraftListModal } from '~/components/draft/draft-list-modal'
 import { DraftRecoveryModal } from '~/components/draft/draft-recovery-modal'
 import { DraftSaveIndicator } from '~/components/draft/draft-save-indicator'
-import { LexicalDebugButton } from '~/components/drawer/lexical-debug-drawer'
 import {
   FormField,
   SectionTitle,
@@ -116,7 +113,6 @@ const PostWriteView = defineComponent(() => {
 
   const postListState = useMemoPostList()
   const data = reactive<PostReactiveType>(resetReactive())
-  const lexicalEditor = shallowRef<LexicalEditor | null>(null)
   const parsePayloadIntoReactiveData = useParsePayloadIntoData(data)
 
   const router = useRouter()
@@ -226,7 +222,7 @@ const PostWriteView = defineComponent(() => {
       toast.error(uploading)
       return
     }
-    // 旧版 Lexical 只能按 Lexical 保存：提交前现读库里的格式（见 publishFormatError）
+    // 提交前现读库里的格式校验，防止覆盖旧格式内容（见 publishFormatError）
     const formatError = await publishFormatError(
       isString(actualRefId.value) ? actualRefId.value : undefined,
       data.contentFormat,
@@ -314,20 +310,17 @@ const PostWriteView = defineComponent(() => {
 
     setActions(
       <>
-        {!isMobile.value &&
-          (data.contentFormat === 'lexical' ? (
-            <LexicalDebugButton content={data.content} />
-          ) : data.contentFormat === 'plate' ? null : (
-            <ParseContentButton
-              data={data}
-              onHandleYamlParsedMeta={(meta) => {
-                const { title, slug, ...rest } = meta
-                data.title = title ?? data.title
-                data.slug = slug ?? data.slug
-                data.meta = { ...rest }
-              }}
-            />
-          ))}
+        {!isMobile.value && !isRichFormat(data.contentFormat) && (
+          <ParseContentButton
+            data={data}
+            onHandleYamlParsedMeta={(meta) => {
+              const { title, slug, ...rest } = meta
+              data.title = title ?? data.title
+              data.slug = slug ?? data.slug
+              data.meta = { ...rest }
+            }}
+          />
+        )}
         {!isMobile.value && <HeaderPreviewButton data={data} />}
         <HeaderActionButton
           icon={<SlidersHIcon />}
@@ -368,9 +361,6 @@ const PostWriteView = defineComponent(() => {
         onRichContentChange={(v) => {
           data.content = JSON.stringify(v)
         }}
-        onRichEditorReady={(editor) => {
-          lexicalEditor.value = editor
-        }}
         saveConfirmFn={serverDraft.checkIsSynced}
         variant="post"
         subtitleSlot={() => (
@@ -397,7 +387,6 @@ const PostWriteView = defineComponent(() => {
           drawerShow.value = s
         }}
         data={data}
-        lexicalEditor={lexicalEditor.value}
       >
         <SectionTitle icon={FolderIcon}>分类与标签</SectionTitle>
 

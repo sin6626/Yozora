@@ -1,22 +1,23 @@
 /**
  * WriteEditor facade
- * 根据 contentFormat 分发：plate → PlateWriteEditor（Suzuri），lexical → RichWriteEditor（Haklex，旧文档），其余 → MarkdownWriteEditor
+ * 根据 contentFormat 分发：plate → PlateWriteEditor（Suzuri），lexical → 只读提示，其余 → MarkdownWriteEditor
  */
+import { NAlert } from 'naive-ui'
 import { defineComponent } from 'vue'
-import type { ContentFormat } from '~/shared/types/base'
 import type { SuzuriEnvelope } from '@suzuri/editor/schema'
-import type { LexicalEditor, SerializedEditorState } from 'lexical'
 import type { PropType, VNode } from 'vue'
+import type { ContentFormat } from '~/shared/types/base'
 import type { WriteEditorVariant } from './types'
+
+import { lexicalPlainText } from '~/utils/plate-text'
 
 import { editorBaseProps } from '../universal/props'
 import { MarkdownWriteEditor } from './MarkdownWriteEditor'
 import { PlateWriteEditor } from './PlateWriteEditor'
-import { RichWriteEditor } from './RichWriteEditor'
+import { WriteEditorBase } from './WriteEditorBase'
 
 export { MarkdownWriteEditor } from './MarkdownWriteEditor'
 export { PlateWriteEditor } from './PlateWriteEditor'
-export { RichWriteEditor } from './RichWriteEditor'
 export { WriteEditorBase } from './WriteEditorBase'
 export type { WriteEditorVariant } from './types'
 
@@ -55,15 +56,10 @@ export const WriteEditor = defineComponent({
       type: Function as PropType<(value: ContentFormat) => void>,
     },
     richContent: {
-      type: Object as PropType<SerializedEditorState | SuzuriEnvelope>,
+      type: Object as PropType<SuzuriEnvelope | Record<string, unknown>>,
     },
     onRichContentChange: {
-      type: Function as PropType<
-        (value: SerializedEditorState | SuzuriEnvelope) => void
-      >,
-    },
-    onRichEditorReady: {
-      type: Function as PropType<(editor: LexicalEditor | null) => void>,
+      type: Function as PropType<(value: SuzuriEnvelope) => void>,
     },
     variant: {
       type: String as PropType<WriteEditorVariant>,
@@ -92,23 +88,37 @@ export const WriteEditor = defineComponent({
         )
       }
       if (props.contentFormat === 'lexical') {
+        const fallbackText =
+          props.text ||
+          (props.richContent
+            ? lexicalPlainText(JSON.stringify(props.richContent))
+            : '')
         return (
-          <RichWriteEditor
+          <WriteEditorBase
             loading={props.loading}
             title={props.title}
-            onTitleChange={props.onTitleChange}
+            onTitleChange={() => {}}
             titlePlaceholder={props.titlePlaceholder}
             subtitleSlot={props.subtitleSlot}
-            autoFocus={props.autoFocus}
             contentFormat={props.contentFormat}
-            onContentFormatChange={props.onContentFormatChange}
-            richContent={props.richContent as SerializedEditorState | undefined}
-            onRichContentChange={props.onRichContentChange}
-            onRichEditorReady={props.onRichEditorReady}
-            onTextChange={props.onChange}
-            saveConfirmFn={props.saveConfirmFn}
-            variant={props.variant}
-          />
+            hasContent={true}
+          >
+            <div class="space-y-4">
+              <NAlert
+                type="warning"
+                title="旧版 Lexical 富文本，后台已不能编辑"
+                data-testid="lexical-legacy-notice"
+              >
+                旧版编辑器已移除，当前内容仅作只读展示，也不会自动保存；如需继续编辑，请先通过迁移脚本转为新编辑器（Suzuri）格式。
+              </NAlert>
+              <pre
+                class="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-neutral-200 bg-neutral-50 p-4 font-mono text-sm leading-relaxed text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300"
+                data-testid="lexical-readonly-text"
+              >
+                {fallbackText || '（无纯文本预览）'}
+              </pre>
+            </div>
+          </WriteEditorBase>
         )
       }
 
