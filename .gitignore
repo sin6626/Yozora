@@ -45,3 +45,9 @@ next-env.d.ts
 **/dist/
 **/tmp/
 **/node_modules/
+
+# sin-workflow / sweep / benchmark / 临时画板与目检产物（绝不入库）
+.workflow/sweep/
+.workflow/benchmark/
+.workflow/companion-artboard/
+.workflow/companion-contact-sheets/
