@@ -24,7 +24,7 @@
 
 ## 仓库验证与提交基线
 
-- **提交规范**: Conventional Commits，提交说明使用中文，个人项目不附加 `Co-Authored-By: Claude`。
+- **提交规范**: Conventional Commits，提交说明使用英文（与 `AGENTS.md` 一致，2026-10-29 起；更早的中文历史提交不改写），个人项目不附加 `Co-Authored-By: Claude`。
 - **静态验证**: `pnpm verify`、`pnpm lint`、`pnpm typecheck`。
 - **端到端验证**: T04 开工前记录全量 `pnpm e2e` 基线，T06 跑全量 `pnpm e2e` 要求相对基线零新增失败；必验视口覆盖 `1920x991`、`1440x900`、`1280x800`、`1024x768`、`768x1024`、`390x844`、`360x780`。
 - **构建规程**: dev 运行时不跑 `next build`；执行 `pnpm build` 前先停 dev，启 `node scripts/dev.mjs --core-only` 并配置 `MIX_SPACE_API_URL` 构建，完成后恢复环境。

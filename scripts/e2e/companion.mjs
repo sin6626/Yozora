@@ -190,6 +190,8 @@ const rectOverlap = (a, b, pad = 0) =>
   !(a.right <= b.left + pad || b.right <= a.left + pad || a.bottom <= b.top + pad || b.bottom <= a.top + pad);
 
 const exceptions = [];
+// React 的 flushSync 打断视图过渡时只给 console.warn（“A flushSync update cancelled a View Transition…”），收 error 收不到
+const transitionWarnings = [];
 const sheetResponses = [];
 let psGetCount = 0;
 let psStatus = 200;
@@ -343,6 +345,10 @@ try {
   browser.listeners.push((m) => {
     if (m.method === "Runtime.exceptionThrown") {
       exceptions.push(m.params.exceptionDetails.exception?.description?.slice(0, 600) ?? m.params.exceptionDetails.text);
+    }
+    if (m.method === "Runtime.consoleAPICalled" && m.params.type === "warning") {
+      const text = m.params.args.map((a) => a.value ?? a.description ?? "").join(" ");
+      if (/cancelled a View Transition|flushSync/i.test(text)) transitionWarnings.push(text.slice(0, 300));
     }
     if (m.method === "Network.responseReceived") {
       const { url, status } = m.params.response;
@@ -787,6 +793,7 @@ try {
   await browser.setViewport(1920, 991);
   await browser.goto(`${base}/timeline`, 2500);
   await waitFor(`document.querySelector(".companion-host .companion")?.checkVisibility()`, "/timeline 1920 伴侣应可见");
+  transitionWarnings.length = 0;
   const transitionStarted = await browser.evaluate(`(async () => {
     document.querySelector('.navigation-List a[href="/posts"]').click();
     for (let i = 0; i < 600; i++) {
@@ -797,6 +804,8 @@ try {
     return false;
   })()`);
   assert.equal(transitionStarted, true, "/timeline -> /posts 应触发 View Transition");
+  await sleep(300);
+  const timelineWarnings = [...transitionWarnings];
   const midShot = await screenshot();
   await sleep(1500);
   const endShot = await screenshot();
@@ -809,6 +818,36 @@ try {
     endBright.maxLum > 40 && midBright.maxLum >= endBright.maxLum * 0.85,
     `换页中途伴侣被盖住：中途亮度 ${midBright.maxLum}，结束后 ${endBright.maxLum}`,
   );
+
+  // ⑥b 首页（细带）→ 文章（展开）：伴侣摆放变了也要有真的换页过渡（旧页失焦淡出、新页浮上），不是单帧硬切；
+  // 换页时 main 尺寸变化触发宿主重量，宿主若在过渡准备期 flushSync，React 会跳过整段过渡并打 console.warn
+  await browser.goto(`${base}/`, 3000);
+  await waitFor(`document.querySelector(".companion-host .companion")?.checkVisibility()`, "首页 1920 伴侣应可见");
+  const homeDock = await companionSnapshot();
+  assert.equal(homeDock.dock, true, "防假绿：1920 首页伴侣应是细带（换页后才会变展开）");
+  transitionWarnings.length = 0;
+  const homeToArticle = await browser.evaluate(`(async () => {
+    const link = [...document.querySelectorAll('a[href^="/posts/"]')].find((a) => a.checkVisibility() && a.getAttribute("href").split("/").length >= 4);
+    if (!link) return { error: "首页没有看得见的文章链接" };
+    link.click();
+    let leave = false;
+    for (let i = 0; i < 600; i++) {
+      const names = document.getAnimations().map((a) => a.animationName);
+      leave ||= names.includes("page-leave");
+      const enter = document.getAnimations().find((a) => a.animationName === "page-enter");
+      if (enter && enter.currentTime >= 200) return { leave, enter: true, href: link.getAttribute("href") };
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+    return { leave, enter: false, href: link.getAttribute("href") };
+  })()`);
+  assert.equal(homeToArticle.error, undefined, homeToArticle.error);
+  await sleep(1500);
+  const articleExpanded = await companionSnapshot();
+  assert.equal(articleExpanded.dock, false, "防假绿：进文章后伴侣应换成展开（摆放确实变了）");
+  console.log(`⑥ 视图过渡：/timeline -> /posts 警告 ${timelineWarnings.length} 条；首页 -> 文章 ${JSON.stringify(homeToArticle)}，警告 ${transitionWarnings.length} 条`);
+  assert.deepEqual(timelineWarnings, [], `/timeline -> /posts 换页时伴侣不得用 flushSync 打断视图过渡：${timelineWarnings.join(" | ")}`);
+  assert.deepEqual(transitionWarnings, [], `首页 -> 文章换页时伴侣不得用 flushSync 打断视图过渡：${transitionWarnings.join(" | ")}`);
+  assert.equal(homeToArticle.enter && homeToArticle.leave, true, `首页 -> ${homeToArticle.href} 应有完整换页过渡（page-leave + page-enter），实测 ${JSON.stringify(homeToArticle)}`);
 
   // ⑦ pre-ready 阶段 hold 503：首屏未就绪前绝不提前闪 sleep，放行 503 落定后稳态 sleep 且无未捕获异常（B4）
   psStatus = 503;

@@ -44,6 +44,11 @@ Mac 睡眠、锁屏、关机或 Companion 退出后，打字态最多约 12 秒�
 2. 再用 `--prod` 更新线上云函数 `ps-update.ts`（`NODE_USE_ENV_PROXY=1 node scripts/install-ps-function.mjs --prod`），并执行 `NODE_USE_ENV_PROXY=1 node scripts/push-i18n-source.mjs --prod` 推送 `companion.*` 中文源、人工核对英日译文；
 3. 最后上传 `.local/companion-assets/*.webp` 至 R2 并在后台 `theme/yozora` 片段填入 `companion` 四个图床地址开启展示。
 
+第 3 步之前和执行时有两条红线（2026-12-11 Advisor 终审补录）：
+
+- **图床必须允许跨域。** 伴侣的屏幕光和月光描边（`.companion-light` / `.companion-moon`）把精灵图当 CSS `mask` 用，浏览器按 CORS 方式取遮罩图；线上图在 `img.sin6626.me`、站点在 `sin6626.me`，是跨域。图床没有返回 `Access-Control-Allow-Origin` 时角色照常显示，但光效全部失效（方向 C 就是“光是状态”）。同一张图还会被背景图以非 CORS 方式请求，Cloudflare 缓存不按 `Origin` 区分，所以在 Cloudflare 上给 `img.sin6626.me` 加一条**固定响应头**的 Transform Rule（`Access-Control-Allow-Origin: *` 或站点域名），不要只靠 R2 的 CORS 规则。开启前用 `curl -sI` 对同一张图分别带 `Origin: https://sin6626.me` 和不带各请求一次，两次都要有这个响应头。开发预览和 `scripts/e2e/companion.mjs` 用的是同源的 `/api/debug/companion/`，测不到这条。
+- **传完图 60 分钟内写片段。** `NODE_USE_ENV_PROXY=1 node scripts/prepare-companion-assets.mjs --upload --prod` 走的是 Core 的 `POST /files/upload?type=image`（不是直接传 R2），Core 每小时清理上传超过 60 分钟、还没被引用的图；后台保存片段时 Core 才把里面的 `https` 地址登记为已引用。所以上传后 **60 分钟内**把脚本最后打印的 `companion` 四个实际地址原样写进后台 `theme/yozora` 片段（地址前缀由线上图床设置决定，以脚本打印为准），超时就重新上传。
+
 ## 安装云函数
 
 ```bash

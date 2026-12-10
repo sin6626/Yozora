@@ -11,6 +11,7 @@ import {
   ANNOUNCE_DURATION_MS,
   COMPANION_DISPLAY_KEYS,
   COMPANION_STATE_IDS,
+  companionRegionLabel,
   companionTextLang,
   cpsToFrameMs,
   shouldAnnounceCompanionChange,
@@ -254,7 +255,7 @@ export default function CompanionPreview({ configured }: { configured: Companion
       </div>
       <dl className="companion-preview-readout">
         <dt>读屏</dt>
-        <dd>{`${labels.region}：${labels.status[displayKey]}`}</dd>
+        <dd>{companionRegionLabel(labels.region, labels.status[displayKey])}</dd>
         <dt>按钮</dt>
         <dd>{collapsed ? labels.expand : labels.collapse}</dd>
         <dt>来源</dt>

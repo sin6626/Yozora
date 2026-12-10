@@ -4,7 +4,8 @@
 // ③ BUG-03：鼠标点过小夜灯再移开，文案淡掉（键盘聚焦时仍显示）；
 // ④ BUG-04：收起 / 展开时文案看得见的每一帧都不跳位置；
 // ⑤ BUG-05：停手收尾时 data-state、文案、屏幕光跟着画面还是打字，换图那一刻才一起换；
-// ⑥ BUG-07：英文页面读屏标签用半角冒号加空格。
+// ⑥ BUG-07：英文页面读屏标签用半角冒号加空格，调试面板的读屏回显也一样（NEW-BUG-02）；
+// ⑦ NEW-BUG-01：悬停着连点小夜灯，文案半路不闪。
 // 需先开本地 dev，并已跑过 node scripts/prepare-companion-assets.mjs（调试页读本机图集）。用法：node scripts/e2e/companion-motion.mjs
 import assert from "node:assert/strict";
 import { openBrowser, sleep } from "../headless-browser.mjs";
@@ -59,6 +60,9 @@ try {
     assert.ok(enLabel.length > 0, "防假绿：/en 伴侣应有 aria-label");
     if (/^[A-Za-z]/.test(enLabel)) assert.match(enLabel, /^[^：]+: \S/, `英文读屏标签应为半角冒号加空格（实测 ${enLabel}）`);
     else assert.ok(enLabel.includes("："), `区域名退回中文时应保留全角冒号（实测 ${enLabel}）`);
+    // NEW-BUG-02：调试面板“读屏”一行回显的就是这串标签
+    const readout = await browser.evaluate(`document.querySelector("#debug-companion .companion-preview-readout dd").textContent`);
+    assert.equal(readout, enLabel, `调试面板读屏回显应与 aria-label 一致（实测 ${readout}）`);
   });
   await browser.goto(`${base}/debug#debug-companion`, 3000);
   await waitFor(`document.querySelector("#debug-companion .companion")?.checkVisibility()`, "/debug 应渲染伴侣");
@@ -149,6 +153,39 @@ try {
       assert.equal(frames.at(-1).opacity, 1, `${step}后仍在悬停，文案应在新位置重新出现`);
     }
     await mouse("mouseMoved", 20, 20);
+  });
+
+  // NEW-BUG-01：悬停着 150ms 一下连点三次小夜灯，最后一下之后 300ms 内文案一直是熄的，半路不闪
+  await section("NEW-BUG-01", async () => {
+    const lamp = await lampCenter();
+    await mouse("mouseMoved", lamp.x, lamp.y);
+    await sleep(400);
+    assert.equal(await sayOpacity(), 1, "防假绿：连点前悬停时文案可见");
+    const peak = await browser.evaluate(`(async () => {
+      const say = document.querySelector("#debug-companion .companion-say");
+      const button = document.querySelector("#debug-companion .companion-lamp");
+      let max = 0;
+      const start = performance.now();
+      let clicks = 0;
+      let last = Infinity;
+      while (performance.now() < last + 300) {
+        if (clicks < 3 && performance.now() - start >= clicks * 150) {
+          button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+          clicks += 1;
+          if (clicks === 3) last = performance.now();
+        }
+        await new Promise((r) => requestAnimationFrame(r));
+        max = Math.max(max, Number(getComputedStyle(say).opacity));
+      }
+      return { max, clicks };
+    })()`);
+    assert.equal(peak.clicks, 3, "防假绿：应连点三次");
+    assert.ok(peak.max < 0.05, `连点小夜灯时文案半路闪现（最大透明度 ${peak.max.toFixed(2)}）`);
+    await sleep(600);
+    assert.equal(await sayOpacity(), 1, "连点停下后仍在悬停，文案应重新出现");
+    await mouse("mouseMoved", 20, 20);
+    await press('[aria-label="形态"]', "展开");
+    await sleep(700);
   });
 
   // ① BUG-01/02：抬高快、落回慢（调试页“贴边细带”抬升 4px，“展开”16px）
