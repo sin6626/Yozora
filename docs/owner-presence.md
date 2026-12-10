@@ -8,11 +8,41 @@
 
 ## 链路
 
-1. 站长 Mac 上的 [Yohaku Companion](https://github.com/Innei/YohakuCompanion)（菜单栏小工具，Apple Silicon、macOS 15 以上）读系统的“最前面的 App”和“正在播放”，按它自己的隐私规则过滤后，每隔几秒（默认 10 秒）用“MixSpace 兼容通道”POST 给 Core。
-2. Core 的云函数 `/fn/ps/update`（源码 `scripts/functions/ps-update.ts`）校验密钥，只留 App 名、https 图标，以及歌名、歌手、播放器、时长、进度和采样时间（不记 App 用了多久），存进 Redis（两分钟过期）。换了 App、换了歌或进度比推算的差 5 秒以上（拖动了进度）时通过 WebSocket 广播 `fn#ps-update` / `fn#media-update`。窗口标题不存不播。Companion 只在音乐正在播放时才发歌曲信息，所以有歌就是在放，前台按采样时间往前推算进度。注意 Companion 只在切歌、暂停、拖动进度时重新采样，心跳时原样重发上次的进度（比如一直是 0.708 秒）；云函数把“同一首歌、进度数字没变”当成同一次采样，沿用第一次收到它的时间，否则页面会一直停在前几秒。
-3. 前台 `components/owner-presence.tsx`（根布局的 SiteName 渲染，作为 SiteHeader 的 presence 放在头像链接后面；样式在 `owner-presence.css`）打开页面时 GET 一次，之后听广播即时更新；标签页可见时每分钟再读一次（过期不会广播）。停留时间只算看得见、没被打断的时间：小胶囊、播报、后台标签页、鼠标悬停、键盘聚焦、卡片或导航面板开着时都不走。读屏把“站长此刻：……”作为首页链接的描述（aria-describedby）。
+1. 站长 Mac 上的 [Yohaku Companion](https://github.com/Innei/YohakuCompanion)（菜单栏小工具，Apple Silicon、macOS 15 以上）读系统的“最前面的 App”和“正在播放”，按它自己的隐私规则过滤后，每隔几秒（默认 10 秒）用“MixSpace 兼容通道”POST 给 Core。未来独立的键盘敲击采集器可另行向同一端点仅 POST `typing` 速率字段（只传 `{ active, cps }` 纯数字，不传任何按键字符或窗口标题）。
+2. Core 的云函数 `/fn/ps/update`（源码 `scripts/functions/ps-update.ts`）校验密钥后按通道隔离写入 Redis，互不覆盖或续期对方键：
+   - `process` / `media` 通道：只留 App 名、https 图标，以及歌名、歌手、播放器、时长、进度和采样时间（不记 App 用了多久），存进 Redis（两分钟过期）。换了 App、换了歌或进度比推算的差 5 秒以上（拖动了进度）时广播 `fn#ps-update` / `fn#media-update`。窗口标题不存不播。心跳时“同一首歌、进度数字没变”沿用第一次收到它的时间。
+   - `typing` 通道：独立 Redis 键，TTL 为 **10 秒**；`cps` 截断至 `[0, 20]` 并取整到 `0.5` 一档，剥离其余任何多余字段。非法形状保持原状不动；仅显式 `typing: null`、`active: false` 或 `cps <= 0` 删除 `typing` 键并广播 `fn#typing-update: null`。不触发广播的心跳只续 Redis TTL、不覆写上次广播基准，保证匀速打字每 `<= 4` 秒稳定续播一次，速率累计变化 `>= 0.5` 立即广播 `fn#typing-update`。`DELETE /fn/ps/update` 同时清空三键；`GET /fn/ps/update` 聚合返回 `{ processInfo, mediaInfo, typingInfo }`。
+3. 前台由 `apps/web/lib/presence-store.ts` 在 `Notifications` 下单源拉取与监听广播（页面加载仅发 1 次 `GET /fn/ps/update`，带 `credentials: "omit"`、不加 `?t=`，每分钟及 `visibilitychange` 重读；按本机接收时刻计打字寿命：WebSocket 12 秒、GET 快照 5 秒，未过期 WebSocket 不被 15 秒接口缓存快照 `null` 覆盖；单 `setTimeout` 到期重算）。
+   - 页头 `components/owner-presence.tsx`（根布局 `SiteName`）只订阅 `app` 和 `media`，保持原有 6s/14s 滚动、悬停卡片、读屏（`aria-describedby`）与阅读胶囊光圈呼吸逻辑不变。
+   - 右下角全站状态伴侣（`components/companion.tsx` + `components/companion-host.tsx`，方向 C 小夜灯，详见 [companion-prd.md](./companion-prd.md)）消费同一共享 store，通过 `lib/companion-states.ts` 派生 `typing / thinking / idle / sleep` 四态（听歌氛围仅叠加在 `idle` 上，仅显示泛化文案、绝不露出具体 App 名或歌名），通过 `lib/companion-layout.ts` 统一避让侧栏、阅读工具条、`/notebook` 与 `/says`。
 
-Mac 睡眠、锁屏、关机或 Companion 退出后，最多约三分钟从网站上消失。
+Mac 睡眠、锁屏、关机或 Companion 退出后，打字态最多约 12 秒回落，App/音乐最多约三分钟离线，伴侣切为 `sleep` 留在右下角。
+
+## 开源开关与伴侣图集配置（`theme/yozora.companion`）
+
+全站状态伴侣默认关闭，不在公开仓库提交私有角色图集。离线素材规范化由 `scripts/prepare-companion-assets.mjs` 将 4 组原图归一化至 `384×384`（桌底基线 `y = 380`）并输出带 8 位内容哈希的 WebP 到 `.local/companion-assets/`（已 `.gitignore`），上传图床后在后台“配置与云函数”的 `theme/yozora` 片段加入：
+
+```json
+{
+  "companion": {
+    "typing": "https://img.sin6626.me/companion/typing.<hash8>.webp",
+    "idle": "https://img.sin6626.me/companion/idle.<hash8>.webp",
+    "thinking": "https://img.sin6626.me/companion/thinking.<hash8>.webp",
+    "sleep": "https://img.sin6626.me/companion/sleep.<hash8>.webp"
+  }
+}
+```
+
+- 4 个地址须齐全且为 `https://`（或开发期同源安全路径），设为 `null` 或 `enabled: false` 即关闭，全站零渲染、零图集请求；
+- 开发环境 `/debug` 面板在未配置时自动通过 `/api/debug/companion/[file]` 读取本机 `.local/companion-assets/` 预览（生产环境该路由固定返回 404）。
+
+## 上线顺序
+
+发布伴侣与 `typing` 通道时按冻结 PRD（[companion-prd.md](./companion-prd.md) 8.3 节）的顺序操作（本轮禁止触碰线上，待站长明确放行后执行）：
+
+1. 先构建并部署前台代码（兼容线上云函数尚未返回 `typingInfo` 的阶段，且因 `theme/yozora.companion` 未配置默认关闭）；
+2. 再用 `--prod` 更新线上云函数 `ps-update.ts`（`NODE_USE_ENV_PROXY=1 node scripts/install-ps-function.mjs --prod`），并执行 `NODE_USE_ENV_PROXY=1 node scripts/push-i18n-source.mjs --prod` 推送 `companion.*` 中文源、人工核对英日译文；
+3. 最后上传 `.local/companion-assets/*.webp` 至 R2 并在后台 `theme/yozora` 片段填入 `companion` 四个图床地址开启展示。
 
 ## 安装云函数
 
@@ -44,7 +74,10 @@ Companion 传的图标是 32×32 的 PNG（它读 macOS 图标时用的默认尺
 
 ## 测试
 
-- `node scripts/verify-presence.mjs`：云函数的密钥、清洗、只在变化时广播、清空，前台解析（pnpm verify）
-- `node scripts/e2e/owner-presence.mjs`：调试页示例的 6/14 秒节奏、宽度不变、图标/首字/跳动音频条/安静的点、字条的句子与文楷字体、矢量图标、小唱片在转和进度线、“此刻很安静。”不断行、悬停不点亮头像、卡片开着不滚、减少动态效果；真实页头在浏览器里拦截 GET、断开 WebSocket（不受站长实时上报干扰，也不写 Core）检查滚动、导航不挪、读屏描述、胶囊里光圈呼吸（pnpm e2e，需要 pnpm dev）
+- `node scripts/verify-presence.mjs`：云函数的密钥、分通道隔离与独立 TTL（10s/120s）、0.5 档清洗与隐私剥离、4s 匀速续播与缓升节流、非法形状不动、`DELETE` 全清，前台解析（`pnpm verify`）
+- `node scripts/verify-companion.mjs`：伴侣 4 态纯函数状态机、本机寿命时钟（WS 12s / 快照 5s）、单 `setTimeout` 调度、`ready` 防闪、播报 30s 限流、听歌仅叠 `idle`、`cpsToFrameMs` 曲线、全路由×视口 `computeCompanionPlacement` 与 `lang="zh-CN"` 回退（`pnpm verify`）
+- `node scripts/verify-companion-assets.mjs`：离线图集归一化换算、体积预算（`1 KB = 1000 字节`）与两次运行幂等性校验
+- `pnpm e2e:companion`（`scripts/e2e/companion.mjs`）：开源默认关闭、图集 200 与像素非空、伴侣子树隐私零泄露、12/1 cps 步进比、`idle` 5 秒 rAF=0、全矩阵几何避让与间距、View Transition 换页亮度、503 稳态 `sleep` 与单次加载 GET 计数
+- `node scripts/e2e/owner-presence.mjs`：调试页示例的 6/14 秒节奏、宽度不变、图标/首字/跳动音频条/安静的点、字条的句子与文楷字体、矢量图标、小唱片在转和进度线、“此刻很安静。”不断行、悬停不点亮头像、卡片开着不滚、减少动态效果；真实页头在浏览器里拦截 GET、断开 WebSocket（不受站长实时上报干扰，也不写 Core）检查滚动、导航不挪、读屏描述、胶囊里光圈呼吸（`pnpm e2e`，需要 `pnpm dev`）
 - Core：`apps/core/test/src/modules/serverless/serverless.service.spec.ts` 里 `throws` 保留状态码、`cache.del` 真的删除两条
-- `node scripts/e2e/header-smooth.mjs`：夜航岛切换时头像大小不变、外框不冲过头（pnpm e2e）
+- `node scripts/e2e/header-smooth.mjs`：夜航岛切换时头像大小不变、外框不冲过头（`pnpm e2e`）
