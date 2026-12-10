@@ -17,7 +17,8 @@ import { typingGuardScript } from "@/lib/address-typing";
 import PageTransition from "@/components/page-transition";
 import OwnerPresence from "@/components/owner-presence";
 import HeaderSearch from "@/components/header-search";
-import { getOwner, getThemeConfig } from "@/lib/blog-data";
+import { getOwner, getSiteContent, getThemeConfig } from "@/lib/blog-data";
+import CompanionHost from "@/components/companion-host";
 import { parseCustomCode } from "@/lib/theme-config";
 import { shareImage } from "@/lib/page-metadata";
 import { LocaleProvider } from "@/components/locale-provider";
@@ -127,6 +128,12 @@ async function SiteName() {
   return <OwnerPresence apiUrl={getApiUrl()} name={settings?.name ?? siteName} owner={settings?.ownerName ?? siteOwnerName} />;
 }
 
+// 右下角的状态伴侣：后台 theme/yozora 片段配了 companion（4 张精灵图地址）才挂，没配就不输出任何东西（默认关闭）
+async function CompanionSlot({ locale }: { locale: Locale }) {
+  const { companion } = await getSiteContent(locale);
+  return companion ? <CompanionHost sheets={companion} /> : null;
+}
+
 // 客户端要的语言信息：开着的语言、当前语言的界面译文，以及每种语言自己的“已切换到…”（切换时用新语言播报）
 async function localeState(locale: Locale) {
   const locales = await getSiteLocales();
@@ -198,6 +205,8 @@ export default async function RootLayout({ children }: LayoutProps<"/[locale]">)
             </PageTransition>
             <SiteFooter />
           </div>
+          {/* 在 .site-shell 外面、换页过渡之外：换页时不重新挂载，播放不中断；宿主里读地址，要包 Suspense */}
+          <Suspense fallback={null}><CompanionSlot locale={locale} /></Suspense>
         </Notifications>
         </LocaleProvider>
       </body>

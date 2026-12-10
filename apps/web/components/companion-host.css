@@ -1,0 +1,34 @@
+/* 全站右下角的状态伴侣宿主（companion-host.tsx）：只负责钉在右下角，抬升和左右平移由 Companion 自己按摆放结果平移。
+   让开 iPhone 底部手势条和横屏刘海（D5）；层级和阅读工具条同级（--z-header），弹层、Toast 都盖在它上面；
+   容器本身不接鼠标，只有小夜灯和探头时的角色接，不挡页面滚动。 */
+.companion-host {
+  position: fixed;
+  right: calc(16px + env(safe-area-inset-right, 0px));
+  bottom: env(safe-area-inset-bottom, 0px);
+  z-index: var(--z-header);
+  pointer-events: none;
+  /* 换页时页面层（.site-page 全宽）画在根快照上面，伴侣会被盖住一下：单独成一层，画在页面层之上（D9，和页头同一个做法） */
+  view-transition-name: yozora-companion;
+}
+
+/* 蜂群开场期间藏起来，光标不扫它，开场也不被它打扰 */
+html:is([data-swarm-intro="pending"], [data-swarm-intro="playing"]) .companion-host {
+  visibility: hidden;
+}
+
+::view-transition-group(yozora-companion) {
+  animation: none;
+}
+
+html:not(:active-view-transition-type(theme))::view-transition-old(yozora-companion) {
+  display: none;
+}
+
+html:not(:active-view-transition-type(theme))::view-transition-new(yozora-companion) {
+  animation: none;
+}
+
+/* 开关灯时和整页一起淡入 */
+html:active-view-transition-type(theme)::view-transition-new(yozora-companion) {
+  animation: theme-fade-in var(--duration-slow) ease-in-out both;
+}

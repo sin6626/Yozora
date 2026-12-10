@@ -30,7 +30,7 @@
   - 禁碰：页头夜航岛与 `owner-presence` 既有滚动/悬浮卡片/读屏/胶囊光圈逻辑；首页 `HomeHero` 丛雨、`HeroShadow`、社交图标、点赞订阅与蜂群开场逻辑；博文/手记/关于页 Suzuri (Plate) 与 Markdown 正文、TOC 及 `.article-actions` 自身定位；小本子 `/notebook` 桌面双页与移动端翻页动画；后台 `mx-admin` 登录鉴权、Suzuri 编辑器与草稿自动保存；`/debug` 既有全部示例区。
   - 验收：像素级还原方向 C 无框画幅（`112px`/`104px`/`88px`）、`.c-scene` 加 `isolation: isolate` 圈住 `mix-blend-mode: screen`（D6）、三层光效在夜紫/银河/墨黑（必看墨黑浅色与银河浅色，D10）下均清晰自然无脏影、听歌双音符用 `lucide-react` 且仅在 `idle + listening` 出现、文案用站内 `"LXGW WenKai"` 字体栈与 Stable Control Anchoring 且禁用 `aria-live`（缺译文标 `lang="zh-CN"`）；仅 `typing` 可见未收起或 `--lit` 收敛期跑 `rAF`，`idle`/`sleep` 改用精确 `setTimeout`，帧偏移直写 DOM，`idle` 态 5 秒内 `rAF` 回调数为 `0`（D7）；支持 `400ms` 停手收尾与 `200ms` 双层交叉淡入；严守 `prefers-reduced-motion` 与 `verify-viewport-units.mjs`；`/debug` 面板支持 4 态切换、0 至 15 cps 滑块（拖 0 转 `thinking`）、爆发打字模拟、正在听歌开关、展开/小夜灯收起与 `theme/yozora` 配置缺失时的本地预览开关；`pnpm lint`、`pnpm typecheck`、`pnpm verify` 通过，完成宽窄屏与 6 种主题配色组合过程渲染核验。
 
-- [ ] **T05** `[UI]` 全站右下角伴侣宿主、统一避让接入与根布局挂载
+- [x] **T05** `[UI]` 全站右下角伴侣宿主、统一避让接入与根布局挂载
   - 前置：T04 通过 Reviewer 审核并提交。
   - 前置画板：方向 C 小夜灯（`.workflow/companion-artboard/ryugi-artboard/pages/directions/dir-c.html`、`pages/shared/stage.js` 避让实测行为）。
   - 范围：`apps/web/components/companion-host.tsx`、`apps/web/components/companion-host.css`（或并入 `companion.css`）、`apps/web/app/[locale]/layout.tsx`（将 `<Suspense fallback={null}><CompanionHost ... /></Suspense>` 挂载为 `.site-shell` 的兄弟节点，位于 `</div>` 之后、`</Notifications>` 之前）。

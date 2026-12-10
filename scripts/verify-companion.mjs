@@ -524,6 +524,63 @@ assert.equal(narrowPhoneNotebook.nest, false);
 assert.equal(narrowPhoneNotebook.lift, 64);
 assert.equal(narrowPhoneNotebook.dx, 0);
 
+// Page number at the bottom-right of the phone notebook page: when the lamp falls back above the tabs (360 / long English
+// labels) or the companion is opened as a peek, it must clear the number completely (host passes it as bottomOverlayRect)
+const lampBox = (p, w, h) => {
+  const right = w - 16 - p.dx;
+  return rect(right - p.lampSize, h - p.lift - p.lampSize, p.lampSize, p.lampSize);
+};
+const sceneBox = (p, w, h) => {
+  const right = w - 16 - p.dx - p.lampSize - 8;
+  return rect(right - p.spriteSize, h - p.lift - p.spriteSize, p.spriteSize, p.spriteSize);
+};
+const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+const pageNumber360 = rect(303, 678, 17, 36);
+const narrowWithNumber = computeCompanionPlacement({
+  viewportWidth: 360,
+  viewportHeight: 780,
+  contentRight: 360,
+  readingToolsRect: null,
+  notebookTabs: { barRect: rect(0, 728, 360, 52), rightmostTabRight: 330, fixed: true },
+  bottomOverlayRect: pageNumber360,
+  restrictedMobileRoute: true,
+  collapsedPref: true,
+  peeking: false,
+});
+assert.equal(narrowWithNumber.nest, false);
+assert.equal(narrowWithNumber.lift, 780 - 678 + 12);
+assert.equal(overlaps(lampBox(narrowWithNumber, 360, 780), pageNumber360), false, "fallback lamp must not cover the page number");
+
+const pageNumber390 = rect(333, 742, 17, 36);
+const nestedWithNumber = computeCompanionPlacement({
+  viewportWidth: 390,
+  viewportHeight: 844,
+  contentRight: 390,
+  readingToolsRect: null,
+  notebookTabs: { barRect: rect(0, 792, 390, 52), rightmostTabRight: 345, fixed: true },
+  bottomOverlayRect: pageNumber390,
+  restrictedMobileRoute: true,
+  collapsedPref: true,
+  peeking: false,
+});
+assert.equal(nestedWithNumber.nest, true, "the tab gap sits below the page number, nesting is unaffected");
+assert.equal(overlaps(lampBox(nestedWithNumber, 390, 844), pageNumber390), false);
+
+const peekWithNumber = computeCompanionPlacement({
+  viewportWidth: 390,
+  viewportHeight: 844,
+  contentRight: 390,
+  readingToolsRect: null,
+  notebookTabs: { barRect: rect(0, 792, 390, 52), rightmostTabRight: 345, fixed: true },
+  bottomOverlayRect: pageNumber390,
+  restrictedMobileRoute: true,
+  collapsedPref: true,
+  peeking: true,
+});
+assert.equal(peekWithNumber.peek, true);
+assert.equal(overlaps(lampBox(peekWithNumber, 390, 844), pageNumber390), false, "peeking lamp clears the page number");
+assert.equal(overlaps(sceneBox(peekWithNumber, 390, 844), pageNumber390), false, "peeking figure clears the page number");
+
 // Non-fixed landscape notebook tabs -> never nest
 const landscapeNotebook = computeCompanionPlacement({
   viewportWidth: 568,
