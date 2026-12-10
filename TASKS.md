@@ -13,7 +13,7 @@
   - 视觉审查产出：脚本生成 6 张高清晰目检图供 Reviewer 逐张肉眼审查：`sheet-typing.png`（6 帧大格，暗/亮底）、`sheet-idle.png`（2 帧大格，暗/亮底）、`sheet-thinking.png`（单帧大格，暗/亮底）、`sheet-sleep.png`（6 帧大格，暗/亮底）、`sheet-display-sizes.png`（`88px`/`104px`/`112px` 1x 与 2x 暗/亮底显示尺寸条）、`sheet-overlay-alignment.png`（`idle`↔`thinking`、`idle`↔`sleep` 半透明叠影 + `y = 380` 桌底基线 + 桌沿左右 `x` 坐标标注）。
   - 验收：全部 15 帧归一化至 `384x384` 透明画布并逐像素断言桌底 `maxY` 满足 `380 ± 1px`；输出 4 张带 8 位内容哈希的 WebP 与无时间戳 `manifest.json`；严格按 `1 KB = 1000 字节` 断言单张 `<= 250_000` 字节（`idle <= 120_000`、`thinking <= 80_000`）且 4 张总计 `<= 600_000` 字节；连跑两遍全部文件字节与 `manifest.json` 100% 幂等一致；`node scripts/verify-companion-assets.mjs` 与 `pnpm lint` 通过；`git status` 零久遠真私有图片；Reviewer 逐张肉眼审查 6 张目检图通过。
 
-- [ ] **T02** `[Main]` Presence 云函数 `typing` 通道向后兼容扩展与单元测试
+- [x] **T02** `[Main]` Presence 云函数 `typing` 通道向后兼容扩展与单元测试
   - 前置：T01 通过 Reviewer 审核并提交。
   - 范围：`scripts/functions/ps-update.ts`、`scripts/verify-presence.mjs`（不修改 `apps/core` NestJS 业务源码；本地测试仅允许 `node scripts/install-ps-function.mjs`，严禁 `--prod`）。
   - 验收：分通道局部更新（A3），假 store 记录每次 `set`/`del` 键名次数并断言单发 `process`/`media` 对 `typing` 操作次数为 `0`、单发 `typing` 对 `ps`/`media` 操作次数为 `0`；`typing` 独立 Redis TTL 为 `10` 秒，本地安装后手工核对真实 Redis 中 `typing` 键 TTL 确为 `10`；修复匀速节流基准（A1），不广播心跳仅按旧广播值续期 TTL，单测覆盖 2 秒一报匀速 60 秒广播间隔 `<= 4s` 及每次 `+0.4` 爬升累计 `>= 0.5` 必播；`cps` 服务端截断至 `[0, 20]` 并取整到 `0.5` 一档（A4）；非法 `typing` 形状不做任何读写或删除，仅显式 `null`/`active: false`/`cps <= 0` 删除并广播 `null`（A5）；剥离按键/窗口标题等多余字段；`DELETE` 同时清空三键；`GET` 聚合返回 `typingInfo`；`node scripts/verify-presence.mjs` 全绿。

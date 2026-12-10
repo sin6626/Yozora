@@ -1,14 +1,12 @@
-// 站长“正在用 / 在听”的云函数（Core 引用 ps、名字 update，地址 /fn/ps/update），由 scripts/install-ps-function.mjs 装进 Core，
-// 改了这里要重新运行安装脚本。改写自 mx-space/snippets 的 shiro/functions/ps.ts，接口和事件保持一致：
-// - POST：Mac 上的 Yohaku Companion（MixSpace 兼容通道）每隔几秒发来当前的 App 和音乐，请求体带密钥 key；
-//   清洗后存进 Redis，有变化才广播给访客（fn#ps-update / fn#media-update）；
-// - GET：前台夜航岛读当前状态；
-// - DELETE：带密钥手动清空（也给测试收尾用）。
-// 歌记下时长、进度和采样时间（at），前台悬停卡片据此画播放进度。不记 App 用了多久（站长明确不要被计时）。
-// Companion 只在音乐正在播放时才发 media，所以有 media 就是在放，进度可以按 at 往前推算。
+// Core 云函数 /fn/ps/update（scripts/install-ps-function.mjs 安装）：
+// - POST：按 process/media（Yohaku Companion，TTL 120s）与 typing（纯数字敲键频次，TTL 10s）分通道局部更新，互不读写/续期/清空；
+// - GET：聚合返回 processName、processInfo、mediaInfo、typingInfo；
+// - DELETE：带密钥清空全部通道。
 
 type Process = { name: string; iconUrl?: string }
 type Media = { title: string; artist?: string; player?: string; duration?: number; elapsed?: number; at?: number }
+type Typing = { active: true; cps: number; at: number }
+type TypingAction = { kind: 'set'; value: Typing } | { kind: 'clear' } | { kind: 'ignore' }
 type Context = {
   req: { method: string; body?: unknown }
   isAuthenticated: boolean
@@ -24,10 +22,15 @@ type Context = {
   throws(status: number, message: string): never
 }
 
-// Companion 默认 10 秒发一次（最慢 1 分钟）；两分钟没收到就当站长离开了，Mac 睡眠、锁屏、关机后自然消失
-const ttl = 120
-// 进度和按上次推算的差超过这么多秒，当作拖动了进度或重新播放，广播一次让访客那边校准
+const presenceTtl = 120
+const typingTtl = 10
 const seekTolerance = 5
+const maxCps = 20
+const cpsStep = 0.5
+const cpsBroadcastDelta = 0.5
+const typingRebroadcastMs = 4000
+
+const hasOwn = (obj: Record<string, unknown>, key: string) => Object.prototype.hasOwnProperty.call(obj, key)
 
 function text(value: unknown, max: number) {
   if (typeof value !== 'string') return undefined
@@ -39,8 +42,6 @@ function seconds(value: unknown, max: number) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max ? value : undefined
 }
 
-// 这些数据会广播给每个访客：只留 App 名和 https 图标。窗口标题（description）、iconBase64 一律不存不播。
-// 旧版 ProcessReporterMac 把 process 发成字符串，也认。
 function toProcess(value: unknown): Process | null {
   const raw = (typeof value === 'string' ? { name: value } : value ?? {}) as Record<string, unknown>
   const name = text(raw.name, 64)
@@ -49,7 +50,6 @@ function toProcess(value: unknown): Process | null {
   return iconUrl && /^https:\/\//i.test(iconUrl) ? { name, iconUrl } : { name }
 }
 
-// Companion 没在放歌时也会发 media，只是没有标题
 function toMedia(value: unknown, now: number): Media | null {
   const raw = (value ?? {}) as Record<string, unknown>
   const title = text(raw.title, 128)
@@ -66,18 +66,39 @@ function toMedia(value: unknown, now: number): Media | null {
   return media
 }
 
+// 非法形状一律忽略（不动现有状态），仅显式 null / active: false / cps <= 0 才清空；cps 取整到 0.5 档避免暴露精确键数
+function parseTyping(value: unknown, now: number): TypingAction {
+  if (value === null) return { kind: 'clear' }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { kind: 'ignore' }
+  const raw = value as Record<string, unknown>
+  if (raw.active === false) return { kind: 'clear' }
+  if ((raw.active === true || raw.active === undefined) && typeof raw.cps === 'number' && Number.isFinite(raw.cps) && raw.cps <= 0) {
+    return { kind: 'clear' }
+  }
+  if (raw.active !== true) return { kind: 'ignore' }
+  if (typeof raw.cps !== 'number' || !Number.isFinite(raw.cps)) return { kind: 'ignore' }
+  const clamped = Math.min(raw.cps, maxCps)
+  const cps = Math.max(cpsStep, Math.round(clamped / cpsStep) * cpsStep)
+  return { kind: 'set', value: { active: true, cps, at: now } }
+}
+
 async function read(ctx: Context) {
-  const [processInfo, mediaInfo] = await Promise.all([
+  const [processInfo, mediaInfo, typingInfo] = await Promise.all([
     ctx.storage.cache.get<Process>('ps'),
     ctx.storage.cache.get<Media>('media'),
+    ctx.storage.cache.get<Typing>('typing'),
   ])
-  return { processName: processInfo?.name ?? null, processInfo: processInfo ?? null, mediaInfo: mediaInfo ?? null }
+  return {
+    processName: processInfo?.name ?? null,
+    processInfo: processInfo ?? null,
+    mediaInfo: mediaInfo ?? null,
+    typingInfo: typingInfo ?? null,
+  }
 }
 
 const sameApp = (a: Process | null, b: Process | null) => a?.name === b?.name && a?.iconUrl === b?.iconUrl
 const songOf = (media: Media | null) => JSON.stringify(media ? [media.title, media.artist, media.player] : null)
-// Companion 只在切歌、暂停、拖动进度时重新采样，心跳时原样重发上次采到的进度（比如一直是 0.708 秒）。
-// 同一首歌、进度数字没变，就是同一次采样：沿用第一次收到它的时间往前推算，不算拖动
+// Companion 仅在切歌/暂停/拖动时重采样，心跳原样重发旧进度；同一首歌且进度数字未变时沿用首次收到时间
 const sameSample = (before: Media | null, media: Media | null) =>
   songOf(before) === songOf(media) && before?.elapsed !== undefined && before.elapsed === media?.elapsed && Boolean(before.at)
 function sameSong(before: Media | null, media: Media | null, now: number) {
@@ -86,30 +107,80 @@ function sameSong(before: Media | null, media: Media | null, now: number) {
   return Math.abs(before.elapsed + (now - before.at) / 1000 - media.elapsed) <= seekTolerance
 }
 
-async function save(ctx: Context, key: string, value: Process | Media | null) {
-  if (value) await ctx.storage.cache.set(key, value, ttl)
+async function savePresenceKey(ctx: Context, key: 'ps' | 'media', value: Process | Media | null) {
+  if (value) await ctx.storage.cache.set(key, value, presenceTtl)
   else await ctx.storage.cache.del(key)
+}
+
+async function updatePresence(ctx: Context, body: Record<string, unknown> | null, now: number) {
+  const [beforeProcess, beforeMedia] = await Promise.all([
+    ctx.storage.cache.get<Process>('ps'),
+    ctx.storage.cache.get<Media>('media'),
+  ])
+  const process = body ? toProcess(body.process) : null
+  const media = body ? toMedia(body.media, now) : null
+  if (media && sameSample(beforeMedia, media)) media.at = beforeMedia?.at
+  if (!sameApp(beforeProcess, process)) {
+    ctx.broadcast?.('ps-update', { processInfo: process, process: process?.name ?? null, ts: now })
+  }
+  if (!sameSong(beforeMedia, media, now)) ctx.broadcast?.('media-update', media)
+  await Promise.all([savePresenceKey(ctx, 'ps', process), savePresenceKey(ctx, 'media', media)])
+  return { processName: process?.name ?? null, processInfo: process, mediaInfo: media }
+}
+
+async function updateTyping(ctx: Context, rawTyping: unknown, now: number) {
+  const action = parseTyping(rawTyping, now)
+  if (action.kind === 'ignore') return {}
+
+  const before = await ctx.storage.cache.get<Typing>('typing')
+  if (action.kind === 'clear') {
+    if (before) ctx.broadcast?.('typing-update', null)
+    await ctx.storage.cache.del('typing')
+    return { typingInfo: null }
+  }
+
+  const next = action.value
+  const shouldBroadcast =
+    !before ||
+    Math.abs(next.cps - before.cps) >= cpsBroadcastDelta ||
+    now - before.at >= typingRebroadcastMs
+
+  // 不广播的心跳只续 Redis TTL、保留上次已广播的 cps 与 at，确保 4s 续播与缓慢爬升基准不被心跳覆盖
+  const stored = shouldBroadcast ? next : before
+  if (shouldBroadcast) ctx.broadcast?.('typing-update', next)
+  await ctx.storage.cache.set('typing', stored, typingTtl)
+  return { typingInfo: stored }
 }
 
 async function update(ctx: Context, body: Record<string, unknown> | null) {
   const now = Date.now()
-  const before = await read(ctx)
-  const process = body ? toProcess(body.process) : null
-  const media = body ? toMedia(body.media, now) : null
-  if (media && sameSample(before.mediaInfo, media)) media.at = before.mediaInfo?.at
-  if (!sameApp(before.processInfo, process)) {
-    ctx.broadcast?.('ps-update', { processInfo: process, process: process?.name ?? null, ts: now })
+  if (body === null) {
+    const [presence, typing] = await Promise.all([
+      updatePresence(ctx, null, now),
+      updateTyping(ctx, null, now),
+    ])
+    return { ok: 1, ...presence, ...typing }
   }
-  if (!sameSong(before.mediaInfo, media, now)) ctx.broadcast?.('media-update', media)
-  await Promise.all([save(ctx, 'ps', process), save(ctx, 'media', media)])
-  return { ok: 1, processName: process?.name ?? null, processInfo: process, mediaInfo: media }
+
+  const hasPresence = hasOwn(body, 'process') || hasOwn(body, 'media')
+  const hasTyping = hasOwn(body, 'typing')
+  const runPresence = hasPresence || !hasTyping
+
+  const [presence, typing] = await Promise.all([
+    runPresence ? updatePresence(ctx, body, now) : Promise.resolve({}),
+    hasTyping ? updateTyping(ctx, body.typing, now) : Promise.resolve({}),
+  ])
+  return { ok: 1, ...presence, ...typing }
 }
 
 export default async function handler(ctx: Context) {
   const method = String(ctx.req.method).toUpperCase()
   if (method === 'GET') return read(ctx)
   if (method !== 'POST' && method !== 'DELETE') ctx.throws(405, 'Method Not Allowed')
-  const body = (ctx.req.body ?? {}) as Record<string, unknown>
+  const body =
+    ctx.req.body && typeof ctx.req.body === 'object' && !Array.isArray(ctx.req.body)
+      ? (ctx.req.body as Record<string, unknown>)
+      : {}
   const key = ctx.secret?.key
   if (!ctx.isAuthenticated && (typeof key !== 'string' || !key || body.key !== key)) ctx.throws(401, 'Unauthorized')
   return update(ctx, method === 'DELETE' ? null : body)

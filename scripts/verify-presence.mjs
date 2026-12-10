@@ -3,10 +3,6 @@ import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 
-// 检查站长“正在用 / 在听”的云函数（scripts/functions/ps-update.ts）：密钥校验、第一次调用不报错、只在变化时广播、
-// 不存窗口标题和非 https 图标、不记 App 用了多久、歌记时长和进度、拖动进度时广播校准、没在放歌时清掉、DELETE 清空；
-// 以及前台 apps/web/lib/presence.ts 解析 GET 与广播、推算播放进度、时长格式。用假的 ctx 和时钟直接调用，不需要启动服务。
-// 用法：node scripts/verify-presence.mjs（pnpm verify）
 const require = createRequire(new URL('../apps/web/package.json', import.meta.url))
 const ts = require('typescript')
 const clock = { now: 1_000_000 }
@@ -20,6 +16,15 @@ const load = (path) => {
 const handler = load('./functions/ps-update.ts').default
 
 const store = new Map()
+const ops = { get: new Map(), set: new Map(), del: new Map() }
+const countOp = (bucket, key) => bucket.set(key, (bucket.get(key) ?? 0) + 1)
+const resetOps = () => {
+  ops.get.clear()
+  ops.set.clear()
+  ops.del.clear()
+}
+const opCount = (kind, key) => ops[kind].get(key) ?? 0
+
 let events = []
 const call = (method, body, { auth = false, secret = { key: 'secret-key' } } = {}) =>
   handler({
@@ -28,16 +33,30 @@ const call = (method, body, { auth = false, secret = { key: 'secret-key' } } = {
     secret,
     storage: {
       cache: {
-        get: async (key) => (store.has(key) ? JSON.parse(store.get(key).value) : null),
-        set: async (key, value, ttl) => void store.set(key, { value: JSON.stringify(value), ttl }),
-        del: async (key) => void store.delete(key),
+        get: async (key) => {
+          countOp(ops.get, key)
+          const entry = store.get(key)
+          if (!entry) return null
+          if (clock.now >= entry.expiresAt) {
+            store.delete(key)
+            return null
+          }
+          return JSON.parse(entry.value)
+        },
+        set: async (key, value, ttl) => {
+          countOp(ops.set, key)
+          store.set(key, { value: JSON.stringify(value), ttl, expiresAt: clock.now + ttl * 1000 })
+        },
+        del: async (key) => {
+          countOp(ops.del, key)
+          store.delete(key)
+        },
       },
     },
     broadcast: (type, data) => events.push({ type, data: JSON.parse(JSON.stringify(data)) }),
     throws: (status, message) => { throw Object.assign(new Error(message), { status }) },
   })
 const plain = (value) => JSON.parse(JSON.stringify(value))
-// 取出这段时间广播的类型和主要内容（ps-update 只看 processInfo）
 const take = () => {
   const list = events.map(({ type, data }) => [type, type === 'ps-update' ? data.processInfo : data])
   events = []
@@ -45,22 +64,25 @@ const take = () => {
 }
 const get = async () => plain(await call('GET'))
 const post = (process, media) => call('POST', { key: 'secret-key', process, media })
+const postTyping = (typing) => call('POST', { key: 'secret-key', typing })
 const later = (seconds) => { clock.now += seconds * 1000 }
 const t0 = clock.now
 const vscode = { name: 'Code', iconUrl: 'https://s3.example.com/icons/code.png', description: '正在编辑\nsecret-plan.md', iconBase64: 'AAAA' }
 const song = (elapsedTime) => ({ title: ' 夜に駆ける ', artist: 'YOASOBI', processName: 'Music', duration: 261, elapsedTime })
 
-assert.deepEqual(await get(), { processName: null, processInfo: null, mediaInfo: null }, '没有数据时 GET 返回空状态')
+assert.deepEqual(await get(), { processName: null, processInfo: null, mediaInfo: null, typingInfo: null }, '没有数据时 GET 返回空状态')
 await assert.rejects(call('POST', { process: vscode }), { status: 401 }, '没带密钥要 401')
 await assert.rejects(call('POST', { key: 'wrong', process: vscode }), { status: 401 }, '密钥不对要 401')
 await assert.rejects(call('POST', { key: '', process: vscode }, { secret: {} }), { status: 401 }, '后台没设密钥时谁都不能写')
 await assert.rejects(call('PUT', { key: 'secret-key' }), { status: 405 })
 assert.deepEqual(take(), [], '被拒绝的请求不广播')
 
+resetOps()
 assert.equal((await post(vscode, song(30))).ok, 1, '第一次写入（缓存还是空的）不报错')
+assert.equal(opCount('get', 'typing') + opCount('set', 'typing') + opCount('del', 'typing'), 0, '仅发 process/media 不读写也不删 typing')
 const app = { name: 'Code', iconUrl: 'https://s3.example.com/icons/code.png' }
 const media = { title: '夜に駆ける', artist: 'YOASOBI', player: 'Music', duration: 261, elapsed: 30, at: t0 }
-assert.deepEqual(await get(), { processName: 'Code', processInfo: app, mediaInfo: media }, '只留 App 名、https 图标，歌名、歌手、播放器、时长、进度；窗口标题、iconBase64、开始用的时间都不存')
+assert.deepEqual(await get(), { processName: 'Code', processInfo: app, mediaInfo: media, typingInfo: null }, '只留 App 名、https 图标，歌名、歌手、播放器、时长、进度；窗口标题、iconBase64、开始用的时间都不存')
 assert.equal(store.get('ps').ttl, 120, 'App 两分钟没续上就过期')
 assert.deepEqual(take(), [['ps-update', app], ['media-update', media]], '第一次两样都广播，广播里同样没有窗口标题')
 
@@ -78,8 +100,7 @@ later(10)
 await post({ name: 'Safari', iconUrl: 'javascript:alert(1)' }, song(130))
 assert.deepEqual(take(), [['ps-update', { name: 'Safari' }]], '换 App 只广播 App，非 https 图标丢掉')
 
-// 2026-11-01 的 bug：网易云放到 2:36，卡片却显示 0:10。Companion 每次心跳都原样重发切歌时采到的进度（一直是 0.708 秒），
-// 云函数却把每次收到的时间当成采样时间，页面只能显示 0:00–0:10。同一首歌、进度数字没变，就是同一次采样，应当沿用第一次收到的时间往前推算
+// Companion 每次心跳原样重发切歌时采到的进度；同一首歌进度数字没变时沿用第一次收到时间
 take()
 later(10)
 await post({ name: 'Safari' }, { title: '苦茶子', processName: 'NetEaseMusic', duration: 170.86, elapsedTime: 0.708 })
@@ -120,17 +141,181 @@ await call('POST', { process: { name: 'Admin' } }, { auth: true })
 assert.equal((await get()).processName, 'Admin', '已登录后台时不用密钥')
 take()
 
+// 旧 Companion 4 种形态之空体 { key }：清空 ps/media，不动 typing
+await postTyping({ active: true, cps: 4.1 })
+take()
+resetOps()
+await call('POST', { key: 'secret-key' })
+assert.equal(opCount('get', 'typing') + opCount('set', 'typing') + opCount('del', 'typing'), 0, '空体 { key } 不碰 typing 键')
+assert.deepEqual(take(), [['ps-update', null]], '空体 { key } 清空 ps/media 并仅对原非空通道广播')
+assert.equal((await get()).typingInfo.cps, 4, '空体 { key } 保留既有 typing')
+
 await call('DELETE', { key: 'secret-key' })
-assert.deepEqual(await get(), { processName: null, processInfo: null, mediaInfo: null }, 'DELETE 清空')
-assert.deepEqual(take(), [['ps-update', null]], '清空时广播（歌本来就没有，不重复广播）')
+assert.deepEqual(await get(), { processName: null, processInfo: null, mediaInfo: null, typingInfo: null }, 'DELETE 清空全部三键')
+assert.deepEqual(take(), [['typing-update', null]], 'DELETE 仅对原非空通道广播 null')
+
+// typing 通道：独立 TTL=10、通道零越界、0.5 档取整、敏感字段剥离、非法形状不动
+await post(vscode, song(30))
+take()
+const psExpiresBeforeTyping = store.get('ps').expiresAt
+const mediaExpiresBeforeTyping = store.get('media').expiresAt
+
+resetOps()
+const typingAt = clock.now
+const typingRes = await postTyping({
+  active: true,
+  cps: 5.3,
+  keyChar: 'a',
+  text: 'secret password',
+  windowTitle: 'env.local',
+  appName: 'VS Code',
+})
+assert.equal(typingRes.ok, 1)
+assert.equal(opCount('get', 'ps') + opCount('set', 'ps') + opCount('del', 'ps'), 0, '仅发 typing 不读写删 ps')
+assert.equal(opCount('get', 'media') + opCount('set', 'media') + opCount('del', 'media'), 0, '仅发 typing 不读写删 media')
+assert.equal(store.get('typing').ttl, 10, 'typing 独立 TTL 为 10 秒')
+assert.equal(store.get('ps').expiresAt, psExpiresBeforeTyping, 'typing 不续期 ps')
+assert.equal(store.get('media').expiresAt, mediaExpiresBeforeTyping, 'typing 不续期 media')
+assert.deepEqual(take(), [['typing-update', { active: true, cps: 5.5, at: typingAt }]], 'cps 取整到 0.5 档并剥离敏感字段')
+assert.deepEqual(await get(), {
+  processName: 'Code',
+  processInfo: app,
+  mediaInfo: { title: '夜に駆ける', artist: 'YOASOBI', player: 'Music', duration: 261, elapsed: 30, at: typingAt },
+  typingInfo: { active: true, cps: 5.5, at: typingAt },
+}, 'GET 聚合返回四字段且不含任何敏感字段')
+
+// A4 边界：极慢打字 > 0 不被归零删除，超上限 20 钳制为 20
+later(1)
+await postTyping({ active: true, cps: 0.2 })
+assert.deepEqual(take(), [['typing-update', { active: true, cps: 0.5, at: clock.now }]], '极慢打字 (0.2 cps) 归整到最低 0.5 档而非清空')
+later(1)
+await postTyping({ active: true, cps: 99.9 })
+assert.deepEqual(take(), [['typing-update', { active: true, cps: 20, at: clock.now }]], '超限 cps 钳制到 20')
+
+// A5：非法 typing 形状不动（零 set/del、零广播），显式 null / active: false / cps <= 0 才删键
+const validBeforeInvalid = (await get()).typingInfo
+for (const malformed of ['typing', 123, [], {}, { active: true }, { active: true, cps: 'fast' }, { active: true, cps: Number.NaN }, { cps: 5 }, { active: 'bogus', cps: 0 }]) {
+  resetOps()
+  await postTyping(malformed)
+  assert.equal(opCount('set', 'typing') + opCount('del', 'typing'), 0, `非法 typing 形状不应读写删: ${JSON.stringify(malformed)}`)
+  assert.equal(opCount('get', 'ps') + opCount('set', 'ps') + opCount('del', 'ps'), 0, '非法 typing 不碰 ps')
+  assert.deepEqual(take(), [], '非法 typing 不广播')
+  assert.deepEqual((await get()).typingInfo, validBeforeInvalid, '非法 typing 保持原值不变')
+}
+
+resetOps()
+await postTyping({ active: false, cps: 8 })
+assert.equal(opCount('del', 'typing'), 1)
+assert.equal(opCount('get', 'ps') + opCount('set', 'ps') + opCount('del', 'ps'), 0)
+assert.deepEqual(take(), [['typing-update', null]], 'active: false 显式删键并广播 null')
+assert.equal((await get()).typingInfo, null)
+
+await postTyping({ active: true, cps: 4 })
+take()
+await postTyping({ active: true, cps: 0 })
+assert.deepEqual(take(), [['typing-update', null]], 'cps <= 0 显式删键并广播 null')
+assert.equal((await get()).typingInfo, null)
+
+await postTyping({ active: true, cps: 4 })
+take()
+await postTyping(null)
+assert.deepEqual(take(), [['typing-update', null]], 'typing: null 显式删键并广播 null')
+assert.equal((await get()).typingInfo, null)
+await postTyping(null)
+assert.deepEqual(take(), [], '本来就没有 typing 时再次清空不重复广播')
+
+// A1：2 秒一报匀速打字连续 60 秒，广播间隔始终 <= 4s（且每 2s 续期 TTL 不断）
+const steadyStart = clock.now
+const steadyBroadcastTimes = []
+for (let sec = 0; sec <= 60; sec += 2) {
+  if (sec > 0) later(2)
+  await postTyping({ active: true, cps: 4.0 })
+  const emitted = take()
+  assert.ok(store.has('typing') && store.get('typing').ttl === 10, `t=${sec}s 保持 10s TTL`)
+  if (emitted.length > 0) {
+    assert.deepEqual(emitted, [['typing-update', { active: true, cps: 4, at: clock.now }]])
+    steadyBroadcastTimes.push(clock.now - steadyStart)
+  }
+}
+assert.equal(steadyBroadcastTimes[0], 0, '首报立即广播')
+assert.equal(steadyBroadcastTimes.at(-1), 60_000, '60 秒匀速打字持续续播')
+for (let i = 1; i < steadyBroadcastTimes.length; i++) {
+  const gap = steadyBroadcastTimes[i] - steadyBroadcastTimes[i - 1]
+  assert.ok(gap <= 4000, `匀速打字广播间隔 ${gap}ms 超过 4000ms`)
+}
+assert.equal(steadyBroadcastTimes.length, 16, '60 秒内每 4 秒稳定广播 1 次（共 16 次）')
+
+// A1：每次 +0.4 缓慢爬升（每秒一次，避开 4 秒时间窗），累计跨过 0.5 档即刻广播
+await postTyping(null)
+take()
+later(1)
+await postTyping({ active: true, cps: 3.8 })
+assert.deepEqual(take().map(([, d]) => d.cps), [4], '起点 3.8 归整 4.0 并广播')
+later(1)
+await postTyping({ active: true, cps: 4.2 })
+assert.deepEqual(take(), [], '+0.4 后 4.2 仍落 4.0 档，不广播且不覆盖基准')
+later(1)
+await postTyping({ active: true, cps: 4.6 })
+assert.deepEqual(take().map(([, d]) => d.cps), [4.5], '再 +0.4 后累计跨越 0.5 档（4.5），立即广播')
+later(1)
+await postTyping({ active: true, cps: 5.0 })
+assert.deepEqual(take().map(([, d]) => d.cps), [5], '再 +0.4 落 5.0 档，立即广播')
+
+// A3 真时钟过期隔离：持续发 process/media 12 秒不续期 typing，typing 10 秒后自然过期；反之亦然
+await post(vscode, song(10))
+await postTyping({ active: true, cps: 6 })
+take()
+later(6)
+resetOps()
+await post(vscode, song(16))
+assert.equal(opCount('get', 'typing') + opCount('set', 'typing') + opCount('del', 'typing'), 0, 'Companion 心跳零触碰 typing')
+later(5)
+const afterTypingExpired = await get()
+assert.equal(afterTypingExpired.processName, 'Code', 'ps 仍在 120s TTL 内')
+assert.equal(afterTypingExpired.typingInfo, null, 'typing 经过 11s 未续期自然过期')
+
+// 反向过期隔离：持续发 typing 125 秒不续期 ps/media，ps/media 120 秒后自然过期
+await post(vscode, song(10))
+take()
+for (let i = 0; i < 25; i++) {
+  later(5)
+  resetOps()
+  await postTyping({ active: true, cps: 5 })
+  assert.equal(opCount('get', 'ps') + opCount('set', 'ps') + opCount('del', 'ps'), 0)
+  assert.equal(opCount('get', 'media') + opCount('set', 'media') + opCount('del', 'media'), 0)
+  take()
+}
+const afterPresenceExpired = await get()
+assert.equal(afterPresenceExpired.processInfo, null, 'ps 经过 125s 未续期自然过期')
+assert.equal(afterPresenceExpired.mediaInfo, null, 'media 经过 125s 未续期自然过期')
+assert.equal(afterPresenceExpired.typingInfo.cps, 5, 'typing 仍在线')
+
+// 同一次 POST 同时携带 process/media 与 typing：两通道各自独立生效
+const bothAt = clock.now
+const bothRes = await call('POST', { key: 'secret-key', process: vscode, media: song(20), typing: { active: true, cps: 7.4 } })
+assert.equal(bothRes.ok, 1)
+assert.equal(bothRes.processName, 'Code')
+assert.equal(bothRes.typingInfo.cps, 7.5)
+assert.deepEqual(take().map(([type]) => type).sort(), ['media-update', 'ps-update', 'typing-update'])
+assert.equal((await get()).typingInfo.at, bothAt)
+
+// DELETE 同时清空三通道并全部广播 null
+await call('DELETE', { key: 'secret-key' })
+assert.deepEqual(take().map(([type, data]) => [type, data]).sort(([a], [b]) => a.localeCompare(b)), [
+  ['media-update', null],
+  ['ps-update', null],
+  ['typing-update', null],
+])
+assert.deepEqual(await get(), { processName: null, processInfo: null, mediaInfo: null, typingInfo: null })
 
 // 前台（apps/web/lib/presence.ts）
 const { presenceFromSnapshot, applyPresenceEvent, emptyPresence, mediaPosition, formatClock } = load('../apps/web/lib/presence.ts')
-const parsed = plain(presenceFromSnapshot({ processInfo: app, mediaInfo: media }))
-assert.deepEqual(parsed, { app: { name: 'Code', icon: 'https://s3.example.com/icons/code.png' }, media }, '前台读 GET 响应')
+const parsed = plain(presenceFromSnapshot({ processInfo: app, mediaInfo: media, typingInfo: { active: true, cps: 5, at: t0 } }))
+assert.deepEqual(parsed, { app: { name: 'Code', icon: 'https://s3.example.com/icons/code.png' }, media }, '前台现阶段读 GET 响应兼容忽略多余 typingInfo')
 assert.deepEqual(plain(presenceFromSnapshot({ ok: 0, code: 11017, message: '函数不存在' })), { app: null, media: null }, '云函数没装时是空状态')
 assert.deepEqual(plain(presenceFromSnapshot(null)), { app: null, media: null })
 assert.equal(applyPresenceEvent(emptyPresence, { type: 'POST_CREATE', data: {} }), null, '别的消息不处理')
+assert.equal(applyPresenceEvent(emptyPresence, { type: 'fn#typing-update', data: { active: true, cps: 5, at: t0 } }), null, '旧前台兼容忽略 fn#typing-update')
 assert.deepEqual(plain(applyPresenceEvent(parsed, { type: 'fn#ps-update', data: { processInfo: { name: 'Safari', iconUrl: 'http://x/a.png', since: 5 } } })).app, { name: 'Safari' }, '换 App 只改 App，非 https 图标和多余字段丢掉')
 assert.equal(plain(applyPresenceEvent(parsed, { type: 'fn#ps-update', data: { processInfo: null } })).app, null, 'App 清空')
 assert.equal(plain(applyPresenceEvent(parsed, { type: 'fn#media-update', data: null })).media, null, '歌清空')
@@ -140,7 +325,6 @@ assert.equal(mediaPosition(media, t0 + 999_000), 261, '不超过时长')
 assert.equal(mediaPosition({ title: 'x' }, t0), undefined, '没有进度时不推算')
 assert.deepEqual([formatClock(7), formatClock(225.9), formatClock(3723)], ['0:07', '3:45', '1:02:03'])
 
-// 常见 App 的矢量图标对照表（apps/web/lib/app-icons.ts）：图标都在已装的图标集里，App 名不重复，查名字不分大小写
 const { appIcons, appIconSrc } = load('../apps/web/lib/app-icons.ts')
 const iconSets = Object.fromEntries(['logos', 'simple-icons', 'mingcute', 'skill-icons'].map((set) => [set, require(`@iconify-json/${set}/icons.json`)]))
 const seen = new Set()
@@ -157,4 +341,4 @@ assert.equal(appIconSrc('微信'), '/api/app-icon/wechat?v=1', '中文名也认'
 assert.equal(appIconSrc('UU远程'), undefined, '认不得的 App 没有矢量图标')
 assert.equal(appIconSrc('NetEaseMusic'), '/api/app-icon/netease?v=1', 'Companion 报的播放器进程名也认')
 
-console.log('PASS 站长“正在用 / 在听”：云函数的密钥、清洗（不记用了多久）、进度校准、只在变化时广播、清空，前台解析与进度推算、App 图标对照表')
+console.log('PASS 站长“正在用 / 在听 / 打字”：分通道隔离、10s/120s 独立 TTL、0.5 档清洗与隐私剥离、4s 匀速续播与缓升节流、非法形状不动、DELETE 全清与前台兼容')
