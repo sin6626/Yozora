@@ -7,7 +7,7 @@
 
 ## 轨道 2 迭代：全站实时状态伴侣（方向 C 小夜灯）
 
-- [ ] **T01** `[Main]` 离线素材规范化流水线、体积硬断言与 6 张高清晰目检图
+- [x] **T01** `[Main]` 离线素材规范化流水线、体积硬断言与 6 张高清晰目检图
   - 前置：冻结的 `docs/companion-prd.md` 第 5 节，只读参考 `scripts/prepare-mascot.mjs` 与默认相对源目录 `../KuonShin/art/companion/raw-assets`（支持 `--src` / `COMPANION_ASSETS_SRC`、`--out`、`--upload`、`--dry-run`，无 `/Users/sin/...` 硬编码；本任务严禁实际上传 R2 或触碰生产配置）。
   - 范围：`scripts/prepare-companion-assets.mjs`、`scripts/verify-companion-assets.mjs`（校验纯换算逻辑与输出幂等性）；本机产物写入 `.local/companion-assets/`（已 gitignore），6 张目检图写入 `.workflow/companion-contact-sheets/`（已 gitignore）；不修改 `apps/web/next.config.ts`，不向 `apps/web/public/` 或 Git 写入任何私有图片。
   - 视觉审查产出：脚本生成 6 张高清晰目检图供 Reviewer 逐张肉眼审查：`sheet-typing.png`（6 帧大格，暗/亮底）、`sheet-idle.png`（2 帧大格，暗/亮底）、`sheet-thinking.png`（单帧大格，暗/亮底）、`sheet-sleep.png`（6 帧大格，暗/亮底）、`sheet-display-sizes.png`（`88px`/`104px`/`112px` 1x 与 2x 暗/亮底显示尺寸条）、`sheet-overlay-alignment.png`（`idle`↔`thinking`、`idle`↔`sleep` 半透明叠影 + `y = 380` 桌底基线 + 桌沿左右 `x` 坐标标注）。
