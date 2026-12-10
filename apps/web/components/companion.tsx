@@ -1,8 +1,15 @@
 "use client";
 
 import { Music2 } from "lucide-react";
-import { useEffect, useRef, type CSSProperties } from "react";
-import { COMPANION_DISPLAY_KEYS, COMPANION_STATES, cpsToFrameMs, type CompanionDisplayKey, type CompanionStateId } from "@/lib/companion-states";
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  COMPANION_DISPLAY_KEYS,
+  COMPANION_STATES,
+  companionRegionLabel,
+  cpsToFrameMs,
+  type CompanionDisplayKey,
+  type CompanionStateId,
+} from "@/lib/companion-states";
 import "lxgw-wenkai-webfont/lxgwwenkai-regular.css";
 import "./owner-presence.css";
 import "./companion.css";
@@ -10,7 +17,7 @@ import "./companion.css";
 // 右下角状态伴侣“小夜灯”的纯视图（方向 C，画板 .workflow/companion-artboard/ryugi-artboard/pages/directions/dir-c.html）。
 // 只按 props 画：不 fixed、不读 localStorage、不监听 document / window、不量 DOM、不写 <html>。
 // 摆在哪、收不收、页面是否隐藏、是否减少动态效果，都由宿主（全站是 companion-host.tsx，调试页是 debug/companion-preview.tsx）算好传进来，
-// 所以调试页的实例和全站的实例互不影响。精灵图帧和光的亮度由下面的播放器直接写 DOM，不走 React 状态。
+// 所以调试页的实例和全站的实例互不影响。精灵图帧、光的亮度和根上的 data-state / data-key 由下面的播放器直接写 DOM，不走 React 状态。
 
 export type CompanionSheets = Readonly<Record<CompanionStateId, string>>;
 
@@ -51,8 +58,11 @@ const STOP_TAIL_MS = 400; // 停手时先把这一拍减速敲完，最多等这
 const STOP_TAIL_CPS = 0.8;
 const CPS_TAU_MS = 350;
 const PRELOAD_FALLBACK_MS = 1200;
+const HOP_PX = 80; // 一下子挪得比这远就不滑了，灯熄一下、在新位置重新亮起
 
-type PlayerInput = Pick<CompanionProps, "sheets" | "state" | "cps" | "collapsed" | "reducedMotion" | "paused">;
+type Move = "up" | "down" | "hop-a" | "hop-b";
+
+type PlayerInput = Pick<CompanionProps, "sheets" | "state" | "listening" | "cps" | "collapsed" | "reducedMotion" | "paused">;
 
 function cssUrl(url: string) {
   return `url(${JSON.stringify(url)})`;
@@ -66,6 +76,8 @@ function sameSheets(a: CompanionSheets | null, b: CompanionSheets | null) {
 // 精灵图播放器：两层叠着交叉淡入换状态（200ms，CSS）。只有展开、可见、不减少动态效果时才动：
 // typing（和停手收尾的 400ms）用 requestAnimationFrame 按 cps 变速；idle、sleep 用 setTimeout 按画稿时长走；thinking 静止。
 // 收起时不请求任何精灵图（C5），展开后先画当前状态，其余三张空闲时预热。
+// 根上的 data-state / data-key 也由这里写：停手收尾时她还在敲最后一拍，文案、灯珠、屏幕光、敲键闪光都要跟着画面继续算打字，
+// 收尾敲完换图那一刻再一起换（文案和灯的 CSS 都挂在这两个属性上）。
 class SpritePlayer {
   private input: PlayerInput;
   private front = 0;
@@ -112,8 +124,9 @@ class SpritePlayer {
       this.commit(next.state);
     }
 
+    this.schedule(); // 收起、隐藏、减少动态效果时会当场结束收尾
+    this.writeState();
     this.writeLit();
-    this.schedule();
   }
 
   destroy() {
@@ -156,9 +169,22 @@ class SpritePlayer {
     this.preloadRest();
   }
 
+  // 画面上的状态：停手收尾时还是 typing
+  private get visual(): CompanionStateId {
+    return this.pending !== null ? "typing" : this.input.state;
+  }
+
+  private writeState() {
+    const state = this.visual;
+    const key = state === "idle" && this.input.listening ? "listening" : state;
+    if (this.root.dataset.state !== state) this.root.dataset.state = state;
+    if (this.root.dataset.key !== key) this.root.dataset.key = key;
+  }
+
   // 亮度只在变化时写（CSS 用注册过的 --companion-lit 过渡，不靠 rAF 逼近，收敛后零写入）
   private writeLit() {
-    const { state, cps, collapsed } = this.input;
+    const { cps, collapsed } = this.input;
+    const state = this.visual;
     const target = state === "typing" ? typingLit(collapsed || this.raf === 0 ? cps : this.smoothed) : LIT[state];
     if (Math.abs(target - this.lit) < 0.002) return;
     this.lit = target;
@@ -238,6 +264,7 @@ class SpritePlayer {
   private finishTail() {
     this.last = null;
     this.commit(this.input.state);
+    this.writeState();
     this.writeLit();
     this.schedule();
   }
@@ -290,10 +317,22 @@ export default function Companion({
   const layerB = useRef<HTMLSpanElement>(null);
   const player = useRef<SpritePlayer | null>(null);
   const displayKey: CompanionDisplayKey = state === "idle" && listening ? "listening" : state;
+  // data-state / data-key 只在首帧由 React 输出（服务端渲染和播放器建好之前要对），之后归播放器写，React 不再碰
+  const [initialKey] = useState(() => ({ state, key: displayKey }));
+  // 怎么挪到新位置：往上让要快，让开浮上来的工具条；落回原位慢慢跟着下沉的工具条，不会压上去；
+  // 一下子挪很远（手机一言底部弹卡、小本子探头抬出页码）滑过去总会划过正在浮出的卡片、页码，就熄灯换位。
+  // 连着两次熄灯换位要换个动画名才会重播
+  const [lastLift, setLastLift] = useState(lift);
+  const [move, setMove] = useState<Move>("down");
+  if (lift !== lastLift) {
+    setLastLift(lift);
+    setMove(Math.abs(lift - lastLift) > HOP_PX ? (move === "hop-a" ? "hop-b" : "hop-a") : lift > lastLift ? "up" : "down");
+  }
 
-  useEffect(() => {
+  // 两个都是布局阶段：建播放器要排在下面的 update 前面
+  useLayoutEffect(() => {
     if (!rootRef.current || !layerA.current || !layerB.current) return;
-    const instance = new SpritePlayer(rootRef.current, [layerA.current, layerB.current], { sheets: null, state, cps, collapsed: true, reducedMotion, paused });
+    const instance = new SpritePlayer(rootRef.current, [layerA.current, layerB.current], { sheets: null, state, listening, cps, collapsed: true, reducedMotion, paused });
     player.current = instance;
     return () => {
       instance.destroy();
@@ -303,9 +342,10 @@ export default function Companion({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    player.current?.update({ sheets, state, cps, collapsed, reducedMotion, paused });
-  }, [sheets, state, cps, collapsed, reducedMotion, paused]);
+  // 布局阶段更新：换状态时文案、灯珠和 React 输出的 aria-label、data-announce 落在同一帧
+  useLayoutEffect(() => {
+    player.current?.update({ sheets, state, listening, cps, collapsed, reducedMotion, paused });
+  }, [sheets, state, listening, cps, collapsed, reducedMotion, paused]);
 
   const style = {
     "--companion-size": `${spriteSize}px`,
@@ -322,16 +362,17 @@ export default function Companion({
       ref={rootRef}
       className={className ? `companion ${className}` : "companion"}
       role="region"
-      aria-label={`${labels.region}：${labels.status[displayKey]}`}
+      aria-label={companionRegionLabel(labels.region, labels.status[displayKey])}
       data-no-well=""
-      data-state={state}
-      data-key={displayKey}
+      data-state={initialKey.state}
+      data-key={initialKey.key}
       data-collapsed={collapsed ? "" : undefined}
       data-dock={dock ? "" : undefined}
       data-peek={peek ? "" : undefined}
       data-nest={nest ? "" : undefined}
       data-announce={announce ? "" : undefined}
       data-reduced={reducedMotion ? "" : undefined}
+      data-move={move}
       style={style}
     >
       <div className="companion-scene" aria-hidden="true">

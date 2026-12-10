@@ -33,6 +33,7 @@ const sizes: [CompanionSizeClass, string][] = [["wide", "112 宽屏"], ["narrow"
 const burstPlan: [number, number][] = [[0, 2], [700, 5.5], [1500, 9], [2300, 13], [3200, 7], [4100, 11], [5000, 6]];
 const burstStopAt = 6000;
 const localBase = "/api/debug/companion";
+const CARD_LIFT = 160; // 模拟手机一言底部弹出的卡片，伴侣一下子要抬这么高（熄灯换位）
 const clock = () => Date.now(); // 只在点按钮、计时器里调用（播报限流要的时刻）
 
 const reduceQuery = "(prefers-reduced-motion: reduce)";
@@ -58,6 +59,7 @@ export default function CompanionPreview({ configured }: { configured: Companion
   const [size, setSize] = useState<CompanionSizeClass>("wide");
   const [pinned, setPinned] = useState(true);
   const [reducedSim, setReducedSim] = useState(false);
+  const [card, setCard] = useState(false);
   const [flash, setFlash] = useState(false);
   const burst = useRef<ReturnType<typeof setTimeout>[]>([]);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -148,7 +150,7 @@ export default function CompanionPreview({ configured }: { configured: Companion
   const dock = form === "dock" || form === "peek";
   const collapsed = form === "collapsed" || form === "dock";
   const lampSize = form === "dock" ? COMPANION_DOCK_LAMP : dim.lamp;
-  const lift = dock ? COMPANION_DOCK_BOTTOM : dim.edge;
+  const lift = (dock ? COMPANION_DOCK_BOTTOM : dim.edge) + (card ? CARD_LIFT : 0);
   const toggle = () => setForm((current) => ({ expanded: "collapsed", collapsed: "expanded", dock: "peek", peek: "dock" } as const)[current]);
   const reducedMotion = systemReduce || reducedSim;
 
@@ -208,6 +210,9 @@ export default function CompanionPreview({ configured }: { configured: Companion
           </button>
           <button type="button" className="toggle-chip" aria-pressed={reducedSim} onClick={() => setReducedSim((value) => !value)}>
             模拟减少动态效果
+          </button>
+          <button type="button" className="toggle-chip" aria-pressed={card} onClick={() => setCard((value) => !value)}>
+            模拟底部弹卡（抬高 {CARD_LIFT}px）
           </button>
         </div>
         <div className="companion-preview-row">

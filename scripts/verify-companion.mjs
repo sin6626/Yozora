@@ -77,6 +77,7 @@ const {
   resolveCompanionState,
   shouldAnnounceCompanionChange,
   companionTextLang,
+  companionRegionLabel,
 } = statesMod;
 const { computeCompanionPlacement } = layoutMod;
 const { createPresenceStore } = storeMod;
@@ -334,6 +335,12 @@ assert.equal(companionTextLang("zh", "敲键盘中", "敲键盘中"), undefined)
 assert.equal(companionTextLang("en", "Typing", "敲键盘中"), undefined);
 assert.equal(companionTextLang("en", "敲键盘中", "敲键盘中"), "zh-CN");
 assert.equal(companionTextLang("ja", "敲键盘中", "敲键盘中"), "zh-CN");
+
+// Region aria-label separator follows the label's own script, not the site locale (BUG-07)
+assert.equal(companionRegionLabel("站长状态伴侣", "耳机里放着歌"), "站长状态伴侣：耳机里放着歌");
+assert.equal(companionRegionLabel("Owner status companion", "Listening to music"), "Owner status companion: Listening to music");
+assert.equal(companionRegionLabel("オーナーのステータスコンパニオン", "休憩中"), "オーナーのステータスコンパニオン：休憩中");
+assert.equal(companionRegionLabel("Owner status companion", "敲键盘中"), "Owner status companion: 敲键盘中");
 
 // D1 / D3 / D4: pure placement function across all routes & viewports
 const rect = (left, top, width, height) => ({ left, top, right: left + width, bottom: top + height, width, height });

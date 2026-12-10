@@ -176,3 +176,10 @@ export function shouldAnnounceCompanionChange({
 export function companionTextLang(locale: string, text: string, zhSource: string): "zh-CN" | undefined {
   return locale !== "zh" && text === zhSource ? "zh-CN" : undefined;
 }
+
+// 读屏的“区域：状态”。前半句以中日文结尾用全角冒号，否则（英文等）用半角冒号加空格；
+// 看文字不看站点语言，所以外文页面没有译文、退回中文时也用全角
+const CJK_END = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}　-〿＀-￯]$/u;
+export function companionRegionLabel(region: string, status: string): string {
+  return CJK_END.test(region) ? `${region}：${status}` : `${region}: ${status}`;
+}

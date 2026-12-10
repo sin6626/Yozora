@@ -2,6 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import Companion, { type CompanionLabels, type CompanionSheets } from "./companion";
 import { useLocale, useLocales, useT } from "./locale-provider";
 import { splitLocale } from "@/lib/i18n/config";
@@ -151,23 +152,25 @@ export default function CompanionHost({ sheets }: { sheets: CompanionSheets }) {
   const [announce, setAnnounce] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  // 量页面几何：换页、窗口变化、正文尺寸变化、阅读工具条出现 / 沉下去时重算，同一帧只量一次
+  // 量页面几何：换页、窗口变化、正文尺寸变化、阅读工具条出现 / 沉下去时重算。
+  // 页面上冒出要让开的东西（DOM 变化、尺寸变化）当场量、当场提交（flushSync），让位和它出现落在同一帧；窗口事件、补量合到下一帧只量一次
   useEffect(() => {
     if (hidden) return;
     let frame = 0;
-    const schedule = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        watchFields();
-        const next = measure();
-        setGeometry((current) => (sameGeometry(current, next) ? current : next));
-      });
+    const now = () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      watchFields();
+      const next = measure();
+      flushSync(() => setGeometry((current) => (sameGeometry(current, next) ? current : next)));
     };
-    const resize = new ResizeObserver(schedule);
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(now);
+    };
+    const resize = new ResizeObserver(now);
     const main = document.querySelector("main.site-content");
     if (main) resize.observe(main);
-    const attributes = new MutationObserver(schedule);
+    const attributes = new MutationObserver(now);
     attributes.observe(document.documentElement, { attributes: true, attributeFilter: ["data-reading-tools"] });
     attributes.observe(document.body, {
       subtree: true,
@@ -175,7 +178,7 @@ export default function CompanionHost({ sheets }: { sheets: CompanionSheets }) {
       attributeFilter: ["data-tucked", "data-popup-open", "data-leaving", "disabled", "aria-current"],
     });
     // 一言的卡片是点星星时插进星空里的：只盯星空这一块的增删（页面晚一点才流式到，量的时候顺手挂上）
-    const cards = new MutationObserver(schedule);
+    const cards = new MutationObserver(now);
     const watched = new WeakSet<Element>();
     const watchFields = () => {
       for (const field of document.querySelectorAll(".say-field")) {

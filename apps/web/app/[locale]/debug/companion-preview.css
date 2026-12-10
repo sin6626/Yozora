@@ -38,7 +38,7 @@
 
 .companion-preview-stage {
   position: relative;
-  height: 15rem;
+  height: 20rem;
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius-md);
   overflow: hidden;
