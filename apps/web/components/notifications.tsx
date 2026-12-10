@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { create } from "zustand";
 import { useIsland } from "../lib/island-store";
 import { notificationSettings } from "../lib/notification-copy";
+import { usePresenceSync } from "../lib/presence-store";
 import { localizeHref, splitLocale } from "../lib/i18n/config";
 import { realtimeActions, type ArticleKind, type RealtimeAction, type RealtimeContext } from "../lib/realtime";
 import { refreshArticle } from "./cache-actions";
@@ -57,6 +58,7 @@ const leaveDelay = 1500;
 function Connection({ url, apiUrl, children }: { url: string; apiUrl: string; children: React.ReactNode }) {
   const [socket, setSocket] = useState<Socket | null>(null);
   const [online, setOnline] = useState<number | null>(null);
+  usePresenceSync(apiUrl, socket);
   const router = useRouter();
   // 播报文案按当前语言取；放进 ref，连接不用因为文案对象变化而重建。router.refresh 后译文可能更新了，每次渲染后跟上
   const t = useT().notifications;

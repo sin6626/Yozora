@@ -113,6 +113,32 @@ assert.deepEqual(parse({ hero: { mascot: layers } }).hero.mascot, layers, '丛�
 assert.equal(parse({ hero: { mascot: { ...layers, front: 'javascript:alert(1)' } } }).hero.mascot, null, '有一层不是 http(s) 地址就不显示')
 assert.deepEqual(parse({ hero: { shadow: { image: 'https://s3.example.com/shin.webp', page: ' shin ' } } }).hero.shadow, { image: 'https://s3.example.com/shin.webp', page: 'shin' }, '影子：图片和后台页面的 slug')
 assert.equal(parse({ hero: { shadow: { image: 'https://s3.example.com/shin.webp', page: '../x' } } }).hero.shadow, null, 'slug 只能是一段路径')
+assert.equal(fallback.companion, null, '状态伴侣默认关闭：不配就不渲染')
+assert.equal(parse({ companion: null }).companion, null, '显式 null 关闭状态伴侣')
+const companionSheets = {
+  typing: 'https://img.sin6626.me/companion/typing.04a90f15.webp',
+  idle: 'https://img.sin6626.me/companion/idle.0bf1f9e2.webp',
+  thinking: 'https://img.sin6626.me/companion/thinking.1c2b74f2.webp',
+  sleep: 'https://img.sin6626.me/companion/sleep.2640a94c.webp',
+}
+assert.deepEqual(parse({ companion: companionSheets }).companion, companionSheets, '四张 https 图床地址齐全时开启伴侣')
+assert.equal(parse({ companion: { ...companionSheets, enabled: false } }).companion, null, 'enabled: false 显式关闭')
+assert.deepEqual(
+  parse({ companion: { ...companionSheets, typing: '/api/debug/companion/typing.04a90f15.webp' } }).companion.typing,
+  '/api/debug/companion/typing.04a90f15.webp',
+  '允许同源安全路径',
+)
+for (const bad of [
+  'http://img.sin6626.me/typing.webp',
+  '//evil.example.com/typing.webp',
+  'javascript:alert(1)',
+  '/api/debug/../secret.webp',
+  'https://img.sin6626.me/a b.webp',
+  '',
+]) {
+  assert.equal(parse({ companion: { ...companionSheets, typing: bad } }).companion, null, `非法伴侣地址必须拒收：${bad}`)
+}
+assert.equal(parse({ companion: { typing: companionSheets.typing, idle: companionSheets.idle, thinking: companionSheets.thinking } }).companion, null, '缺少任意一态地址时整组关闭')
 // 片段的 custom（插进 <head> 的统计脚本和补充样式，格式同 Shiro）：外部地址只收 http(s)，脚本属性只收白名单，事件属性丢掉
 const customOf = (config) => JSON.parse(JSON.stringify(parseCustomCode(config)))
 const noCustom = { css: '', js: '', styles: [], scripts: [] }

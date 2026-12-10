@@ -310,12 +310,23 @@ assert.deepEqual(await get(), { processName: null, processInfo: null, mediaInfo:
 
 // 前台（apps/web/lib/presence.ts）
 const { presenceFromSnapshot, applyPresenceEvent, emptyPresence, mediaPosition, formatClock } = load('../apps/web/lib/presence.ts')
-const parsed = plain(presenceFromSnapshot({ processInfo: app, mediaInfo: media, typingInfo: { active: true, cps: 5, at: t0 } }))
-assert.deepEqual(parsed, { app: { name: 'Code', icon: 'https://s3.example.com/icons/code.png' }, media }, '前台现阶段读 GET 响应兼容忽略多余 typingInfo')
-assert.deepEqual(plain(presenceFromSnapshot({ ok: 0, code: 11017, message: '函数不存在' })), { app: null, media: null }, '云函数没装时是空状态')
-assert.deepEqual(plain(presenceFromSnapshot(null)), { app: null, media: null })
+const parsed = plain(presenceFromSnapshot({ processInfo: app, mediaInfo: media }))
+assert.deepEqual(parsed, { app: { name: 'Code', icon: 'https://s3.example.com/icons/code.png' }, media, typing: null }, '前台读 GET 响应（缺 typingInfo 时为 null）')
+assert.deepEqual(
+  plain(presenceFromSnapshot({ processInfo: app, mediaInfo: media, typingInfo: { active: true, cps: 6.5, at: t0, keyChar: 'x' } })),
+  { app: { name: 'Code', icon: 'https://s3.example.com/icons/code.png' }, media, typing: { active: true, cps: 6.5, at: t0 } },
+  '前台读 GET 响应解析 typingInfo 并剥离多余字段',
+)
+assert.deepEqual(plain(presenceFromSnapshot({ ok: 0, code: 11017, message: '函数不存在' })), { app: null, media: null, typing: null }, '云函数没装时是空状态')
+assert.deepEqual(plain(presenceFromSnapshot(null)), { app: null, media: null, typing: null })
 assert.equal(applyPresenceEvent(emptyPresence, { type: 'POST_CREATE', data: {} }), null, '别的消息不处理')
-assert.equal(applyPresenceEvent(emptyPresence, { type: 'fn#typing-update', data: { active: true, cps: 5, at: t0 } }), null, '旧前台兼容忽略 fn#typing-update')
+assert.deepEqual(
+  plain(applyPresenceEvent(parsed, { type: 'fn#typing-update', data: { active: true, cps: 25, at: t0, text: 'secret' } })).typing,
+  { active: true, cps: 20, at: t0 },
+  '前台处理 fn#typing-update，钳制 cps 且剥离多余字段',
+)
+assert.equal(plain(applyPresenceEvent(parsed, { type: 'fn#typing-update', data: null })).typing, null, 'typing 清空')
+assert.equal(plain(applyPresenceEvent(parsed, { type: 'fn#typing-update', data: { active: false, cps: 5 } })).typing, null, 'active: false 视为清空')
 assert.deepEqual(plain(applyPresenceEvent(parsed, { type: 'fn#ps-update', data: { processInfo: { name: 'Safari', iconUrl: 'http://x/a.png', since: 5 } } })).app, { name: 'Safari' }, '换 App 只改 App，非 https 图标和多余字段丢掉')
 assert.equal(plain(applyPresenceEvent(parsed, { type: 'fn#ps-update', data: { processInfo: null } })).app, null, 'App 清空')
 assert.equal(plain(applyPresenceEvent(parsed, { type: 'fn#media-update', data: null })).media, null, '歌清空')

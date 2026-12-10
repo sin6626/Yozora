@@ -623,6 +623,18 @@ const zh = {
     hintOpen: "打开",
     hintClose: "关闭",
   },
+  companion: {
+    regionLabel: "站长状态伴侣",
+    collapse: "收起状态伴侣",
+    expand: "展开状态伴侣",
+    status: {
+      typing: "敲键盘中",
+      thinking: "思索中",
+      idle: "在电脑前",
+      listening: "耳机里放着歌",
+      sleep: "休息中",
+    },
+  },
 };
 
 export type Messages = typeof zh;

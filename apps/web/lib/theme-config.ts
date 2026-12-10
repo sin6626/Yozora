@@ -32,6 +32,7 @@ function text(value: unknown) {
 // 每一项按位置找、核对中文一致才用，没有就显示中文那一项并单独标 zh-CN。
 export type Tech = { name: string; icon: string };
 export type HeroTitle = { text: string; strong: boolean }[];
+export type CompanionConfig = { typing: string; idle: string; thinking: string; sleep: string };
 type Localized = { text: string; lang?: "zh-CN" };
 export type SiteContent = {
   hero: {
@@ -43,6 +44,7 @@ export type SiteContent = {
   accounts: { github: string | null; leetcode: string | null };
   copyright: Localized | null;
   techStack: { title: Localized | null; description: Localized | null; rows: Tech[][] };
+  companion: CompanionConfig | null;
 };
 
 const placeholder = { greeting: "你好，我是{name}。", title: "一个在深夜写代码的**大三学生**", description: ["白天上课，晚上折腾前端、写博客、做点小东西。", "探索全栈与设计的普通开发者。"], motto: "头顶的星空，是心里的星空。", techTitle: "技术栈", techNote: "平时在用、正在学的东西" };
@@ -127,11 +129,38 @@ export function parseSiteContent(config: unknown, lang: string, site: Record<str
   const greeting = localized(["hero", "greeting"], placeholder.greeting);
   const [before, ...rest] = greeting ? greeting.text.split("{name}") : [];
   const url = (value: unknown) => (typeof value === "string" && /^https?:\/\//i.test(value.trim()) ? value.trim() : undefined);
+  const safeCompanionUrl = (value: unknown) => {
+    if (typeof value !== "string") return undefined;
+    const trimmed = value.trim();
+    if (!trimmed || /[\s\\]/.test(trimmed)) return undefined;
+    if (/^https:\/\//i.test(trimmed)) return trimmed;
+    if (trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.split("/").includes("..")) return trimmed;
+    return undefined;
+  };
   const mascotValue = pick(["hero", "mascot"], null);
   const mascot = isObject(mascotValue) ? { back: url(mascotValue.back), blink: url(mascotValue.blink), front: url(mascotValue.front) } : undefined;
   const shadowValue = pick(["hero", "shadow"], null);
   const shadowImage = isObject(shadowValue) ? url(shadowValue.image) : undefined;
   const shadowPage = isObject(shadowValue) ? text(shadowValue.page) : undefined;
+  const companionValue = pick(["companion"], null);
+  const companionEnabled = isObject(companionValue) && companionValue.enabled !== false;
+  const companionRaw = companionEnabled
+    ? {
+        typing: safeCompanionUrl(companionValue.typing),
+        idle: safeCompanionUrl(companionValue.idle),
+        thinking: safeCompanionUrl(companionValue.thinking),
+        sleep: safeCompanionUrl(companionValue.sleep),
+      }
+    : undefined;
+  const companion: CompanionConfig | null =
+    companionRaw?.typing && companionRaw.idle && companionRaw.thinking && companionRaw.sleep
+      ? {
+          typing: companionRaw.typing,
+          idle: companionRaw.idle,
+          thinking: companionRaw.thinking,
+          sleep: companionRaw.sleep,
+        }
+      : null;
   return {
     hero: {
       greeting: greeting ? { before, after: rest.length ? rest.join("{name}") : null, ...(greeting.lang && { lang: greeting.lang }) } : null,
@@ -150,6 +179,7 @@ export function parseSiteContent(config: unknown, lang: string, site: Record<str
       description: localized(["techStack", "description"], placeholder.techNote),
       rows: rows ? techRows(rows.value) : placeholderRows,
     },
+    companion,
   };
 }
 

@@ -5,17 +5,14 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { useIsland } from "../lib/island-store";
 import {
-  applyPresenceEvent,
-  emptyPresence,
   formatClock,
   mediaPosition,
-  presenceFromSnapshot,
-  type OwnerPresence as Presence,
+  type OwnerPresencePreview,
   type PresenceApp,
 } from "../lib/presence";
+import { usePresenceStore } from "../lib/presence-store";
 import { appIconSrc } from "../lib/app-icons";
 import Link, { useT } from "./locale-provider";
-import { useSocket } from "./notifications";
 import "lxgw-wenkai-webfont/lxgwwenkai-light.css";
 import "lxgw-wenkai-webfont/lxgwwenkai-regular.css";
 import "./owner-presence.css";
@@ -24,9 +21,7 @@ import "./owner-presence.css";
 // 站名停 6 秒后向上滚成“正在用的 App 图标 + 音频条”停 14 秒（一个周期里占七成），再向上滚回站名。
 // 在放歌时音频条在跳，没放歌时是几颗安静的点。鼠标移上去（或键盘聚焦、触屏点一下）弹出卡片：一句话说站长在用什么、在听什么。
 // 站名一直占着位置（滚走时只是移开、变透明），所以这一格始终是站名的宽度，导航不会跟着挪。这一格在头像的首页链接外面，
-// 悬停它不会点亮头像。数据见 lib/presence.ts：打开页面时从浏览器 GET Core 的 /fn/ps/update，之后听 WebSocket 广播；
-// Core 那边两分钟过期但不广播，所以标签页可见时每分钟再读一次。preview 给调试页用，不读网络。
-const refreshMs = 60_000;
+// 悬停它不会点亮头像。数据由 lib/presence-store.ts 在 Notifications 下单源拉取与监听广播；preview 给调试页用，不读网络。
 // 每格停多久。只算看得见、没被打断的时间：读文章收成小胶囊、播报、标签页在后台、鼠标停在上面、聚焦、卡片或导航面板开着时都不走
 const dwellMs = { name: 6000, live: 14000 };
 const tickMs = 250;
@@ -35,41 +30,10 @@ const spring = { type: "spring", bounce: 0, duration: 0.5 } as const;
 const shownState = { y: ["100%", "0%"], opacity: [0, 1] };
 const hiddenState = { y: "-100%", opacity: 0 };
 
-function usePresence(apiUrl: string, preview?: Presence) {
-  const socket = useSocket();
-  const [presence, setPresence] = useState(emptyPresence);
-
-  useEffect(() => {
-    if (preview) return;
-    let stopped = false;
-    const load = async () => {
-      if (document.hidden) return;
-      try {
-        const response = await fetch(`${apiUrl}/fn/ps/update`, { credentials: "omit" });
-        const body = response.ok ? await response.json() : null;
-        if (!stopped) setPresence(presenceFromSnapshot(body));
-      } catch {}
-    };
-    load();
-    const timer = setInterval(load, refreshMs);
-    document.addEventListener("visibilitychange", load);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", load);
-    };
-  }, [apiUrl, preview]);
-
-  useEffect(() => {
-    if (preview || !socket) return;
-    const onMessage = (message: unknown) => setPresence((state) => applyPresenceEvent(state, message) ?? state);
-    socket.on("message", onMessage);
-    return () => {
-      socket.off("message", onMessage);
-    };
-  }, [socket, preview]);
-
-  return preview ?? presence;
+function usePresence(preview?: OwnerPresencePreview): OwnerPresencePreview {
+  const app = usePresenceStore((state) => state.presence.app);
+  const media = usePresenceStore((state) => state.presence.media);
+  return preview ?? { app, media };
 }
 
 // 卡片开着时每秒刷新一次（播放进度、用了多久）
@@ -147,7 +111,7 @@ function Bars({ playing }: { playing: boolean }) {
 }
 
 // 一句话里的名字：{owner}、{app}（带图标）、{title}、{artist}；App 名和歌名加重
-function Sentence({ template, owner, app, media }: { template: string; owner: string; app: PresenceApp | null; media: Presence["media"] }) {
+function Sentence({ template, owner, app, media }: { template: string; owner: string; app: PresenceApp | null; media: OwnerPresencePreview["media"] }) {
   return template.split(/(\{(?:owner|app|title|artist)\})/).map((part, index) => {
     if (part === "{owner}") return <span key={index}>{owner}</span>;
     if (part === "{app}" && app)
@@ -165,7 +129,7 @@ function Sentence({ template, owner, app, media }: { template: string; owner: st
 
 // 悬停卡片：用首屏的霞鹜文楷写一句话（“Sin 正开着 Chrome，耳机里是颜人中的《晚安》。”），像随手留的一张字条；
 // 在放歌时下面一行：放歌软件的图标（认不得时是一张很小的、在转的唱片）+ 进度线 + 时间
-function PresenceCard({ owner, app, media }: Presence & { owner: string }) {
+function PresenceCard({ owner, app, media }: OwnerPresencePreview & { owner: string }) {
   const t = useT().header.presence;
   const now = useNow(1000);
   const position = media ? mediaPosition(media, now) : undefined;
@@ -197,9 +161,9 @@ function PresenceCard({ owner, app, media }: Presence & { owner: string }) {
 }
 
 // name：站名；owner：站长名字（卡片那句话的主语）
-export default function OwnerPresence({ apiUrl, name, owner, preview }: { apiUrl: string; name: string; owner: string; preview?: Presence }) {
+export default function OwnerPresence({ name, owner, preview }: { apiUrl?: string; name: string; owner: string; preview?: OwnerPresencePreview }) {
   const t = useT().header.presence;
-  const presence = usePresence(apiUrl, preview);
+  const presence = usePresence(preview);
   const { app, media } = presence;
   const live = Boolean(app || media);
   const [slot, setSlot] = useState<"name" | "live">("name");
