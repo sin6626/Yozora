@@ -1,0 +1,397 @@
+/* 右下角状态伴侣“小夜灯”（companion.tsx，方向 C）：没有框，光就是状态。
+   笔记本屏幕的光照在她脸上和手上（拿当前这一帧精灵图当遮罩，光只落在她身上），每敲一下亮一下，打得越快越亮；
+   思索时暗下去，只在电脑前听歌时桌面的光慢慢呼吸，睡着时屏幕熄灭、只剩窗外月光描一道边。
+   右下角一颗小灯是收起 / 展开按钮：收起 = 关灯，小灯还跟着她敲键盘的节奏一明一灭。
+   这里只管画：不 fixed，摆在哪由宿主定（--companion-lift / --companion-dx 只是在宿主给的位置上平移）。
+   颜色全部来自 globals.css 的 --companion-* 光色令牌和站内语义色，三套配色、深浅主题都由令牌负责。 */
+
+/* 亮度用注册过的数字变量过渡：脚本只在目标变化时写一次，CSS 自己逼近，收敛后不再写 DOM */
+@property --companion-lit {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0.3;
+}
+
+.companion {
+  --companion-bulb-now: var(--companion-bulb);
+  position: relative;
+  display: block;
+  width: calc(var(--companion-size) + var(--companion-lamp) + 8px);
+  height: var(--companion-size);
+  translate: var(--companion-dx) calc(var(--companion-lift) * -1);
+  transition:
+    translate var(--duration-slow) var(--ease-out),
+    --companion-lit 450ms var(--ease-out);
+  pointer-events: none;
+}
+
+.companion:is([data-key="thinking"], [data-key="listening"]) {
+  --companion-bulb-now: var(--moonlight);
+}
+
+.companion[data-key="idle"] {
+  --companion-bulb-now: var(--success);
+}
+
+/* ---------- 角色场景 ---------- */
+/* isolation 把 screen 混合圈在这一层里：不和整页背景（每帧重画的 WebGL 夜空）混合，交叉淡入途中和静止时观感一致 */
+.companion-scene {
+  position: absolute;
+  right: calc(var(--companion-lamp) + 8px);
+  bottom: 0;
+  width: var(--companion-size);
+  height: var(--companion-size);
+  isolation: isolate;
+  transition:
+    opacity 320ms var(--ease-out),
+    translate 320ms var(--ease-out),
+    filter 320ms var(--ease-out);
+}
+
+/* 收起 = 关灯：场景微沉、失焦淡出 */
+.companion[data-collapsed] .companion-scene {
+  opacity: 0;
+  translate: 0 6px;
+  filter: blur(3px);
+  transition-duration: 260ms;
+}
+
+/* 细带上临时探头时，鼠标在她身上不算离开（宿主据此 450ms 后收回） */
+.companion[data-peek] .companion-scene {
+  pointer-events: auto;
+}
+
+/* 桌面上被屏幕照亮的一小片；只在电脑前听歌时慢慢呼吸 */
+.companion-pool {
+  position: absolute;
+  right: -12%;
+  bottom: -6%;
+  width: 92%;
+  height: 46%;
+  background: radial-gradient(closest-side, var(--companion-desk-pool), transparent);
+  opacity: calc(var(--companion-lit) * 0.7 * var(--companion-glow-k));
+}
+
+.companion[data-key="listening"] .companion-pool {
+  animation: companion-breathe 4.2s ease-in-out infinite;
+}
+
+@keyframes companion-breathe {
+  50% {
+    opacity: calc(var(--companion-lit) * 1.2 * var(--companion-glow-k));
+  }
+}
+
+.companion-sprite {
+  position: absolute;
+  inset: 0;
+}
+
+/* 两层叠着，换状态时 200ms 交叉淡入；桌底都对齐在画布 y = 380，换态不上下跳 */
+.companion-layer {
+  position: absolute;
+  inset: 0;
+  background: var(--companion-sheet, none) var(--companion-frame, 0 0) / var(--companion-sheet-size, 100% 100%) no-repeat;
+  opacity: 0;
+  transition: opacity 200ms var(--ease-out);
+}
+
+.companion-layer.is-front {
+  opacity: 1;
+}
+
+/* 屏幕光和月光：遮罩就是这一帧，光只落在她身上；screen 混合只会提亮，不会弄脏 */
+.companion-light,
+.companion-moon {
+  position: absolute;
+  inset: 0;
+  mask: var(--companion-sheet, none) var(--companion-frame, 0 0) / var(--companion-sheet-size, 100% 100%) no-repeat;
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+/* 光源在笔记本屏幕前（画面右下），照亮脸和手 */
+.companion-light {
+  background: radial-gradient(circle at 68% 64%, var(--companion-screen-glow) 0, transparent 46%);
+  opacity: calc(var(--companion-lit) * 0.75 * var(--companion-glow-k));
+}
+
+/* 每推进一帧轻轻闪一下：两个同样的动画来回换名字，不用重排就能重播 */
+.companion[data-state="typing"][data-flick="a"] .companion-light {
+  animation: companion-flick-a 170ms ease-out;
+}
+
+.companion[data-state="typing"][data-flick="b"] .companion-light {
+  animation: companion-flick-b 170ms ease-out;
+}
+
+@keyframes companion-flick-a {
+  from {
+    opacity: calc((var(--companion-lit) * 0.75 + 0.22) * var(--companion-glow-k));
+  }
+}
+
+@keyframes companion-flick-b {
+  from {
+    opacity: calc((var(--companion-lit) * 0.75 + 0.22) * var(--companion-glow-k));
+  }
+}
+
+/* 睡着：屏幕熄灭，月光从左上方的窗外描一道边 */
+.companion-moon {
+  background: linear-gradient(150deg, var(--companion-moon-rim), transparent 42%);
+  opacity: 0;
+  transition: opacity 600ms var(--ease-out);
+}
+
+.companion[data-state="sleep"] .companion-moon {
+  opacity: calc(0.4 * var(--companion-glow-k));
+}
+
+/* 只在电脑前听歌时：耳机边飘出两个音符 */
+.companion-notes {
+  position: absolute;
+  top: 22%;
+  left: 6%;
+  display: block;
+  color: var(--moonlight);
+  opacity: 0;
+  transition: opacity 300ms var(--ease-out);
+}
+
+.companion[data-key="listening"] .companion-notes {
+  opacity: 1;
+}
+
+.companion-notes svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  opacity: 0;
+  animation: companion-note 3.6s ease-out infinite;
+}
+
+.companion-notes svg + svg {
+  left: 10px;
+  animation-delay: 1.8s;
+}
+
+@keyframes companion-note {
+  0% {
+    opacity: 0;
+    translate: 0 6px;
+  }
+  30% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    translate: -6px -16px;
+  }
+}
+
+/* ---------- 小夜灯：收起 / 展开按钮 ---------- */
+/* 一直是 32px 的格子，细带时整个缩成 20px（缩放不改布局，点击区跟着缩），永远贴着右下角，换状态、换文案都不挪 */
+.companion-lamp {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--glass-popup);
+  box-shadow: inset 0 0 0 1px var(--glass-border);
+  color: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+  scale: var(--companion-lamp-scale);
+  transform-origin: 100% 100%;
+  transition:
+    scale 300ms var(--ease-out),
+    box-shadow var(--duration-base) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .companion-lamp:hover {
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
+}
+
+.companion-lamp:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.companion-bulb {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--companion-bulb-now);
+  box-shadow: 0 0 calc(2px + 8px * var(--companion-lit)) calc(1px * var(--companion-lit)) color-mix(in srgb, var(--companion-bulb-now) 55%, transparent);
+  transition: background-color var(--duration-base);
+}
+
+/* 细带里灯缩到 20px，灯珠只缩到 3/4（8px × 0.75 = 6px），还看得清颜色 */
+.companion[data-dock]:not([data-peek]) .companion-bulb {
+  scale: 1.2;
+}
+
+/* 睡着：灯珠空心 */
+.companion[data-key="sleep"] .companion-bulb {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--muted-foreground);
+}
+
+.companion[data-state="typing"][data-flick="a"] .companion-bulb {
+  animation: companion-bulb-a 170ms ease-out;
+}
+
+.companion[data-state="typing"][data-flick="b"] .companion-bulb {
+  animation: companion-bulb-b 170ms ease-out;
+}
+
+@keyframes companion-bulb-a {
+  from {
+    transform: scale(1.35);
+  }
+}
+
+@keyframes companion-bulb-b {
+  from {
+    transform: scale(1.35);
+  }
+}
+
+/* 收起时没有帧在走，灯珠按这一档的帧间隔自己明灭（纯 CSS，不跑脚本） */
+.companion[data-collapsed][data-state="typing"] .companion-bulb {
+  animation: companion-beat var(--companion-beat) ease-out infinite;
+}
+
+@keyframes companion-beat {
+  0% {
+    transform: scale(1.35);
+  }
+  60%,
+  100% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+}
+
+/* ---------- 文案条：只在换状态播报（宿主限流）、悬停或键盘聚焦时出现在角色上方，光才是主角 ---------- */
+.companion-say {
+  position: absolute;
+  right: 0;
+  bottom: calc(var(--companion-size) + 2px);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--muted-foreground);
+  font-family: "LXGW WenKai", "PingFang SC", var(--font-cjk-sans), sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 240ms var(--ease-out);
+  pointer-events: none;
+}
+
+/* 趴着睡时头低一截，字跟着落下来；收起时落在小灯上方 */
+.companion[data-state="sleep"] .companion-say {
+  bottom: calc(var(--companion-size) * 0.81 + 2px);
+}
+
+.companion[data-collapsed] .companion-say {
+  bottom: calc(var(--companion-lamp) + 6px);
+}
+
+.companion:is([data-announce], :hover, :focus-within) .companion-say {
+  opacity: 1;
+}
+
+/* 五条叠在同一格（格宽 = 最长那条），短的那条靠右贴着后面的小点 */
+.companion-say-stack {
+  display: inline-grid;
+  justify-items: end;
+}
+
+.companion-say-stack > span {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 160ms var(--ease-out),
+    visibility 0s 160ms;
+}
+
+.companion[data-key="typing"] .companion-say-stack > [data-key="typing"],
+.companion[data-key="thinking"] .companion-say-stack > [data-key="thinking"],
+.companion[data-key="idle"] .companion-say-stack > [data-key="idle"],
+.companion[data-key="listening"] .companion-say-stack > [data-key="listening"],
+.companion[data-key="sleep"] .companion-say-stack > [data-key="sleep"] {
+  visibility: visible;
+  opacity: 1;
+  transition-delay: 0s;
+}
+
+/* 末尾固定 21px 一格：打字时三颗随帧依次亮起的点，听歌时页头同款的四根音频条 */
+.companion-say-slot {
+  display: inline-grid;
+  align-items: center;
+  width: 21px;
+  height: 0.875rem;
+}
+
+.companion-say-slot > * {
+  grid-area: 1 / 1;
+  opacity: 0;
+  transition: opacity 160ms var(--ease-out);
+}
+
+.companion[data-key="typing"] .companion-tick,
+.companion[data-key="listening"] .companion-say-slot .presence-bars {
+  opacity: 1;
+}
+
+.companion-tick {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.companion-tick i {
+  width: 3px;
+  height: 3px;
+  border-radius: var(--radius-full);
+  background: currentColor;
+  opacity: 0.3;
+  transition: opacity 90ms;
+}
+
+.companion[data-tick="0"] .companion-tick i:nth-child(1),
+.companion[data-tick="1"] .companion-tick i:nth-child(2),
+.companion[data-tick="2"] .companion-tick i:nth-child(3) {
+  opacity: 1;
+  transition: none;
+}
+
+/* 减少动态效果：宿主按系统设置传 reducedMotion，停在静帧，所有过渡和动画都关 */
+.companion[data-reduced],
+.companion[data-reduced] * {
+  transition: none !important;
+  animation: none !important;
+}
+
+/* 减少动态效果时音符不飘，就静静停在耳机边 */
+.companion[data-reduced][data-key="listening"] .companion-notes svg {
+  opacity: 0.7;
+}
+
+.companion[data-reduced][data-key="listening"] .companion-notes svg + svg {
+  translate: 0 -8px;
+}

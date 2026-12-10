@@ -1,0 +1,78 @@
+/* 调试页“右下角状态伴侣”（companion-preview.tsx）：上面一排控件，下面一块透明的“页面右下角”，伴侣贴着它的右下角摆，
+   和全站宿主一样：锚在右 16px、底边，抬升由 Companion 自己平移 */
+.companion-preview {
+  display: grid;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+
+.companion-preview-controls {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.companion-preview-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.companion-preview-speed span {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+
+.companion-preview-speed input {
+  width: min(16rem, 100%);
+  accent-color: var(--primary);
+}
+
+/* 读数固定最小宽、等宽数字：拖滑块时数字长短变化不挪动别的控件 */
+.companion-preview-speed output {
+  min-width: 9.5rem;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.companion-preview-stage {
+  position: relative;
+  height: 15rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+/* 细带态：画出底部 32px 那一条，看灯和探头是否都在条里 */
+.companion-preview-stage[data-dock]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2rem;
+  border-top: 1px dotted var(--border-strong);
+  pointer-events: none;
+}
+
+.companion-preview-anchor {
+  position: absolute;
+  right: var(--space-4);
+  bottom: 0;
+}
+
+.companion-preview-readout {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+
+.companion-preview-readout dt {
+  font-weight: 600;
+}
+
+.companion-preview-readout dd {
+  margin: 0;
+}

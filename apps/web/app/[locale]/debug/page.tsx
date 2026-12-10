@@ -33,6 +33,8 @@ import BrandTickerPreview from "./brand-ticker";
 import SaySkyPreview from "./say-sky-preview";
 import ThinkingPreview from "./thinking-preview";
 import ToastButtons from "./toast-buttons";
+import CompanionPreview from "./companion-preview";
+import { getSiteContent } from "@/lib/blog-data";
 
 // 评论悬浮窗的示例消息（不读库）
 const sampleComment = (id: string, author: string, text: string, created: string, extra: Partial<Thread> = {}) => ({
@@ -167,6 +169,12 @@ const sampleFriends = ["织女", "牛郎", "天狼", "北斗", "参商", "启明
   avatar: "",
   description: "示例友链，用来看进场动画。",
 }));
+
+// 伴侣预览要的图集地址在后台 theme/yozora.companion（没配置是 null，预览改读本机 .local）
+async function CompanionPreviewSource() {
+  const { companion } = await getSiteContent();
+  return <CompanionPreview configured={companion} />;
+}
 
 export default function DebugPage() {
   if (process.env.NODE_ENV === "production") notFound();
@@ -371,6 +379,13 @@ export default function DebugPage() {
             <h2>页头站名滚动</h2>
             <p className="post-meta">owner-presence.tsx：站长在电脑前时，头像右边的站名停 6 秒后向上滚成“正在用的 App 图标 + 音频条”（没放歌时是几颗安静的点），14 秒后滚回站名；鼠标移到图标上暂停滚动并弹出卡片（左边在用的 App，右边在听的歌）。下面是写死的示例数据，不读 Core</p>
             <BrandTickerPreview avatar={`${getApiUrl()}/objects/avatar/Sin.jpg`} />
+          </li>
+          <li id="debug-companion">
+            <h2>右下角状态伴侣</h2>
+            <p className="post-meta">components/companion.tsx（方向 C 小夜灯）的纯视图：屏幕光照在她身上，打得越快越亮；收起只剩一颗跟着打字节奏明灭的小夜灯。下面的状态、速度、听歌、形态都是本页的模拟值，不读 Core；全站右下角的宿主在调试页不出现</p>
+            <Suspense fallback={<p className="post-meta">正在读取伴侣配置…</p>}>
+              <CompanionPreviewSource />
+            </Suspense>
           </li>
           <li>
             <h2>文章正文</h2>

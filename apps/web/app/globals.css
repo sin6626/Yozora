@@ -49,6 +49,14 @@
   /* 首屏强调字的光晕：熄灯是月光晕；开灯时白色光晕在浅色天空上看不见，换成和字互补的亮色（深青字配浅青晕），像黄昏里最先亮起的那几个字 */
   --emphasis-halo: light-dark(rgb(153 246 228 / 85%), rgb(246 234 208 / 40%));
   --evening-star: light-dark(#ffffff, #f6ead0);       /*名字旁的小星：开灯时像黄昏最早亮起的长庚星，亮白*/
+  /* 右下角状态伴侣“小夜灯”（components/companion.css）：桌面被屏幕照亮的一小片、屏幕照在她身上的光（screen 混合，只亮不暗）、
+     睡着时窗外月光描的边、小夜灯灯珠。不直接借 --star-glow / --primary：墨黑浅色下它们是墨色，光斑会变成一块脏影、screen 混合也亮不起来。
+     浅色主题整体再乘 --companion-glow-k（见下面 :root[data-theme="light"]），开灯时光只是淡淡一层 */
+  --companion-desk-pool: light-dark(rgb(196 120 190 / 45%), rgb(224 166 232 / 60%));
+  --companion-screen-glow: light-dark(#f6dcf8, #f0d2f4);
+  --companion-moon-rim: light-dark(#cfe4ff, #f6ead0);
+  --companion-bulb: var(--primary);
+  --companion-glow-k: 1;
   --band-sky: light-dark(#f1d9ea, #1d1533);           /*手机菜单的夜空（开灯时是淡晚霞）*/
   --band-star: light-dark(rgb(255 255 255 / 90%), rgb(253 246 255 / 85%));
   --sky-fallback-top: light-dark(#9e8cd1, #040310);  /*首屏星空画不出来（不支持 WebGL）时的 CSS 渐变*/
@@ -181,6 +189,11 @@
   /* 开灯时古铜字垫一圈白光，熄灯时是月白金的光 */
   --emphasis-halo: light-dark(rgb(255 255 255 / 95%), rgb(240 219 165 / 32%));
   --evening-star: light-dark(#111113, #ffffff);
+  /* 小夜灯：墨黑开灯时强调色是墨黑，灯珠和光换成台灯的暖光；熄灯是显示器的冷白光 */
+  --companion-desk-pool: light-dark(rgb(214 170 92 / 40%), rgb(214 222 238 / 30%));
+  --companion-screen-glow: light-dark(#f3ead6, #eef2ff);
+  --companion-moon-rim: light-dark(#dfe7f5, #f0dba5);
+  --companion-bulb: light-dark(#c08a2a, #f7f7f9);
   --band-sky: light-dark(#e8e8eb, #0a0a0c);
   --band-star: light-dark(rgb(17 17 19 / 45%), rgb(255 255 255 / 90%));
   --sky-fallback-top: light-dark(#c8ccd4, #000000);
@@ -223,6 +236,10 @@
   /* 开灯深赭字配淡金晕（黎明的颜色），熄灯是杏色的光 */
   --emphasis-halo: light-dark(rgb(255 233 168 / 85%), rgb(255 201 163 / 38%));
   --evening-star: light-dark(#ffffff, #f1ecff);
+  /* 小夜灯：蓝紫的屏幕光，月光描边沿用杏色月光 */
+  --companion-desk-pool: light-dark(rgb(150 130 240 / 40%), rgb(140 150 255 / 50%));
+  --companion-screen-glow: light-dark(#e4defc, #d9d0ff);
+  --companion-moon-rim: light-dark(#ffe2c6, #ffc9a3);
   --band-sky: light-dark(#e3e2f7, #131943);
   --band-star: light-dark(rgb(255 255 255 / 90%), rgb(235 240 255 / 88%));
   --sky-fallback-top: light-dark(#8f93d6, #04071a);
@@ -233,6 +250,7 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
+  --companion-glow-k: 0.55; /*小夜灯的光在浅色页面上只留一半多一点，克制*/
 }
 
 :root[data-theme="dark"] {
