@@ -207,6 +207,12 @@ if [[ -n "$NON_SYSTEM_LIBS" ]]; then
 fi
 
 UNDEFINED_SYMBOLS="$(nm -u "$APP_BIN")"
+for required_sym in _CGEventTapCreate _CGPreflightListenEventAccess _CGRequestListenEventAccess _IsSecureEventInputEnabled; do
+	if ! printf '%s\n' "$UNDEFINED_SYMBOLS" | grep -qx "$required_sym"; then
+		echo "Binary guard failed: expected undefined symbol $required_sym not found" >&2
+		exit 1
+	fi
+done
 for sym in _CGEventGetLocation _CGEventGetFlags _CGEventKeyboardGetUnicodeString _AXIsProcessTrusted _AXUIElementCreateSystemWide; do
 	if printf '%s\n' "$UNDEFINED_SYMBOLS" | grep -qx "$sym"; then
 		echo "Binary guard failed: forbidden undefined symbol $sym" >&2
@@ -215,3 +221,123 @@ for sym in _CGEventGetLocation _CGEventGetFlags _CGEventKeyboardGetUnicodeString
 done
 
 echo "Binary and bundle guard passed."
+
+node --input-type=module - "$SCRIPT_DIR/init-config.mjs" <<'EOF'
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const scriptPath = process.argv[2];
+const tempRoot = mkdtempSync(join(tmpdir(), "yozora-pulse-init-test-"));
+const adminToken = "sentinel-admin-token-do-not-leak-111";
+const localKey = "sentinel-local-key-222";
+const prodKey = "sentinel-prod-key-333";
+const fakeHome = join(tempRoot, "home");
+
+function runInit(args) {
+	return spawnSync(process.execPath, [scriptPath, ...args], {
+		encoding: "utf8",
+		env: { ...process.env, HOME: fakeHome },
+	});
+}
+
+function assertNoSecrets(output, secrets) {
+	for (const secret of secrets) {
+		assert.equal(output.includes(secret), false, `Output leaked secret ${secret}`);
+	}
+}
+
+try {
+	const repoDir = join(tempRoot, "repo");
+	const localDir = join(repoDir, ".local");
+	mkdirSync(localDir, { recursive: true });
+	const publishPath = join(localDir, "publish.json");
+	const presencePath = join(localDir, "presence.json");
+	writeFileSync(
+		publishPath,
+		JSON.stringify({
+			local: { api: "http://127.0.0.1:2333", admin: "http://127.0.0.1:2334", token: adminToken },
+			prod: { api: "https://api.sin6626.me/api/v2", admin: "https://admin.example.com", token: adminToken },
+		}),
+		{ mode: 0o600 },
+	);
+	writeFileSync(
+		presencePath,
+		JSON.stringify({
+			local: { key: localKey },
+			prod: { key: prodKey },
+		}),
+		{ mode: 0o600 },
+	);
+
+	const outDir = join(tempRoot, "out", "nested");
+	const outPath = join(outDir, "config.json");
+
+	const dryRun = runInit(["--prod", "--dry-run", "--root", repoDir, "--out", outPath]);
+	assert.equal(dryRun.status, 0, dryRun.stderr);
+	assert.equal(existsSync(outPath), false, "--dry-run must not write config");
+	assert.equal(dryRun.stdout.includes("https://api.sin6626.me/api/v2/fn/ps/update"), true);
+	assertNoSecrets(dryRun.stdout + dryRun.stderr, [adminToken, localKey, prodKey]);
+
+	const writeLocal = runInit(["--root", repoDir, "--out", outPath]);
+	assert.equal(writeLocal.status, 0, writeLocal.stderr);
+	assertNoSecrets(writeLocal.stdout + writeLocal.stderr, [adminToken, localKey, prodKey]);
+	assert.equal(statSync(outDir).mode & 0o777, 0o700, "parent directory mode must be 0700");
+	assert.equal(statSync(outPath).mode & 0o777, 0o600, "config file mode must be 0600");
+	assert.deepEqual(readdirSync(outDir), ["config.json"], "no temp files left behind");
+	const localRaw = readFileSync(outPath, "utf8");
+	assertNoSecrets(localRaw, [adminToken]);
+	assert.deepEqual(JSON.parse(localRaw), {
+		endpoint: "http://127.0.0.1:2333/fn/ps/update",
+		key: localKey,
+		paused: false,
+	});
+
+	const refuseOverwrite = runInit(["--prod", "--root", repoDir, "--out", outPath]);
+	assert.notEqual(refuseOverwrite.status, 0, "must refuse overwrite without --force");
+	assertNoSecrets(refuseOverwrite.stdout + refuseOverwrite.stderr, [adminToken, localKey, prodKey]);
+	assert.equal(JSON.parse(readFileSync(outPath, "utf8")).key, localKey);
+
+	writeFileSync(outPath, `${JSON.stringify({ endpoint: "http://127.0.0.1:2333/fn/ps/update", key: localKey, paused: true }, null, 2)}\n`, { mode: 0o644 });
+	const writeProd = runInit(["--prod", "--force", "--publish", publishPath, "--presence", presencePath, "--out", outPath]);
+	assert.equal(writeProd.status, 0, writeProd.stderr);
+	assertNoSecrets(writeProd.stdout + writeProd.stderr, [adminToken, localKey, prodKey]);
+	assert.equal(statSync(outPath).mode & 0o777, 0o600, "overwritten config mode must be 0600");
+	const prodRaw = readFileSync(outPath, "utf8");
+	assertNoSecrets(prodRaw, [adminToken]);
+	assert.deepEqual(JSON.parse(prodRaw), {
+		endpoint: "https://api.sin6626.me/api/v2/fn/ps/update",
+		key: prodKey,
+		paused: true,
+	});
+
+	const bothTargets = runInit(["--local", "--prod", "--root", repoDir, "--out", outPath]);
+	assert.notEqual(bothTargets.status, 0);
+
+	const missingKeyPath = join(tempRoot, "empty-presence.json");
+	writeFileSync(missingKeyPath, JSON.stringify({ local: {} }));
+	const missingKey = runInit(["--prod", "--publish", publishPath, "--presence", missingKeyPath, "--out", join(tempRoot, "unused.json")]);
+	assert.notEqual(missingKey.status, 0);
+	assert.equal(missingKey.stderr.includes("install-ps-function.mjs --prod"), true);
+
+	const insecurePublishPath = join(tempRoot, "insecure-publish.json");
+	writeFileSync(insecurePublishPath, JSON.stringify({ prod: { api: "http://remote.example.com/api/v2", token: adminToken } }));
+	const insecureOut = join(tempRoot, "insecure.json");
+	const insecureRun = runInit(["--prod", "--publish", insecurePublishPath, "--presence", presencePath, "--out", insecureOut]);
+	assert.notEqual(insecureRun.status, 0);
+	assert.equal(existsSync(insecureOut), false);
+
+	const brokenPublishPath = join(tempRoot, "broken-publish.json");
+	writeFileSync(brokenPublishPath, `{"prod":{"token":"${adminToken}"`);
+	const brokenRun = runInit(["--prod", "--publish", brokenPublishPath, "--presence", presencePath, "--out", insecureOut]);
+	assert.notEqual(brokenRun.status, 0);
+	assertNoSecrets(brokenRun.stdout + brokenRun.stderr, [adminToken]);
+
+	assert.equal(existsSync(join(fakeHome, ".config")), false, "isolated --out must not touch ~/.config");
+	console.log("init-config guard passed.");
+} finally {
+	rmSync(tempRoot, { recursive: true, force: true });
+}
+EOF

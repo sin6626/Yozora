@@ -8,7 +8,7 @@
 
 ## 链路
 
-1. 站长 Mac 上的 [Yohaku Companion](https://github.com/Innei/YohakuCompanion)（菜单栏小工具，Apple Silicon、macOS 15 以上）读系统的“最前面的 App”和“正在播放”，按它自己的隐私规则过滤后，每隔几秒（默认 10 秒）用“MixSpace 兼容通道”POST 给 Core。未来独立的键盘敲击采集器可另行向同一端点仅 POST `typing` 速率字段（只传 `{ active, cps }` 纯数字，不传任何按键字符或窗口标题）。
+1. 站长 Mac 上的 [Yohaku Companion](https://github.com/Innei/YohakuCompanion)（菜单栏小工具，Apple Silicon、macOS 15 以上）读系统的“最前面的 App”和“正在播放”，按它自己的隐私规则过滤后，每隔几秒（默认 10 秒）用“MixSpace 兼容通道”POST 给 Core。输入速率由本仓库独立的纯原生 macOS 菜单栏工具 `Yozora Pulse`（`tools/companion-mac/`，详见 [companion-mac-prd.md](./companion-mac-prd.md) 与 [tools/companion-mac/README.md](../tools/companion-mac/README.md)）向同一端点仅 POST `typing` 独立通道（只传 `{"active": true, "cps": <number>}` 或 `null`，不传任何按键字符或窗口标题，也不触碰 `process` / `media`）。
 2. Core 的云函数 `/fn/ps/update`（源码 `scripts/functions/ps-update.ts`）校验密钥后按通道隔离写入 Redis，互不覆盖或续期对方键：
    - `process` / `media` 通道：只留 App 名、https 图标，以及歌名、歌手、播放器、时长、进度和采样时间（不记 App 用了多久），存进 Redis（两分钟过期）。换了 App、换了歌或进度比推算的差 5 秒以上（拖动了进度）时广播 `fn#ps-update` / `fn#media-update`。窗口标题不存不播。心跳时“同一首歌、进度数字没变”沿用第一次收到它的时间。
    - `typing` 通道：独立 Redis 键，TTL 为 **10 秒**；`cps` 截断至 `[0, 20]` 并取整到 `0.5` 一档，剥离其余任何多余字段。非法形状保持原状不动；仅显式 `typing: null`、`active: false` 或 `cps <= 0` 删除 `typing` 键并广播 `fn#typing-update: null`。不触发广播的心跳只续 Redis TTL、不覆写上次广播基准，保证匀速打字每 `<= 4` 秒稳定续播一次，速率累计变化 `>= 0.5` 立即广播 `fn#typing-update`。`DELETE /fn/ps/update` 同时清空三键；`GET /fn/ps/update` 聚合返回 `{ processInfo, mediaInfo, typingInfo }`。
@@ -81,6 +81,14 @@ App 图标由 Companion 传到图床（Destinations → Application Icon Hosting
 
 Companion 传的图标是 32×32 的 PNG（它读 macOS 图标时用的默认尺寸，改不了），放大会糊。所以常见 App 改用离线图标集里的矢量标志：`apps/web/lib/app-icons.ts` 是“App 名 → 图标”对照表（Chrome、Edge、Safari、VS Code、Cursor、Claude、微信、QQ、网易云音乐等 30 多个，中英文名都列），`/api/app-icon/<key>`（`app/api/app-icon/[key]/route.ts`）在服务端把标志画到 macOS 风格的圆角白底上，返回 SVG（地址带版本号，缓存一年）。认不得的 App 仍用 Companion 的小图标，按原大小放在玻璃底上，不拉大；都没有时显示首字。新 App 在对照表里加一行即可。Core 每小时的孤儿图片清理只删通过 Core 上传、有记录的文件，Companion 直接传的图标不会被删。
 
+## macOS 输入速率采集器（Yozora Pulse）
+
+本仓库在 `tools/companion-mac/` 维护独立的纯原生 Swift 6 菜单栏工具 `Yozora Pulse`（Bundle ID 为 `me.sin6626.yozora-pulse`），运行期配置保存在 `~/.config/yozora-companion/config.json`（目录 `0700`，文件 `0600`），与 `Yohaku Companion` 互不干扰。
+
+- 仅构建到 `tools/companion-mac/dist/YozoraPulse.app`：`bash tools/companion-mac/scripts/build.sh`
+- 构建并安装到 `/Applications/YozoraPulse.app`：`bash tools/companion-mac/scripts/build.sh --install`（推荐用钥匙串自签名代码签名证书并传 `CODESIGN_IDENTITY="<证书名>"` 避免重编丢授权；ad-hoc 重装排查与已知限制见 [tools/companion-mac/README.md](../tools/companion-mac/README.md)）
+- 生成本机配置文件：`node tools/companion-mac/scripts/init-config.mjs --prod`（默认 `--local`；支持 `--dry-run` 预览与 `--force` 更新并保留既有 `paused`；脚本复用 `scripts/lib/core-url.mjs` 拼接 `.local/publish.json` 的 `api` 并取 `.local/presence.json` 的 `key`，不使用也不输出后台管理 `token`，终端不回显密钥）
+
 ## 测试
 
 - `node scripts/verify-presence.mjs`：云函数的密钥、分通道隔离与独立 TTL（10s/120s）、0.5 档清洗与隐私剥离、4s 匀速续播与缓升节流、非法形状不动、`DELETE` 全清，前台解析（`pnpm verify`）
@@ -90,3 +98,4 @@ Companion 传的图标是 32×32 的 PNG（它读 macOS 图标时用的默认尺
 - `node scripts/e2e/owner-presence.mjs`：调试页示例的 6/14 秒节奏、宽度不变、图标/首字/跳动音频条/安静的点、字条的句子与文楷字体、矢量图标、小唱片在转和进度线、“此刻很安静。”不断行、悬停不点亮头像、卡片开着不滚、减少动态效果；真实页头在浏览器里拦截 GET、断开 WebSocket（不受站长实时上报干扰，也不写 Core）检查滚动、导航不挪、读屏描述、胶囊里光圈呼吸（`pnpm e2e`，需要 `pnpm dev`）
 - Core：`apps/core/test/src/modules/serverless/serverless.service.spec.ts` 里 `throws` 保留状态码、`cache.del` 真的删除两条
 - `node scripts/e2e/header-smooth.mjs`：夜航岛切换时头像大小不变、外框不冲过头（`pnpm e2e`）
+- `bash tools/companion-mac/scripts/test.sh`：`Yozora Pulse` 无头门禁（R9 协议与隐私 API 静态扫描、Core 单测与 `127.0.0.1` 回环 mock HTTP 集成测试、应用打包签名与 `plutil`/`codesign`/`otool -L`/`nm -u` 检查、`init-config.mjs` 隔离临时目录测试；不拉起 GUI、不弹权限窗）

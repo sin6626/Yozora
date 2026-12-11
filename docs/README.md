@@ -94,3 +94,5 @@
 2026-10-30：外文页面的后台内容改为读 Core 里的译文（AI 翻译、翻译条目、配置片段 i18n），缺的译文用手动翻译工具补进 Core，见[手动翻译](./manual-translation.md)。
 
 2026-12-10：新增全站右下角状态伴侣（方向 C 小夜灯，默认通过 `theme/yozora.companion` 开关控制、图集走 R2 不进公开仓）与 Presence 云函数 `typing` 独立速率通道，详见[伴侣需求变更单](./companion-prd.md)与[站长状态说明](./owner-presence.md)。
+
+2026-12-11：新增纯原生 macOS 菜单栏输入速率小工具 `Yozora Pulse`（`tools/companion-mac/`），独立向 `/fn/ps/update` 的 `typing` 通道上报量化速率，零密钥入库，运行期配置位于 `~/.config/yozora-companion/config.json`，详见[需求文档](./companion-mac-prd.md)与[使用说明](../tools/companion-mac/README.md)。
