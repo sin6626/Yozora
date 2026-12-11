@@ -5,10 +5,12 @@
 //    finally 最先独立还原日常库并校验 SHA-256（或删净临时新建），同时注册 SIGINT/SIGTERM 幂等兜底；
 // ③ 拦截 /fn/ps/update + fakeSocket 隔离本机实时上报；肯定前置断言、HTTP 200 与像素非空、TreeWalker 全文本与全属性隐私零泄露（含 cps 数字）、B7 听歌仅叠 idle；
 // ④ /debug 无全局宿主，12 cps / 1 cps 2 秒步进比 >= 2，idle 5 秒内伴侣 rAF 为 0（先有 typing rAF 肯定断言防假绿）；
-// ⑤ PRD 8.2 全矩阵零相交与精确间距：
-//    首页 1920/1440/1280/390、文章 1920(⌘K 层级)/1440/1280(工具条 12±1px 滚收滚放)/1024/768/390、
-//    /notebook 1920/1440/1280/390(滑进空档不压页码 + 临时探头)/360 与 /en/notebook 390(退回页码上沿 + lang="zh-CN")、
-//    /says 1920/1440/390 深浅双主题（浅色校验 .say-plate-title 无遮挡、手机点星弹卡抬升 12±1px + Esc 回落）、
+// ⑤ 摆放与避让（站长 2026-12-11 定：桌面端 >= 640px 一直完整坐在右下角，只有访客点小夜灯才收起；人物和文案点击穿透，
+//    鼠标移到她身上时淡开让路；手机仍默认收起成小夜灯）：
+//    首页 1920/1440/1280 首屏不压内容、滚到两栏和页脚仍展开，390 默认收起；
+//    文章 1920(⌘K 层级)/1440(鼠标移上淡开、移到小夜灯清晰)/1280(工具条 12±1px 滚收滚放)/1024/768/390、
+//    /notebook 1920/1440/1280 展开且点击穿透、390(滑进空档不压页码 + 临时探头)/360 与 /en/notebook 390(退回页码上沿 + lang="zh-CN")、
+//    /says 1920/1440 展开、390 深浅双主题（手机点星弹卡抬升 12±1px + Esc 回落）、
 //    手机 390 默认收起零图集请求与滚底不压页脚、prefers-reduced-motion、/?swarm 隐藏；
 // ⑥ View Transition 换页中途亮度 >= 85%；pre-ready 阶段 hold 503 不闪 sleep 且落定后稳态 sleep 无未捕获异常；GET 1→2 次。
 // 需先开本地 dev（建议 KUONSHIN_LOCAL_DIR="$(cd ../KuonShin && pwd)" node scripts/dev.mjs）。用法：pnpm e2e:companion
@@ -275,7 +277,6 @@ const companionSnapshot = () =>
       state: root.dataset.state,
       key: root.dataset.key,
       collapsed: root.hasAttribute("data-collapsed"),
-      dock: root.hasAttribute("data-dock"),
       peek: root.hasAttribute("data-peek"),
       nest: root.hasAttribute("data-nest"),
       reduced: root.hasAttribute("data-reduced"),
@@ -303,14 +304,34 @@ const clickPoint = async (x, y) => {
   await sleep(450);
 };
 
-const activeBounds = (snap) => {
-  if (snap.collapsed || !snap.scene) return snap.lamp;
-  return {
-    left: Math.min(snap.lamp.left, snap.scene.left),
-    top: Math.min(snap.lamp.top, snap.scene.top),
-    right: Math.max(snap.lamp.right, snap.scene.right),
-    bottom: Math.max(snap.lamp.bottom, snap.scene.bottom),
-  };
+// 桌面端（>= 640px）一直完整坐在右下角：灯 32px、画出角色；人物不接鼠标，她身后那一点点到的是页面而不是伴侣
+const checkDesktopPresent = async (label) => {
+  const snap = await companionSnapshot();
+  assert.ok(snap.visible && !snap.collapsed, `${label} 桌面端应完整展开（实测 collapsed=${snap.collapsed}）`);
+  assert.ok(Math.abs(snap.lamp.width - 32) <= 1, `${label} 灯宽应为 32±1px（实测 ${snap.lamp.width.toFixed(1)}）`);
+  assert.ok(snap.scene.width >= 100, `防假绿：${label} 应画出角色（实测宽 ${snap.scene.width.toFixed(1)}）`);
+  const through = await browser.evaluate(`(() => { const r = document.querySelector(".companion-host .companion-scene").getBoundingClientRect(); const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !el?.closest(".companion-host"); })()`);
+  assert.equal(through, true, `${label} 人物不接鼠标，点击应穿透到她身后`);
+  return snap;
+};
+
+// 真实鼠标：移到她身上淡开让路，移到小夜灯上清晰并显示文案，移开恢复
+const checkYield = async (label) => {
+  const pos = await browser.evaluate(`(() => { const c = document.querySelector(".companion-host .companion"); const s = c.querySelector(".companion-scene").getBoundingClientRect(); const l = c.querySelector(".companion-lamp").getBoundingClientRect(); return { scene: { x: s.left + s.width / 2, y: s.top + s.height / 2 }, lamp: { x: l.left + l.width / 2, y: l.top + l.height / 2 } }; })()`);
+  const read = `(() => { const c = document.querySelector(".companion-host .companion"); return { yielding: c.hasAttribute("data-yield"), figure: Number(getComputedStyle(c.querySelector(".companion-figure")).opacity), say: Number(getComputedStyle(c.querySelector(".companion-say")).opacity) }; })()`;
+  const moveTo = (x, y) => browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  await moveTo(pos.scene.x, pos.scene.y);
+  await sleep(400);
+  const over = await browser.evaluate(read);
+  assert.ok(over.yielding && over.figure <= 0.25, `${label} 鼠标在她身上应淡开让路：${JSON.stringify(over)}`);
+  await moveTo(pos.lamp.x, pos.lamp.y);
+  await sleep(400);
+  const onLamp = await browser.evaluate(read);
+  assert.ok(!onLamp.yielding && onLamp.figure === 1 && onLamp.say === 1, `${label} 鼠标在小夜灯上应清晰并显示文案：${JSON.stringify(onLamp)}`);
+  await moveTo(5, 5);
+  await sleep(400);
+  const away = await browser.evaluate(read);
+  assert.ok(!away.yielding && away.figure === 1, `${label} 鼠标移开应恢复：${JSON.stringify(away)}`);
 };
 
 const checkFooterClearance = async (label) => {
@@ -406,7 +427,7 @@ try {
   assert.equal(psGetCount, 1, `单次页面加载对 /fn/ps/update 仅发 1 次 GET（实测 ${psGetCount}）`);
 
   const listeningSnap = await companionSnapshot();
-  assert.ok(listeningSnap?.visible && !listeningSnap.collapsed && !listeningSnap.dock, "1920 文章页应完整展开且未贴边");
+  assert.ok(listeningSnap?.visible && !listeningSnap.collapsed, "1920 文章页应完整展开");
   assert.equal(listeningSnap.state, "idle");
   assert.equal(listeningSnap.key, "listening", "B7：idle + 放歌应为 listening");
   assert.ok(listeningSnap.swarmIgnore && listeningSnap.noWell, "伴侣应带 data-swarm-ignore 与 data-no-well");
@@ -535,15 +556,23 @@ try {
     await browser.setViewport(w, h);
     await browser.goto(`${base}/`, 2500);
     await waitFor(`document.querySelector(".companion-host .companion")?.checkVisibility()`, `首页 ${w}px 伴侣应可见`);
-    const snap = await companionSnapshot();
-    assert.ok(snap.dock && snap.collapsed, `首页 ${w}px 应自动贴边细带收起`);
-    assert.ok(Math.abs(snap.lamp.width - 20) <= 1, `首页 ${w}px 细带灯宽应为 20±1px（实测 ${snap.lamp.width.toFixed(1)}）`);
+    // 桌面端一直完整坐在右下角（站长 2026-12-11 定）：首屏右下角本来就是空的夜空，她不压任何首屏内容
+    const snap = await checkDesktopPresent(`首页 ${w}px 首屏`);
     const bottomGap = snap.viewport.height - snap.lamp.bottom;
-    assert.ok(Math.abs(bottomGap - 4) <= 1, `首页 ${w}px 细带距底应为 4±1px（实测 ${bottomGap.toFixed(1)}）`);
-    const homeBlocks = await browser.evaluate(`[...document.querySelectorAll(".home-portrait, .home-hero-socials, .home-hero-bottom, .home-main, .home-side, .home-stack")].filter((e) => e.checkVisibility()).map((e) => { const r = e.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; })`);
-    for (const blk of homeBlocks) {
-      assert.equal(rectOverlap(snap.lamp, blk, 1), false, `首页 ${w}px 细带小夜灯不应压住首页内容块`);
+    assert.ok(Math.abs(bottomGap - 16) <= 1, `首页 ${w}px 展开时距底应为 16±1px（实测 ${bottomGap.toFixed(1)}）`);
+    const firstScreenBlocks = await browser.evaluate(`[...document.querySelectorAll(".home-hero-content, .home-portrait, .home-hero-socials, .site-actions, .home-hero-scroll")].filter((e) => e.checkVisibility()).map((e) => { const r = e.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; })`);
+    assert.ok(firstScreenBlocks.length >= 4, `防假绿：首页 ${w}px 应量到首屏各内容块（实测 ${firstScreenBlocks.length}）`);
+    for (const blk of firstScreenBlocks) {
+      for (const part of [snap.lamp, snap.scene]) assert.equal(rectOverlap(part, blk, 1), false, `首页 ${w}px 首屏伴侣不应压住首页内容块`);
     }
+    // 往下滚到文章手记两栏、再到页脚：她一直在，不自动收起；压到的内容靠点击穿透
+    for (const [where, y] of [["两栏", `document.querySelector(".home-side").getBoundingClientRect().top + scrollY - innerHeight * 0.5`], ["页脚", "document.documentElement.scrollHeight"]]) {
+      await browser.evaluate(`window.scrollTo(0, ${y})`);
+      await sleep(900);
+      await checkDesktopPresent(`首页 ${w}px 滚到${where}`);
+    }
+    await browser.evaluate(`window.scrollTo(0, 0)`);
+    await sleep(600);
   }
   await browser.setViewport(390, 844);
   await browser.goto(`${base}/`, 2500);
@@ -573,15 +602,11 @@ try {
   await browser.setViewport(1440, 900);
   await browser.goto(`${base}${articleHref}`, 3000);
   await waitFor(`document.querySelector(".companion-host .companion")?.checkVisibility()`, "1440 文章页伴侣应可见");
-  const art1440 = await companionSnapshot();
-  assert.ok(art1440.dock && art1440.collapsed, "1440 文章页侧栏贴边应自动收进细带");
-  assert.ok(Math.abs(art1440.lamp.width - 20) <= 1, `1440 文章页细带灯宽应为 20±1px（实测 ${art1440.lamp.width.toFixed(1)}）`);
+  // 右侧栏贴着她也不收起：身后的目录和点赞 / 评论 / 分享靠点击穿透，鼠标移到她身上时她淡开让路
+  const art1440 = await checkDesktopPresent("1440 文章页");
   const art1440Bottom = art1440.viewport.height - art1440.lamp.bottom;
-  assert.ok(Math.abs(art1440Bottom - 4) <= 1, `1440 文章页细带距底应为 4±1px（实测 ${art1440Bottom.toFixed(1)}）`);
-  const art1440Details = await browser.evaluate(`[...document.querySelectorAll(".site-details-inner, .article-actions, main.site-content")].filter((e) => e.checkVisibility()).map((e) => { const r = e.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; })`);
-  for (const blk of art1440Details) {
-    assert.equal(rectOverlap(art1440.lamp, blk, 1), false, "1440 文章页细带不应压住正文或侧栏");
-  }
+  assert.ok(Math.abs(art1440Bottom - 16) <= 1, `1440 文章页距底应为 16±1px（实测 ${art1440Bottom.toFixed(1)}）`);
+  await checkYield("1440 文章页");
 
   await browser.setViewport(1280, 800);
   await browser.goto(`${base}${articleHref}`, 3000);
@@ -605,9 +630,8 @@ try {
     await browser.setViewport(w, h);
     await browser.goto(`${base}${articleHref}`, 3000);
     await waitFor(`document.querySelector(".companion-host .companion")?.checkVisibility()`, `${w}x${h} 文章页伴侣应可见`);
-    const snap = await companionSnapshot();
+    await checkDesktopPresent(`${w}x${h} 文章页`);
     const tools = await measureArticleTools();
-    assert.equal(snap.dock, true, `${w}x${h} 文章页应贴边`);
     assert.equal(tools.overlap, false, `${w}x${h} 文章页伴侣不得与工具条重叠`);
     assert.ok(Math.abs(tools.gap - 12) <= 1.5, `${w}x${h} 文章页工具条间距应为 12±1px（实测 ${tools.gap.toFixed(1)}）`);
   }
@@ -628,11 +652,10 @@ try {
     await browser.setViewport(w, h);
     await browser.goto(`${base}/notebook`, 3000);
     await waitFor(`document.querySelector(".companion-host .companion")?.checkVisibility()`, `/notebook ${w}px 伴侣应可见`);
-    const snap = await companionSnapshot();
     const bookRect = await browser.evaluate(`(() => { const el = [...document.querySelectorAll(".notebook-book")].find((e) => e.checkVisibility()); if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; })()`);
     assert.ok(bookRect, `/notebook ${w}px 应渲染 .notebook-book`);
-    assert.equal(rectOverlap(activeBounds(snap), bookRect, 1), false, `/notebook ${w}px 伴侣不得压住书页翻页区`);
-    if (w <= 1440) assert.equal(snap.dock, true, `/notebook ${w}px 应贴边细带`);
+    // 桌面小本子也一直在；压到书页时点击穿透，翻页、拖页边照常
+    await checkDesktopPresent(`/notebook ${w}px`);
   }
 
   await browser.setViewport(390, 844);
@@ -692,8 +715,8 @@ try {
       await browser.goto(`${base}/says`, 3000);
       await waitFor(`document.querySelector(".companion-host .companion")?.checkVisibility()`, `/says ${w}px ${theme} 伴侣应可见`);
       assert.equal(await browser.evaluate(`document.documentElement.dataset.theme`), theme, `/says ${w}px 主题应为 ${theme}`);
-      const snap = await companionSnapshot();
-      assert.ok(snap.dock && Math.abs(snap.viewport.height - snap.lamp.bottom - 4) <= 1, `/says ${w}px ${theme} 应贴边细带 4±1px`);
+      const snap = await checkDesktopPresent(`/says ${w}px ${theme}`);
+      assert.ok(Math.abs(snap.viewport.height - snap.lamp.bottom - 16) <= 1, `/says ${w}px ${theme} 距底应为 16±1px`);
       if (theme === "light") {
         const plateTitle = await browser.evaluate(`(() => {
           const el = [...document.querySelectorAll(".say-plate .say-plate-title")].find((e) => e.checkVisibility());
@@ -819,12 +842,14 @@ try {
     `换页中途伴侣被盖住：中途亮度 ${midBright.maxLum}，结束后 ${endBright.maxLum}`,
   );
 
-  // ⑥b 首页（细带）→ 文章（展开）：伴侣摆放变了也要有真的换页过渡（旧页失焦淡出、新页浮上），不是单帧硬切；
-  // 换页时 main 尺寸变化触发宿主重量，宿主若在过渡准备期 flushSync，React 会跳过整段过渡并打 console.warn
+  // ⑥b 1280 首页（距底 16px）→ 文章（阅读工具条浮上来，抬到工具条上方）：伴侣摆放变了也要有真的换页过渡（旧页失焦淡出、新页浮上），
+  // 不是单帧硬切；换页时阅读工具条挂上触发宿主重量，宿主若在过渡准备期 flushSync，React 会跳过整段过渡并打 console.warn
+  await browser.setViewport(1280, 800);
   await browser.goto(`${base}/`, 3000);
-  await waitFor(`document.querySelector(".companion-host .companion")?.checkVisibility()`, "首页 1920 伴侣应可见");
-  const homeDock = await companionSnapshot();
-  assert.equal(homeDock.dock, true, "防假绿：1920 首页伴侣应是细带（换页后才会变展开）");
+  await waitFor(`document.querySelector(".companion-host .companion")?.checkVisibility()`, "首页 1280 伴侣应可见");
+  const homeSnap = await companionSnapshot();
+  const homeGap = homeSnap.viewport.height - homeSnap.lamp.bottom;
+  assert.ok(Math.abs(homeGap - 16) <= 1, `防假绿：1280 首页伴侣距底 16px（实测 ${homeGap.toFixed(1)}）`);
   transitionWarnings.length = 0;
   const homeToArticle = await browser.evaluate(`(async () => {
     const link = [...document.querySelectorAll('a[href^="/posts/"]')].find((a) => a.checkVisibility() && a.getAttribute("href").split("/").length >= 4);
@@ -842,8 +867,9 @@ try {
   })()`);
   assert.equal(homeToArticle.error, undefined, homeToArticle.error);
   await sleep(1500);
-  const articleExpanded = await companionSnapshot();
-  assert.equal(articleExpanded.dock, false, "防假绿：进文章后伴侣应换成展开（摆放确实变了）");
+  const articleSnap = await companionSnapshot();
+  const articleGap = articleSnap.viewport.height - articleSnap.lamp.bottom;
+  assert.ok(articleGap > homeGap + 40, `防假绿：进文章后伴侣应抬到阅读工具条上方（摆放确实变了，距底 ${homeGap.toFixed(1)} → ${articleGap.toFixed(1)}）`);
   console.log(`⑥ 视图过渡：/timeline -> /posts 警告 ${timelineWarnings.length} 条；首页 -> 文章 ${JSON.stringify(homeToArticle)}，警告 ${transitionWarnings.length} 条`);
   assert.deepEqual(timelineWarnings, [], `/timeline -> /posts 换页时伴侣不得用 flushSync 打断视图过渡：${timelineWarnings.join(" | ")}`);
   assert.deepEqual(transitionWarnings, [], `首页 -> 文章换页时伴侣不得用 flushSync 打断视图过渡：${transitionWarnings.join(" | ")}`);
@@ -883,7 +909,7 @@ try {
   assert.equal(psGetCount, 2, `65 秒内对 /fn/ps/update 的 GET 应恰好为 2 次（实测 ${psGetCount}）`);
 
   console.log(
-    `PASS 状态伴侣全量防假绿验证：开源默认关闭、日常库安全还原+信号兜底、图集 200/像素非空(${scenePixels.nonBg})、TreeWalker+cps 隐私零泄露、B7 听歌仅叠 idle、12/1 cps 步进比(${steps12}/${steps1})、idle 5s rAF=0(typing=${typingRaf})、PRD 8.2 全矩阵(含首页 1920/390、文章 1440/390、小本子 1920、/en/notebook 390、/says 1920/1440/390 深浅含 .say-plate-title)零相交、View Transition 亮度(${midBright.maxLum}/${endBright.maxLum})、pre-ready hold 503 不闪 sleep、GET 1→2 次`,
+    `PASS 状态伴侣全量防假绿验证：开源默认关闭、日常库安全还原+信号兜底、图集 200/像素非空(${scenePixels.nonBg})、TreeWalker+cps 隐私零泄露、B7 听歌仅叠 idle、12/1 cps 步进比(${steps12}/${steps1})、idle 5s rAF=0(typing=${typingRaf})、PRD 8.2 全矩阵(桌面端首页首屏 / 两栏 / 页脚、文章 1440 / 1024 / 768、小本子、一言一直完整展开且点击穿透、1440 鼠标移上淡开让路，首页 390、文章 390、小本子 1920、/en/notebook 390、/says 1920/1440/390 深浅含 .say-plate-title)零相交、View Transition 亮度(${midBright.maxLum}/${endBright.maxLum})、pre-ready hold 503 不闪 sleep、GET 1→2 次`,
   );
 } finally {
   process.off("SIGINT", onSignal);

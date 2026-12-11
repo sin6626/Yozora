@@ -6,7 +6,7 @@ import { useLocale, useT } from "@/components/locale-provider";
 import SkyMenu from "@/components/sky-menu";
 import ThemeToggle from "@/components/theme-switcher";
 import { zh } from "@/lib/i18n/messages";
-import { COMPANION_DIMENSIONS, COMPANION_DOCK_BOTTOM, COMPANION_DOCK_LAMP, type CompanionSizeClass } from "@/lib/companion-layout";
+import { COMPANION_DIMENSIONS, type CompanionSizeClass } from "@/lib/companion-layout";
 import {
   ANNOUNCE_DURATION_MS,
   COMPANION_DISPLAY_KEYS,
@@ -24,16 +24,17 @@ import "./companion-preview.css";
 // 图集优先用后台 theme/yozora.companion 的图床地址；没配置时读本机 .local/companion-assets/（只有开发环境的 /api/debug/companion 给，生产 404）。
 // 页面只放一个实例：e2e 在这里量 idle 5 秒内的 rAF 次数和 1 / 12 cps 的步进比，多一个在打字的实例就量不准了。
 
-type Form = "expanded" | "collapsed" | "dock" | "peek";
+type Form = "expanded" | "collapsed";
 type Source = "config" | "local";
 type Local = { status: "loading" } | { status: "ready"; sheets: CompanionSheets } | { status: "missing" };
 
-const forms: [Form, string][] = [["expanded", "展开"], ["collapsed", "收起小夜灯"], ["dock", "贴边细带"], ["peek", "细带探头"]];
+const forms: [Form, string][] = [["expanded", "展开"], ["collapsed", "收起小夜灯"]];
 const sizes: [CompanionSizeClass, string][] = [["wide", "112 宽屏"], ["narrow", "104 窄桌面"], ["phone", "88 手机"]];
 // 爆发打字：几秒里忽快忽慢，然后停手，先把这一拍减速敲完再进思索
 const burstPlan: [number, number][] = [[0, 2], [700, 5.5], [1500, 9], [2300, 13], [3200, 7], [4100, 11], [5000, 6]];
 const burstStopAt = 6000;
 const localBase = "/api/debug/companion";
+const TOOLS_LIFT = 62; // 模拟窄屏文章页浮上来的阅读工具条，伴侣滑上去让开
 const CARD_LIFT = 160; // 模拟手机一言底部弹出的卡片，伴侣一下子要抬这么高（熄灯换位）
 const clock = () => Date.now(); // 只在点按钮、计时器里调用（播报限流要的时刻）
 
@@ -60,7 +61,9 @@ export default function CompanionPreview({ configured }: { configured: Companion
   const [size, setSize] = useState<CompanionSizeClass>("wide");
   const [pinned, setPinned] = useState(true);
   const [reducedSim, setReducedSim] = useState(false);
+  const [tools, setTools] = useState(false);
   const [card, setCard] = useState(false);
+  const [yielding, setYielding] = useState(false);
   const [flash, setFlash] = useState(false);
   const burst = useRef<ReturnType<typeof setTimeout>[]>([]);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -148,11 +151,9 @@ export default function CompanionPreview({ configured }: { configured: Companion
   };
 
   const dim = COMPANION_DIMENSIONS[size];
-  const dock = form === "dock" || form === "peek";
-  const collapsed = form === "collapsed" || form === "dock";
-  const lampSize = form === "dock" ? COMPANION_DOCK_LAMP : dim.lamp;
-  const lift = (dock ? COMPANION_DOCK_BOTTOM : dim.edge) + (card ? CARD_LIFT : 0);
-  const toggle = () => setForm((current) => ({ expanded: "collapsed", collapsed: "expanded", dock: "peek", peek: "dock" } as const)[current]);
+  const collapsed = form === "collapsed";
+  const lift = dim.edge + (tools ? TOOLS_LIFT : 0) + (card ? CARD_LIFT : 0);
+  const toggle = () => setForm((current) => (current === "expanded" ? "collapsed" : "expanded"));
   const reducedMotion = systemReduce || reducedSim;
 
   const sourceNote =
@@ -212,8 +213,14 @@ export default function CompanionPreview({ configured }: { configured: Companion
           <button type="button" className="toggle-chip" aria-pressed={reducedSim} onClick={() => setReducedSim((value) => !value)}>
             模拟减少动态效果
           </button>
+          <button type="button" className="toggle-chip" aria-pressed={tools} onClick={() => setTools((value) => !value)}>
+            模拟阅读工具条（抬高 {TOOLS_LIFT}px）
+          </button>
           <button type="button" className="toggle-chip" aria-pressed={card} onClick={() => setCard((value) => !value)}>
             模拟底部弹卡（抬高 {CARD_LIFT}px）
+          </button>
+          <button type="button" className="toggle-chip" aria-pressed={yielding} onClick={() => setYielding((value) => !value)}>
+            模拟鼠标在她身上（淡开）
           </button>
         </div>
         <div className="companion-preview-row">
@@ -232,7 +239,7 @@ export default function CompanionPreview({ configured }: { configured: Companion
           )}
         </div>
       </div>
-      <div className="companion-preview-stage" data-dock={dock ? "" : undefined}>
+      <div className="companion-preview-stage">
         <div className="companion-preview-anchor">
           <Companion
             sheets={sheets}
@@ -240,12 +247,11 @@ export default function CompanionPreview({ configured }: { configured: Companion
             listening={listening}
             cps={cps}
             collapsed={collapsed}
-            dock={dock}
-            peek={form === "peek"}
             spriteSize={dim.sprite}
-            lampSize={lampSize}
+            lampSize={dim.lamp}
             lift={lift}
             announce={pinned || flash}
+            yielding={yielding}
             reducedMotion={reducedMotion}
             paused={hidden}
             labels={labels}

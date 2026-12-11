@@ -36,14 +36,14 @@ export type CompanionProps = {
   listening: boolean; // 只叠在 idle 上（B7）
   cps: number;
   collapsed: boolean;
-  dock?: boolean; // 贴边细带
-  peek?: boolean; // 细带上临时探头
+  peek?: boolean; // 手机一言 / 小本子上临时探头
   nest?: boolean; // 手机小本子收进索引贴空档
   spriteSize: number; // 112 / 104 / 88
-  lampSize: number; // 32，细带 20
+  lampSize: number; // 32
   lift?: number;
   dx?: number;
   announce?: boolean; // 宿主按限流规则决定这次换状态要不要把字露 4 秒（B6）
+  yielding?: boolean; // 桌面上鼠标移到她身上：淡开让路，好看清、点到身后的东西
   reducedMotion?: boolean;
   paused?: boolean; // 标签页在后台
   labels: CompanionLabels;
@@ -298,7 +298,6 @@ export default function Companion({
   listening,
   cps,
   collapsed,
-  dock = false,
   peek = false,
   nest = false,
   spriteSize,
@@ -306,6 +305,7 @@ export default function Companion({
   lift = 0,
   dx = 0,
   announce = false,
+  yielding = false,
   reducedMotion = false,
   paused = false,
   labels,
@@ -350,7 +350,6 @@ export default function Companion({
   const style = {
     "--companion-size": `${spriteSize}px`,
     "--companion-lamp": `${lampSize}px`,
-    "--companion-lamp-scale": lampSize / 32,
     "--companion-lift": `${lift}px`,
     "--companion-dx": `${dx}px`,
     // 收起时灯珠跟着打字节奏一明一灭：纯 CSS 动画，周期就是这一档的帧间隔，不跑任何脚本
@@ -367,29 +366,31 @@ export default function Companion({
       data-state={initialKey.state}
       data-key={initialKey.key}
       data-collapsed={collapsed ? "" : undefined}
-      data-dock={dock ? "" : undefined}
       data-peek={peek ? "" : undefined}
       data-nest={nest ? "" : undefined}
       data-announce={announce ? "" : undefined}
+      data-yield={yielding ? "" : undefined}
       data-reduced={reducedMotion ? "" : undefined}
       data-move={move}
       style={style}
     >
       <div className="companion-scene" aria-hidden="true">
-        <span className="companion-pool" />
-        <span className="companion-sprite">
-          <span ref={layerA} className="companion-layer">
-            <span className="companion-light" />
-            <span className="companion-moon" />
+        <span className="companion-figure">
+          <span className="companion-pool" />
+          <span className="companion-sprite">
+            <span ref={layerA} className="companion-layer">
+              <span className="companion-light" />
+              <span className="companion-moon" />
+            </span>
+            <span ref={layerB} className="companion-layer">
+              <span className="companion-light" />
+              <span className="companion-moon" />
+            </span>
           </span>
-          <span ref={layerB} className="companion-layer">
-            <span className="companion-light" />
-            <span className="companion-moon" />
+          <span className="companion-notes">
+            <Music2 size={12} strokeWidth={2} />
+            <Music2 size={12} strokeWidth={2} />
           </span>
-        </span>
-        <span className="companion-notes">
-          <Music2 size={12} strokeWidth={2} />
-          <Music2 size={12} strokeWidth={2} />
         </span>
       </div>
       {/* 五条文案叠在同一格，只显示当前那条：格子永远是最长那条的宽度，旁边的小灯不会被推走。读屏读区域的 aria-label，这里不重复 */}

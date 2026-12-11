@@ -14,7 +14,11 @@
    - `typing` 通道：独立 Redis 键，TTL 为 **10 秒**；`cps` 截断至 `[0, 20]` 并取整到 `0.5` 一档，剥离其余任何多余字段。非法形状保持原状不动；仅显式 `typing: null`、`active: false` 或 `cps <= 0` 删除 `typing` 键并广播 `fn#typing-update: null`。不触发广播的心跳只续 Redis TTL、不覆写上次广播基准，保证匀速打字每 `<= 4` 秒稳定续播一次，速率累计变化 `>= 0.5` 立即广播 `fn#typing-update`。`DELETE /fn/ps/update` 同时清空三键；`GET /fn/ps/update` 聚合返回 `{ processInfo, mediaInfo, typingInfo }`。
 3. 前台由 `apps/web/lib/presence-store.ts` 在 `Notifications` 下单源拉取与监听广播（页面加载仅发 1 次 `GET /fn/ps/update`，带 `credentials: "omit"`、不加 `?t=`，每分钟及 `visibilitychange` 重读；按本机接收时刻计打字寿命：WebSocket 12 秒、GET 快照 5 秒，未过期 WebSocket 不被 15 秒接口缓存快照 `null` 覆盖；单 `setTimeout` 到期重算）。
    - 页头 `components/owner-presence.tsx`（根布局 `SiteName`）只订阅 `app` 和 `media`，保持原有 6s/14s 滚动、悬停卡片、读屏（`aria-describedby`）与阅读胶囊光圈呼吸逻辑不变。
-   - 右下角全站状态伴侣（`components/companion.tsx` + `components/companion-host.tsx`，方向 C 小夜灯，详见 [companion-prd.md](./companion-prd.md)）消费同一共享 store，通过 `lib/companion-states.ts` 派生 `typing / thinking / idle / sleep` 四态（听歌氛围仅叠加在 `idle` 上，仅显示泛化文案、绝不露出具体 App 名或歌名），通过 `lib/companion-layout.ts` 统一避让侧栏、阅读工具条、`/notebook` 与 `/says`。
+   - 右下角全站状态伴侣（`components/companion.tsx` + `components/companion-host.tsx`，方向 C 小夜灯，详见 [companion-prd.md](./companion-prd.md)）消费同一共享 store，通过 `lib/companion-states.ts` 派生 `typing / thinking / idle / sleep` 四态（听歌氛围仅叠加在 `idle` 上，仅显示泛化文案、绝不露出具体 App 名或歌名），摆放统一由 `lib/companion-layout.ts` 计算：
+     - **桌面端（宽度 ≥ 640px）一直完整坐在右下角**（站长 2026-12-11 定，取代冻结 PRD 2.4 节 D1 的“右边空隙不够就收进 32px 细带”）。不量正文右沿、不会因为侧栏、首页两栏、页脚、小本子、一言星空自动收起；只有访客自己点右下角的小夜灯才收起，偏好照旧存在 `localStorage` 的 `yozora.companion.collapsed`。
+     - 人物和文案不接鼠标（`pointer-events: none`），压在她身后的链接、目录、点赞 / 评论 / 分享照常点得到；鼠标移到她身上（人物那一块，不含小夜灯）时 `companion-host.tsx` 用一个 `pointermove` 监听判断，只在“在不在她身上”翻转时更新一次，给根加 `data-yield`，人物淡到 0.2 让出视线（180ms），移开或移到小夜灯上就回来，移到小夜灯上时清晰并显示文案。
+     - 照旧让开底部固定的东西：窄屏（< 90rem）文章页的阅读工具条（上沿 +12px，滚动收起时落回）。
+     - **手机竖屏（< 640px）不变**：默认收起成 32px 小夜灯；`/notebook` 收进索引贴空档（窄屏、英文退回页码上沿 +12px），`/notebook`、`/says` 点小夜灯只临时探头（点外面或 Esc 收回）；一言弹卡、小本子页码同帧让开（一下子挪 80px 以上时熄灯换位）。
 
 Mac 睡眠、锁屏、关机或 Companion 退出后，打字态最多约 12 秒回落，App/音乐最多约三分钟离线，伴侣切为 `sleep` 留在右下角。
 
@@ -82,7 +86,7 @@ Companion 传的图标是 32×32 的 PNG（它读 macOS 图标时用的默认尺
 - `node scripts/verify-presence.mjs`：云函数的密钥、分通道隔离与独立 TTL（10s/120s）、0.5 档清洗与隐私剥离、4s 匀速续播与缓升节流、非法形状不动、`DELETE` 全清，前台解析（`pnpm verify`）
 - `node scripts/verify-companion.mjs`：伴侣 4 态纯函数状态机、本机寿命时钟（WS 12s / 快照 5s）、单 `setTimeout` 调度、`ready` 防闪、播报 30s 限流、听歌仅叠 `idle`、`cpsToFrameMs` 曲线、全路由×视口 `computeCompanionPlacement` 与 `lang="zh-CN"` 回退（`pnpm verify`）
 - `node scripts/verify-companion-assets.mjs`：离线图集归一化换算、体积预算（`1 KB = 1000 字节`）与两次运行幂等性校验
-- `pnpm e2e:companion`（`scripts/e2e/companion.mjs`）：开源默认关闭、图集 200 与像素非空、伴侣子树隐私零泄露、12/1 cps 步进比、`idle` 5 秒 rAF=0、全矩阵几何避让与间距、View Transition 换页亮度、503 稳态 `sleep` 与单次加载 GET 计数
+- `pnpm e2e:companion`（`scripts/e2e/companion.mjs` + `companion-motion.mjs`）：开源默认关闭、图集 200 与像素非空、伴侣子树隐私零泄露、12/1 cps 步进比、`idle` 5 秒 rAF=0、桌面端各页面一直展开且点击穿透、1440 鼠标移上淡开让路、手机避让与间距、View Transition 换页（含 flushSync 警告即失败）、503 稳态 `sleep` 与单次加载 GET 计数；`companion-motion.mjs` 在调试页测抬升快落回慢、熄灯换位、文案垫底对比度、换座不跳、停手收尾同步、读屏冒号、淡开让路
 - `node scripts/e2e/owner-presence.mjs`：调试页示例的 6/14 秒节奏、宽度不变、图标/首字/跳动音频条/安静的点、字条的句子与文楷字体、矢量图标、小唱片在转和进度线、“此刻很安静。”不断行、悬停不点亮头像、卡片开着不滚、减少动态效果；真实页头在浏览器里拦截 GET、断开 WebSocket（不受站长实时上报干扰，也不写 Core）检查滚动、导航不挪、读屏描述、胶囊里光圈呼吸（`pnpm e2e`，需要 `pnpm dev`）
 - Core：`apps/core/test/src/modules/serverless/serverless.service.spec.ts` 里 `throws` 保留状态码、`cache.del` 真的删除两条
 - `node scripts/e2e/header-smooth.mjs`：夜航岛切换时头像大小不变、外框不冲过头（`pnpm e2e`）

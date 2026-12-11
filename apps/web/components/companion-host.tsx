@@ -22,11 +22,12 @@ import "./companion-host.css";
 // 全站右下角的状态伴侣宿主（companion.tsx 是纯视图，这里做它不做的事）：
 // 读共享 Presence 状态、按路由和页面几何算摆放（统一交给 lib/companion-layout.ts 的 computeCompanionPlacement）、
 // 记住访客的收起偏好、跟系统“减少动态效果”和标签页可见性、限流播报文案。
+// 桌面端她一直完整坐在右下角（只有访客点小夜灯才收起）：人物和文案不接鼠标，点击穿透到身后的链接、目录、按钮；
+// 鼠标移到她身上时她淡开让路（yielding），移开或移到小夜灯上就回来。
 // 只有后台 theme/yozora.companion 配好了才会被根布局挂上（layout.tsx 的 CompanionSlot）；调试页有自己的预览实例，这里不出现。
 
 const PREF_KEY = "yozora.companion.collapsed";
 const PREF_EVENT = "yozora-companion-pref";
-const PEEK_LEAVE_MS = 450;
 const RESTRICTED = /^\/(?:notebook|says)(?:\/|$)/; // 手机上这两页展开只算临时探头，不写偏好（D3）
 const clock = () => Date.now(); // 读状态的时刻：只在渲染和订阅回调里用，状态层按到期时刻自己触发重算
 
@@ -85,17 +86,9 @@ const layoutBox = (el: HTMLElement): RectBox => {
 const shown = (el: Element) => el.checkVisibility();
 const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].filter(shown);
 
-// 当前页可见主内容的右沿：普通页面是 56rem 的正文栏，再加宽屏侧栏 / 列表筛选栏；首页、小本子的正文栏不限宽，量它们自己的内容列；
-// 一言星空铺满整屏宽。右沿到视口右边的净空不够放伴侣就收进底部细带（D1）
-const CONTENT = ".site-details, .list-aside, .say-field, .home-hero-layout, .home-main, .home-side, .home-stack, .notebook-book";
-
 function measure(): Geometry {
   const viewportWidth = document.documentElement.clientWidth;
   const viewportHeight = window.innerHeight;
-  let contentRight: number | null = null;
-  const main = document.querySelector("main.site-content");
-  if (main && getComputedStyle(main).maxWidth !== "none") contentRight = main.getBoundingClientRect().right;
-  for (const el of all(CONTENT)) contentRight = Math.max(contentRight ?? 0, el.getBoundingClientRect().right);
 
   // 窄屏的阅读工具条（< 90rem 是 fixed 的胶囊）；往下读沉下去时不算，伴侣落回原位（D2 / D5）。
   // 沉下去的条件和 article-actions.css 一致：有浮层开着或键盘聚焦在里面时，带着 data-tucked 也不沉
@@ -130,7 +123,7 @@ function measure(): Geometry {
       .filter((r) => r.bottom > 0 && r.top < viewportHeight && r.right > viewportWidth - 96),
   ];
   const bottomOverlayRect = overlays.reduce<RectBox | null>((top, r) => (top && top.top <= r.top ? top : r), null);
-  return { viewportWidth, viewportHeight, contentRight, readingToolsRect, notebookTabs, bottomOverlayRect };
+  return { viewportWidth, viewportHeight, readingToolsRect, notebookTabs, bottomOverlayRect };
 }
 
 const sameGeometry = (a: Geometry | null, b: Geometry) => a !== null && JSON.stringify(a) === JSON.stringify(b);
@@ -150,6 +143,7 @@ export default function CompanionHost({ sheets }: { sheets: CompanionSheets }) {
   const [geometry, setGeometry] = useState<Geometry | null>(null);
   const [peeking, setPeeking] = useState(false);
   const [announce, setAnnounce] = useState(false);
+  const [yielding, setYielding] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
   // 量页面几何：换页、窗口变化、正文尺寸变化、阅读工具条出现 / 沉下去时重算，平时合到下一帧只量一次。
@@ -269,33 +263,55 @@ export default function CompanionHost({ sheets }: { sheets: CompanionSheets }) {
     return { region: t.regionLabel, collapse: t.collapse, expand: t.expand, status: t.status, statusLang };
   }, [locale, t]);
 
+  const placement = geometry
+    ? computeCompanionPlacement({ ...geometry, restrictedMobileRoute: RESTRICTED.test(path), collapsedPref, peeking })
+    : null;
+  // 桌面端展开着才需要让路（手机上没有悬停，收起时只剩小夜灯）
+  const yieldable = !hidden && presence.ready && placement !== null && placement.sizeClass !== "phone" && !placement.collapsed;
+
+  // 鼠标移到她身上（人物那一块，不含小夜灯）时淡开，好看清、点到身后的东西；只在布尔值翻转时更新一次，鼠标不动就没有开销
+  useEffect(() => {
+    if (!yieldable) return;
+    let under = false;
+    const set = (next: boolean) => {
+      if (next === under) return;
+      under = next;
+      setYielding(next);
+    };
+    const move = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      const scene = rootRef.current?.querySelector(".companion-scene")?.getBoundingClientRect();
+      set(!!scene && event.clientX >= scene.left && event.clientX < scene.right && event.clientY >= scene.top && event.clientY < scene.bottom);
+    };
+    const away = () => set(false);
+    document.addEventListener("pointermove", move, { passive: true });
+    document.documentElement.addEventListener("pointerleave", away);
+    window.addEventListener("blur", away);
+    return () => {
+      document.removeEventListener("pointermove", move);
+      document.documentElement.removeEventListener("pointerleave", away);
+      window.removeEventListener("blur", away);
+      setYielding(false);
+    };
+  }, [yieldable]);
+
   // 首次读到状态前不出角色（不先闪一下“休息中”，B4）；页面几何量好之前也不出
-  if (hidden || !presence.ready || !geometry) return null;
+  if (hidden || !presence.ready || !placement) return null;
 
   const resolution = resolve(presence, clock());
-  const placement = computeCompanionPlacement({
-    ...geometry,
-    restrictedMobileRoute: RESTRICTED.test(path),
-    collapsedPref,
-    peeking,
-  });
-
   const toggle = () => {
     if (placement.peekOnly) setPeeking((value) => !value);
     else writePref(!placement.collapsed);
   };
-  // 细带上探头时鼠标离开 450ms 缩回（触屏靠点外部收回）
-  const leave = placement.dock && placement.peek ? () => setTimeout(() => setPeeking((value) => (rootRef.current?.matches(":hover") ? value : false)), PEEK_LEAVE_MS) : undefined;
 
   return (
-    <div ref={rootRef} className="companion-host" data-swarm-ignore="" data-no-well="" onPointerLeave={leave}>
+    <div ref={rootRef} className="companion-host" data-swarm-ignore="" data-no-well="">
       <Companion
         sheets={sheets}
         state={resolution.state}
         listening={resolution.listening}
         cps={resolution.cps}
         collapsed={placement.collapsed}
-        dock={placement.dock}
         peek={placement.peek}
         nest={placement.nest}
         spriteSize={placement.spriteSize}
@@ -303,6 +319,7 @@ export default function CompanionHost({ sheets }: { sheets: CompanionSheets }) {
         lift={placement.lift}
         dx={placement.dx}
         announce={announce}
+        yielding={yieldable && yielding}
         reducedMotion={reducedMotion}
         paused={paused}
         labels={labels}

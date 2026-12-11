@@ -44,16 +44,6 @@
   overflow: hidden;
 }
 
-/* 细带态：画出底部 32px 那一条，看灯和探头是否都在条里 */
-.companion-preview-stage[data-dock]::after {
-  content: "";
-  position: absolute;
-  inset: auto 0 0;
-  height: 2rem;
-  border-top: 1px dotted var(--border-strong);
-  pointer-events: none;
-}
-
 .companion-preview-anchor {
   position: absolute;
   right: var(--space-4);

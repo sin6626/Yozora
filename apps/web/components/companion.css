@@ -92,9 +92,22 @@
   transition-delay: 0s;
 }
 
-/* 细带上临时探头时，鼠标在她身上不算离开（宿主据此 450ms 后收回） */
+/* 平时人物不接鼠标（点击穿透到身后的链接、目录、按钮）。手机一言 / 小本子上临时探头时例外：
+   点她本人不算“点外面”（宿主据此不收回），也不会点穿到下面的书页、星星 */
 .companion[data-peek] .companion-scene {
   pointer-events: auto;
+}
+
+/* 桌面上鼠标移到她身上：人物淡开让路，看清身后的字和图标（点击本来就穿透）；移开或移到小夜灯上 180ms 回来。
+   淡的是里面这一层，和收起 / 展开时整块淡出淡入互不干扰 */
+.companion-figure {
+  position: absolute;
+  inset: 0;
+  transition: opacity 180ms var(--ease-out);
+}
+
+.companion[data-yield] .companion-figure {
+  opacity: 0.2;
 }
 
 /* 桌面上被屏幕照亮的一小片；只在电脑前听歌时慢慢呼吸 */
@@ -228,7 +241,7 @@
 }
 
 /* ---------- 小夜灯：收起 / 展开按钮 ---------- */
-/* 一直是 32px 的格子，细带时整个缩成 20px（缩放不改布局，点击区跟着缩），永远贴着右下角，换状态、换文案都不挪 */
+/* 一直是 32px 的格子，永远贴着右下角，换状态、换文案都不挪；整个伴侣只有它接鼠标 */
 .companion-lamp {
   position: absolute;
   right: 0;
@@ -245,11 +258,7 @@
   color: inherit;
   cursor: pointer;
   pointer-events: auto;
-  scale: var(--companion-lamp-scale);
-  transform-origin: 100% 100%;
-  transition:
-    scale 300ms var(--ease-out),
-    box-shadow var(--duration-base) var(--ease-out);
+  transition: box-shadow var(--duration-base) var(--ease-out);
 }
 
 @media (hover: hover) {
@@ -270,11 +279,6 @@
   background: var(--companion-bulb-now);
   box-shadow: 0 0 calc(2px + 8px * var(--companion-lit)) calc(1px * var(--companion-lit)) color-mix(in srgb, var(--companion-bulb-now) 55%, transparent);
   transition: background-color var(--duration-base);
-}
-
-/* 细带里灯缩到 20px，灯珠只缩到 3/4（8px × 0.75 = 6px），还看得清颜色 */
-.companion[data-dock]:not([data-peek]) .companion-bulb {
-  scale: 1.2;
 }
 
 /* 睡着：灯珠空心 */

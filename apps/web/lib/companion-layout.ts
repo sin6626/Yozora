@@ -15,10 +15,12 @@ export type NotebookTabsGeometry = {
   fixed: boolean;
 };
 
+// 桌面端（>= 640px）她一直完整坐在右下角，只有访客自己点小夜灯才收起（站长 2026-12-11 定）：不量正文右沿、不自动收；
+// 挡在她身后的内容靠“点击穿透 + 指针移到她身上时淡开”看得见、点得到（companion-host.tsx）。
+// 底部固定的东西（窄屏阅读工具条、手机一言弹出的卡片、手机小本子的索引贴和页码）照旧让开。
 export type CompanionPlacementInput = {
   viewportWidth: number;
   viewportHeight: number;
-  contentRight: number | null;
   readingToolsRect: RectBox | null;
   notebookTabs: NotebookTabsGeometry | null;
   bottomOverlayRect?: RectBox | null;
@@ -31,7 +33,6 @@ export type CompanionPlacement = {
   sizeClass: CompanionSizeClass;
   spriteSize: number;
   lampSize: number;
-  dock: boolean;
   nest: boolean;
   peek: boolean;
   collapsed: boolean;
@@ -51,16 +52,8 @@ export const COMPANION_DIMENSIONS = Object.freeze({
   phone: Object.freeze({ sprite: 88, lamp: 32, gap: 8, edge: 16 }),
 });
 
-export const COMPANION_DOCK_LAMP = 20;
-export const COMPANION_DOCK_BOTTOM = 4;
-export const COMPANION_GUTTER_MARGIN = 8;
 export const COMPANION_BAR_CLEARANCE = 12;
 export const COMPANION_NEST_CLEARANCE = 12;
-
-export function companionFootprint(sizeClass: CompanionSizeClass): number {
-  const dim = COMPANION_DIMENSIONS[sizeClass];
-  return dim.sprite + dim.lamp + dim.gap + dim.edge;
-}
 
 export function companionSizeClass(viewportWidth: number): CompanionSizeClass {
   if (viewportWidth < COMPANION_BREAKPOINTS.phoneMax) return "phone";
@@ -77,7 +70,6 @@ export function computeCompanionPlacement(input: CompanionPlacementInput): Compa
   const {
     viewportWidth,
     viewportHeight,
-    contentRight,
     readingToolsRect,
     notebookTabs,
     bottomOverlayRect = null,
@@ -88,7 +80,6 @@ export function computeCompanionPlacement(input: CompanionPlacementInput): Compa
 
   const sizeClass = companionSizeClass(viewportWidth);
   const dim = COMPANION_DIMENSIONS[sizeClass];
-  const footprint = companionFootprint(sizeClass);
 
   const toolsLift = liftAboveRect(viewportHeight, readingToolsRect);
   const overlayLift = liftAboveRect(viewportHeight, bottomOverlayRect);
@@ -108,7 +99,6 @@ export function computeCompanionPlacement(input: CompanionPlacementInput): Compa
           sizeClass,
           spriteSize: dim.sprite,
           lampSize,
-          dock: false,
           nest: true,
           peek: false,
           collapsed: true,
@@ -125,34 +115,10 @@ export function computeCompanionPlacement(input: CompanionPlacementInput): Compa
       sizeClass,
       spriteSize: dim.sprite,
       lampSize,
-      dock: false,
       nest: false,
       peek,
       collapsed,
       peekOnly,
-      lift,
-      dx: 0,
-    };
-  }
-
-  const gutter = contentRight === null ? Infinity : viewportWidth - contentRight;
-  const dock = gutter < footprint + COMPANION_GUTTER_MARGIN;
-
-  if (dock) {
-    const peek = peeking;
-    const collapsed = !peek;
-    const lampSize = peek ? dim.lamp : COMPANION_DOCK_LAMP;
-    const obstacleLift = Math.max(toolsLift ?? 0, overlayLift ?? 0);
-    const lift = obstacleLift > 0 ? obstacleLift : COMPANION_DOCK_BOTTOM;
-    return {
-      sizeClass,
-      spriteSize: dim.sprite,
-      lampSize,
-      dock: true,
-      nest: false,
-      peek,
-      collapsed,
-      peekOnly: true,
       lift,
       dx: 0,
     };
@@ -164,7 +130,6 @@ export function computeCompanionPlacement(input: CompanionPlacementInput): Compa
     sizeClass,
     spriteSize: dim.sprite,
     lampSize: dim.lamp,
-    dock: false,
     nest: false,
     peek: false,
     collapsed,

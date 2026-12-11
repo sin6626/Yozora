@@ -345,135 +345,62 @@ assert.equal(companionRegionLabel("Owner status companion", "敲键盘中"), "Ow
 // D1 / D3 / D4: pure placement function across all routes & viewports
 const rect = (left, top, width, height) => ({ left, top, right: left + width, bottom: top + height, width, height });
 
-// 1920x991 article with wide sidebar -> 240px gutter >= 176 -> normal expanded
-assert.deepEqual(
-  plain(
-    computeCompanionPlacement({
-      viewportWidth: 1920,
-      viewportHeight: 991,
-      contentRight: 1680,
-      readingToolsRect: null,
-      notebookTabs: null,
-      restrictedMobileRoute: false,
-      collapsedPref: null,
-      peeking: false,
-    }),
-  ),
-  { sizeClass: "wide", spriteSize: 112, lampSize: 32, dock: false, nest: false, peek: false, collapsed: false, peekOnly: false, lift: 16, dx: 0 },
-);
-
-// 1920x991 home (gutter 174 < 176) -> auto-dock into 32px strip
-const home1920 = computeCompanionPlacement({
-  viewportWidth: 1920,
-  viewportHeight: 991,
-  contentRight: 1746,
-  readingToolsRect: null,
-  notebookTabs: null,
-  restrictedMobileRoute: false,
-  collapsedPref: false,
-  peeking: false,
-});
-assert.equal(home1920.dock, true);
-assert.equal(home1920.lampSize, 20);
-assert.equal(home1920.lift, 4);
-assert.equal(home1920.collapsed, true);
-
-// 1440x900 article with sidebar flush to right -> dock + temporary peek
-const art1440 = computeCompanionPlacement({
-  viewportWidth: 1440,
-  viewportHeight: 900,
-  contentRight: 1440,
-  readingToolsRect: null,
-  notebookTabs: null,
-  restrictedMobileRoute: false,
-  collapsedPref: false,
-  peeking: false,
-});
-assert.equal(art1440.dock, true);
-assert.equal(art1440.peekOnly, true);
-assert.equal(art1440.lift, 4);
-
-const art1440Peek = computeCompanionPlacement({
-  viewportWidth: 1440,
-  viewportHeight: 900,
-  contentRight: 1440,
-  readingToolsRect: null,
-  notebookTabs: null,
-  restrictedMobileRoute: false,
-  collapsedPref: false,
-  peeking: true,
-});
-assert.equal(art1440Peek.dock, true);
-assert.equal(art1440Peek.peek, true);
-assert.equal(art1440Peek.collapsed, false);
-assert.equal(art1440Peek.lampSize, 32);
-
-// 1280x800 article with visible .article-actions -> lifts exact top + 12px
-const art1280 = computeCompanionPlacement({
-  viewportWidth: 1280,
-  viewportHeight: 800,
-  contentRight: 1088,
-  readingToolsRect: rect(1000, 736, 264, 48),
-  notebookTabs: null,
-  restrictedMobileRoute: false,
-  collapsedPref: null,
-  peeking: false,
-});
-assert.equal(art1280.dock, false);
-assert.equal(art1280.lift, 76);
-
-// 768x1024 & 1024x768 article: tight gutter (dock) + visible fixed .article-actions -> MUST lift above bar instead of colliding at 4px!
-const art768 = computeCompanionPlacement({
-  viewportWidth: 768,
-  viewportHeight: 1024,
-  contentRight: 744,
-  readingToolsRect: rect(490, 960, 262, 48),
-  notebookTabs: null,
-  restrictedMobileRoute: false,
-  collapsedPref: null,
-  peeking: false,
-});
-assert.equal(art768.dock, true);
-assert.equal(art768.lift, 76);
-
-// When reading tools tuck on scroll (readingToolsRect: null), 768 docked lamp drops to 4px
-const art768Tucked = computeCompanionPlacement({
-  viewportWidth: 768,
-  viewportHeight: 1024,
-  contentRight: 744,
-  readingToolsRect: null,
-  notebookTabs: null,
-  restrictedMobileRoute: false,
-  collapsedPref: null,
-  peeking: false,
-});
-assert.equal(art768Tucked.dock, true);
-assert.equal(art768Tucked.lift, 4);
-
-// 1440x900 desktop /notebook (gutter 154 < 176) & /says (gutter 0) -> auto-dock
-for (const [w, contentRight] of [
-  [1440, 1286],
-  [1280, 1126],
-  [1920, 1920],
-]) {
-  const res = computeCompanionPlacement({
-    viewportWidth: w,
-    viewportHeight: 900,
-    contentRight,
+// Desktop (>= 640px): always fully expanded in the corner, whatever sits beside it (Sin, 2026-12-11).
+// Only the visitor's own collapse preference turns it into the lamp; content behind is reached by click-through + yield.
+const desktop = (viewportWidth, viewportHeight, extra = {}) =>
+  computeCompanionPlacement({
+    viewportWidth,
+    viewportHeight,
     readingToolsRect: null,
     notebookTabs: null,
     restrictedMobileRoute: false,
-    collapsedPref: false,
+    collapsedPref: null,
     peeking: false,
+    ...extra,
   });
-  assert.equal(res.dock, true, `width=${w} contentRight=${contentRight} must dock`);
+
+assert.deepEqual(plain(desktop(1920, 991)), {
+  sizeClass: "wide",
+  spriteSize: 112,
+  lampSize: 32,
+  nest: false,
+  peek: false,
+  collapsed: false,
+  peekOnly: false,
+  lift: 16,
+  dx: 0,
+});
+// Every desktop width (home, 1440 article with sidebar, /notebook, /says, tablet) stays expanded by default
+for (const [w, h] of [[1920, 1080], [1440, 900], [1280, 800], [1024, 768], [768, 1024], [640, 900]]) {
+  const res = desktop(w, h);
+  assert.equal(res.collapsed, false, `${w}x${h} must stay expanded by default`);
+  assert.equal(res.peekOnly, false, `${w}x${h} toggles the visitor preference, not a temporary peek`);
+  assert.equal(res.lampSize, 32);
+  assert.equal(res.lift, 16);
+  assert.ok(!("dock" in res), "no desktop dock mode any more");
 }
+// Desktop /notebook or /says (restricted on phones only) still expanded
+assert.equal(desktop(1440, 900, { restrictedMobileRoute: true }).collapsed, false);
+assert.equal(desktop(1440, 900, { restrictedMobileRoute: true }).peekOnly, false);
+// Only the visitor's own choice collapses it; peeking does nothing on desktop
+assert.equal(desktop(1440, 900, { collapsedPref: true }).collapsed, true);
+assert.equal(desktop(1440, 900, { collapsedPref: true, peeking: true }).collapsed, true);
+assert.equal(desktop(1440, 900, { peeking: true }).peek, false);
+assert.equal(desktop(1920, 991).sizeClass, "wide");
+assert.equal(desktop(1280, 800).sizeClass, "narrow");
+assert.equal(desktop(1280, 800).spriteSize, 104);
+
+// 1280x800 article with visible .article-actions -> lifts exact top + 12px; tucked -> back to 16px
+assert.equal(desktop(1280, 800, { readingToolsRect: rect(1000, 736, 264, 48) }).lift, 76);
+assert.equal(desktop(768, 1024, { readingToolsRect: rect(490, 960, 262, 48) }).lift, 76);
+assert.equal(desktop(768, 1024).lift, 16);
+// Collapsed by the visitor: the lamp still clears the reading tools
+assert.equal(desktop(1280, 800, { collapsedPref: true, readingToolsRect: rect(1000, 736, 264, 48) }).lift, 76);
 
 // 390x844 phone home: defaults to collapsed (C5)
 const phoneHome = computeCompanionPlacement({
   viewportWidth: 390,
   viewportHeight: 844,
-  contentRight: 374,
   readingToolsRect: null,
   notebookTabs: null,
   restrictedMobileRoute: false,
@@ -487,7 +414,6 @@ assert.equal(phoneHome.lift, 16);
 const phoneNotebook = computeCompanionPlacement({
   viewportWidth: 390,
   viewportHeight: 844,
-  contentRight: 390,
   readingToolsRect: null,
   notebookTabs: { barRect: rect(0, 792, 390, 52), rightmostTabRight: 345, fixed: true },
   restrictedMobileRoute: true,
@@ -504,7 +430,6 @@ assert.equal(phoneNotebook.dx, 10);
 const phoneNotebookPeek = computeCompanionPlacement({
   viewportWidth: 390,
   viewportHeight: 844,
-  contentRight: 390,
   readingToolsRect: null,
   notebookTabs: { barRect: rect(0, 792, 390, 52), rightmostTabRight: 345, fixed: true },
   restrictedMobileRoute: true,
@@ -520,7 +445,6 @@ assert.equal(phoneNotebookPeek.lift, 64);
 const narrowPhoneNotebook = computeCompanionPlacement({
   viewportWidth: 360,
   viewportHeight: 780,
-  contentRight: 360,
   readingToolsRect: null,
   notebookTabs: { barRect: rect(0, 728, 360, 52), rightmostTabRight: 330, fixed: true },
   restrictedMobileRoute: true,
@@ -546,7 +470,6 @@ const pageNumber360 = rect(303, 678, 17, 36);
 const narrowWithNumber = computeCompanionPlacement({
   viewportWidth: 360,
   viewportHeight: 780,
-  contentRight: 360,
   readingToolsRect: null,
   notebookTabs: { barRect: rect(0, 728, 360, 52), rightmostTabRight: 330, fixed: true },
   bottomOverlayRect: pageNumber360,
@@ -562,7 +485,6 @@ const pageNumber390 = rect(333, 742, 17, 36);
 const nestedWithNumber = computeCompanionPlacement({
   viewportWidth: 390,
   viewportHeight: 844,
-  contentRight: 390,
   readingToolsRect: null,
   notebookTabs: { barRect: rect(0, 792, 390, 52), rightmostTabRight: 345, fixed: true },
   bottomOverlayRect: pageNumber390,
@@ -576,7 +498,6 @@ assert.equal(overlaps(lampBox(nestedWithNumber, 390, 844), pageNumber390), false
 const peekWithNumber = computeCompanionPlacement({
   viewportWidth: 390,
   viewportHeight: 844,
-  contentRight: 390,
   readingToolsRect: null,
   notebookTabs: { barRect: rect(0, 792, 390, 52), rightmostTabRight: 345, fixed: true },
   bottomOverlayRect: pageNumber390,
@@ -592,7 +513,6 @@ assert.equal(overlaps(sceneBox(peekWithNumber, 390, 844), pageNumber390), false,
 const landscapeNotebook = computeCompanionPlacement({
   viewportWidth: 568,
   viewportHeight: 320,
-  contentRight: 568,
   readingToolsRect: null,
   notebookTabs: { barRect: rect(0, 268, 568, 52), rightmostTabRight: 420, fixed: false },
   restrictedMobileRoute: true,
@@ -606,7 +526,6 @@ assert.equal(landscapeNotebook.lift, 64);
 const phoneSaysCard = computeCompanionPlacement({
   viewportWidth: 390,
   viewportHeight: 844,
-  contentRight: 390,
   readingToolsRect: null,
   notebookTabs: null,
   bottomOverlayRect: rect(16, 700, 358, 128),
@@ -618,4 +537,4 @@ assert.equal(phoneSaysCard.peekOnly, true);
 assert.equal(phoneSaysCard.collapsed, true);
 assert.equal(phoneSaysCard.lift, 156);
 
-console.log("PASS companion state machine, local-clock TTL (A2/B3/B4/B5), announce cooldown (B6), idle-only listening (B7), i18n lang fallback (B8), cps curve, and unified placement (D1/D3/D4)");
+console.log("PASS companion state machine, local-clock TTL (A2/B3/B4/B5), announce cooldown (B6), idle-only listening (B7), i18n lang fallback (B8), cps curve, and placement (desktop always expanded, phone nest / peek / lift D3/D4)");

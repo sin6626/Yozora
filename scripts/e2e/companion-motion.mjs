@@ -5,7 +5,8 @@
 // ④ BUG-04：收起 / 展开时文案看得见的每一帧都不跳位置；
 // ⑤ BUG-05：停手收尾时 data-state、文案、屏幕光跟着画面还是打字，换图那一刻才一起换；
 // ⑥ BUG-07：英文页面读屏标签用半角冒号加空格，调试面板的读屏回显也一样（NEW-BUG-02）；
-// ⑦ NEW-BUG-01：悬停着连点小夜灯，文案半路不闪。
+// ⑦ NEW-BUG-01：悬停着连点小夜灯，文案半路不闪；
+// ⑧ 桌面常驻展开：鼠标在她身上时人物淡开、人物和文案点击穿透，鼠标在小夜灯上时清晰并显示文案（宿主里的真实指针判断在 companion.mjs 测）。
 // 需先开本地 dev，并已跑过 node scripts/prepare-companion-assets.mjs（调试页读本机图集）。用法：node scripts/e2e/companion-motion.mjs
 import assert from "node:assert/strict";
 import { openBrowser, sleep } from "../headless-browser.mjs";
@@ -188,10 +189,11 @@ try {
     await sleep(700);
   });
 
-  // ① BUG-01/02：抬高快、落回慢（调试页“贴边细带”抬升 4px，“展开”16px）
+  // ① BUG-01/02：抬高快、落回慢（调试页“模拟阅读工具条”抬升 62px：滑上去让开，收起来时慢慢跟着落回）
   await section("BUG-01", async () => {
-    const travel = async (form) => {
-      await press('[aria-label="形态"]', form);
+    const tools = `[...document.querySelectorAll("#debug-companion button")].find((b) => b.textContent.trim().startsWith("模拟阅读工具条")).click()`;
+    const travel = async () => {
+      await browser.evaluate(tools);
       return browser.evaluate(`(async () => {
         const read = () => ${readTranslateY};
         const out = [];
@@ -200,20 +202,40 @@ try {
         return out;
       })()`);
     };
-    await press('[aria-label="形态"]', "贴边细带");
-    await sleep(900);
-    const up = await travel("展开");
+    const up = await travel();
     const upEnd = up.at(-1).y;
     const upDone = up.find((f) => Math.abs(f.y - upEnd) < 0.5).t;
-    assert.ok(up[0].y - upEnd > 10, `防假绿：展开应往上抬（实测 ${up[0].y} → ${upEnd}）`);
+    assert.ok(up[0].y - upEnd > 40, `防假绿：工具条出现时应往上抬 62px（实测 ${up[0].y} → ${upEnd}）`);
     assert.ok(upDone <= 260, `往上让应在 260ms 内到位（实测 ${upDone.toFixed(0)}ms）`);
-    const down = await travel("贴边细带");
+    const down = await travel();
     const downEnd = down.at(-1).y;
     const downDone = down.find((f) => Math.abs(f.y - downEnd) < 0.5).t;
     assert.ok(downDone > 300, `落回原位应慢慢跟着走，不要和往上让一样快（实测 ${downDone.toFixed(0)}ms）`);
     Object.assign(summary, { riseMs: Math.round(upDone), fallMs: Math.round(downDone) });
-    await press('[aria-label="形态"]', "展开");
-    await sleep(700);
+    await sleep(500);
+  });
+
+  // ⑧ 桌面常驻展开时，鼠标在她身上会淡开让路（180ms），人物和文案都不接鼠标；鼠标在小夜灯上时清晰、显示文案
+  await section("让路", async () => {
+    const yieldToggle = `[...document.querySelectorAll("#debug-companion button")].find((b) => b.textContent.trim().startsWith("模拟鼠标在她身上")).click()`;
+    const figureOpacity = `Number(getComputedStyle(document.querySelector("#debug-companion .companion-figure")).opacity)`;
+    assert.equal(await browser.evaluate(figureOpacity), 1, "防假绿：平时人物不透明");
+    await browser.evaluate(yieldToggle);
+    await sleep(400);
+    const faded = await browser.evaluate(figureOpacity);
+    assert.ok(faded >= 0.15 && faded <= 0.25, `鼠标在她身上时人物应淡到 0.2 左右（实测 ${faded}）`);
+    const events = await browser.evaluate(`["companion-scene", "companion-figure", "companion-say"].map((c) => getComputedStyle(document.querySelector("#debug-companion ." + c)).pointerEvents)`);
+    assert.deepEqual(events, ["none", "none", "none"], `人物和文案都不接鼠标（点击穿透），实测 ${events}`);
+    await browser.evaluate(yieldToggle);
+    await sleep(400);
+    assert.equal(await browser.evaluate(figureOpacity), 1, "移开后人物恢复");
+    const lamp = await lampCenter();
+    await mouse("mouseMoved", lamp.x, lamp.y);
+    await sleep(400);
+    assert.equal(await sayOpacity(), 1, "鼠标在小夜灯上时文案显示");
+    assert.equal(await browser.evaluate(figureOpacity), 1, "鼠标在小夜灯上时人物保持清晰");
+    await mouse("mouseMoved", 20, 20);
+    await sleep(300);
   });
 
   // ① BUG-01：一下子抬很高（模拟手机一言底部弹卡 160px）时熄灯换位：挪动的那一下看不见，弹出、收起都一样
