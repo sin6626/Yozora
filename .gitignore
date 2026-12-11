@@ -51,3 +51,7 @@ next-env.d.ts
 .workflow/benchmark/
 .workflow/companion-artboard/
 .workflow/companion-contact-sheets/
+
+# tools/companion-mac (Yozora Pulse) 原生 Swift 构建产物
+tools/companion-mac/.build/
+tools/companion-mac/dist/
