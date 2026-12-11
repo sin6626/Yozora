@@ -18,7 +18,7 @@
     "@iconify/types": "2.0.0",
     "@iconify/utils": "3.1.0",
     "@mx-space/api-client": "workspace:*",
-    "@suzuri/editor": "file:../../vendor/suzuri-editor-0.1.0-e72000b.tgz",
+    "@suzuri/editor": "file:../../vendor/suzuri-editor-0.1.0-3654009.tgz",
     "@yozora/live-photo": "workspace:*",
     "katex": "0.16.22",
     "lucide-react": "0.574.0",

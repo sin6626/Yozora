@@ -193,7 +193,7 @@ export const WriteEditorBase = defineComponent({
                           aria-label={
                             isRichMode.value
                               ? '切换到 Markdown 编辑器'
-                              : '切换到 Rich 编辑器'
+                              : '切换到 Suzuri 编辑器'
                           }
                         >
                           {isRichMode.value ? (
@@ -206,7 +206,7 @@ export const WriteEditorBase = defineComponent({
                       default: () =>
                         isRichMode.value
                           ? '切换到 Markdown 编辑器'
-                          : '切换到 Rich 编辑器',
+                          : '切换到 Suzuri 编辑器',
                     }}
                   </NTooltip>
                 )}
