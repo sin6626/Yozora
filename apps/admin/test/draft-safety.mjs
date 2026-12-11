@@ -469,4 +469,195 @@ await check('missing and null link titles are equivalent, real titles still save
     assert.equal(ctx.draft.checkIsSynced(), false, 'real title changes remain edits')
   } finally { ctx.unmount() }
 })
+await check(
+  'new plate draft with title only autosaves a valid empty envelope without mutating data.content',
+  async () => {
+    const schema = await import('@suzuri/editor/schema')
+    const { hasRichContent } = await import('../src/utils/rich-content.ts')
+    const ctx = mount({ title: '随便写写', text: '', contentFormat: 'plate', content: '' })
+    mock.timers.enable({ apis: ['setInterval'] })
+    try {
+      ctx.draft.startAutoSave()
+      mock.timers.tick(10000)
+      assert.equal(requests.length, 1, 'autosave should fire after 10s')
+      assert.equal(requests[0].method, 'create')
+      const payload = requests[0].args[0]
+      assert.equal(payload.contentFormat, 'plate')
+      assert.equal(typeof payload.content, 'string')
+      assert.ok(payload.content.length > 0, 'payload.content must not be empty')
+      assert.equal(
+        schema.validateDocument(payload.content, { requireEnvelope: true }).ok,
+        true,
+        'payload.content must be a valid Suzuri envelope',
+      )
+      assert.equal(
+        hasRichContent(payload.content),
+        false,
+        'empty envelope must remain empty to hasRichContent so format switching still works',
+      )
+      assert.equal(ctx.data.content, '', 'doSave must not mutate data.content back')
+      requests[0].resolve(response(1))
+      await Promise.resolve()
+      await Promise.resolve()
+      assert.equal(ctx.draft.checkIsSynced(), true)
+    } finally {
+      ctx.unmount()
+      mock.timers.reset()
+    }
+  },
+)
+await check(
+  'failed autosave suppresses repeated retries for the same snapshot until edited or manually saved',
+  async () => {
+    const ctx = mount({ title: 'Retry guard', text: 'body', contentFormat: 'markdown' })
+    mock.timers.enable({ apis: ['setInterval'] })
+    try {
+      ctx.draft.startAutoSave()
+      mock.timers.tick(10000)
+      assert.equal(requests.length, 1)
+      requests[0].reject(new Error('400 Bad Request'))
+      await Promise.resolve()
+      await Promise.resolve()
+
+      mock.timers.tick(10000)
+      mock.timers.tick(10000)
+      assert.equal(requests.length, 1, 'identical failed snapshot must not retry every 10s')
+
+      ctx.data.title = 'Retry guard edited'
+      mock.timers.tick(10000)
+      assert.equal(requests.length, 2, 'editing content should resume autosave retry')
+      requests[1].reject(new Error('still failing'))
+      await Promise.resolve()
+      await Promise.resolve()
+
+      mock.timers.tick(10000)
+      assert.equal(requests.length, 2, 'new failed snapshot is also suppressed on timer')
+
+      const manual = ctx.draft.saveImmediately()
+      assert.equal(requests.length, 3, 'manual saveImmediately must force retry')
+      requests[2].resolve(response(1))
+      await manual
+      assert.equal(ctx.draft.checkIsSynced(), true)
+    } finally {
+      ctx.unmount()
+      mock.timers.reset()
+    }
+  },
+)
+await check(
+  'stale in-flight failure does not block newer edits or saves after syncMemory',
+  async () => {
+    const ctx = mount({ title: 'V1', text: 'first', contentFormat: 'markdown' })
+    mock.timers.enable({ apis: ['setInterval'] })
+    try {
+      ctx.draft.startAutoSave()
+      mock.timers.tick(10000)
+      assert.equal(requests.length, 1)
+      ctx.data.title = 'V2'
+      requests[0].reject(new Error('stale V1 error'))
+      await Promise.resolve()
+      await Promise.resolve()
+
+      mock.timers.tick(10000)
+      assert.equal(requests.length, 2, 'newer V2 snapshot must not be blocked by stale V1 failure')
+      requests[1].resolve(response(1))
+      await Promise.resolve()
+      await Promise.resolve()
+
+      ctx.data.title = 'V3'
+      mock.timers.tick(10000)
+      assert.equal(requests.length, 3)
+      ctx.draft.syncMemory()
+      requests[2].reject(new Error('stale V3 error after syncMemory'))
+      await Promise.resolve()
+      await Promise.resolve()
+
+      ctx.data.title = 'V4'
+      mock.timers.tick(10000)
+      assert.equal(requests.length, 4, 'edit after syncMemory must save normally')
+      requests[3].resolve(response(2))
+      await Promise.resolve()
+      await Promise.resolve()
+      assert.equal(ctx.draft.checkIsSynced(), true)
+    } finally {
+      ctx.unmount()
+      mock.timers.reset()
+    }
+  },
+)
+await check(
+  'switching empty markdown <-> plate sends valid empty envelope for plate and omits content for markdown',
+  async () => {
+    const schema = await import('@suzuri/editor/schema')
+    const ctx = mount({ title: 'Switch draft', text: '', contentFormat: 'markdown', content: '' })
+    try {
+      ctx.data.contentFormat = 'plate'
+      const toPlate = ctx.draft.saveImmediately()
+      assert.equal(requests.length, 1)
+      const platePayload = requests[0].args[0]
+      assert.equal(platePayload.contentFormat, 'plate')
+      assert.equal(
+        schema.validateDocument(platePayload.content, { requireEnvelope: true }).ok,
+        true,
+      )
+      requests[0].resolve(response(1))
+      await toPlate
+
+      ctx.data.contentFormat = 'markdown'
+      ctx.data.content = platePayload.content
+      const toMd = ctx.draft.saveImmediately()
+      assert.equal(requests.length, 2)
+      assert.equal(requests[1].method, 'update')
+      const mdPayload = requests[1].args[1]
+      assert.equal(mdPayload.contentFormat, 'markdown')
+      assert.equal(mdPayload.content, undefined, 'markdown draft must not keep stale plate content')
+      requests[1].resolve(response(2))
+      await toMd
+    } finally {
+      ctx.unmount()
+    }
+  },
+)
+await check(
+  'emptyPlatePublishError and hasMarkdownContent handle empty docs, zero-width spaces, and non-text blocks',
+  async () => {
+    const schema = await import('@suzuri/editor/schema')
+    const {
+      createEmptyPlateContent,
+      emptyPlatePublishError,
+      hasMarkdownContent,
+      hasRichContent,
+    } = await import('../src/utils/rich-content.ts')
+
+    const emptyEnv = createEmptyPlateContent()
+    assert.equal(schema.validateDocument(emptyEnv, { requireEnvelope: true }).ok, true)
+    assert.equal(hasRichContent(emptyEnv), false)
+
+    for (const empty of ['', undefined, null, emptyEnv]) {
+      const err = emptyPlatePublishError('plate', empty)
+      assert.ok(err && /[\u4e00-\u9fff]/.test(err) && !/\bPlate\b/i.test(err), `empty plate should return Chinese error: ${err}`)
+    }
+    assert.equal(emptyPlatePublishError('markdown', ''), null)
+
+    const envOf = (children) => JSON.stringify(schema.createEnvelope({ children }))
+    for (const nonEmpty of [
+      envOf([{ type: 'paragraph', children: [{ text: 'hello' }] }]),
+      envOf([{ type: 'image', url: 'https://img.example/a.png', children: [{ text: '' }] }]),
+      envOf([{ type: 'codeBlock', language: 'ts', children: [{ text: 'const a = 1' }] }]),
+      envOf([{ type: 'horizontalRule', children: [{ text: '' }] }]),
+      envOf([{ type: 'livePhoto', url: 'https://img.example/c.jpg', videoUrl: 'https://img.example/c.mp4', children: [{ text: '' }] }]),
+      envOf([{ type: 'linkCard', url: 'https://example.com', title: 'Example', children: [{ text: '' }] }]),
+    ]) {
+      assert.equal(hasRichContent(nonEmpty), true)
+      assert.equal(emptyPlatePublishError('plate', nonEmpty), null)
+    }
+
+    for (const blank of ['', '   ', '\n\n', '\u200B', ' \u200B\n ']) {
+      assert.equal(hasMarkdownContent(blank), false, `should treat ${JSON.stringify(blank)} as empty`)
+    }
+    for (const filled of ['hello', ' \u200Bhello ', '![a](https://img.example/a.png)']) {
+      assert.equal(hasMarkdownContent(filled), true)
+    }
+  },
+)
 assert.deepEqual(failures, [], 'draft safety checks failed')

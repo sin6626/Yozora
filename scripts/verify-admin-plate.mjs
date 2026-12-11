@@ -21,8 +21,11 @@ const load = (path, mocks = {}) => {
   return module.exports
 }
 
-const { hasRichContent, richContentForComparison } = load('utils/rich-content.ts')
 const { isRichFormat, lexicalOverwriteError, publishFormatError } = load('shared/types/base.ts')
+const { hasRichContent, richContentForComparison } = load('utils/rich-content.ts', {
+  '@suzuri/editor/schema': schema,
+  '~/shared/types/base': { isRichFormat },
+})
 const {
   diffTextOf,
   lexicalPlainText,
@@ -904,6 +907,165 @@ assert.equal(formatChangeNotice({ contentFormat: 'plate' }, { contentFormat: 'pl
     assert.equal(recovered[0][0], 2)
     assert.equal(recovered[0][1].contentFormat, 'plate')
     assert.equal(closed, 1)
+  }
+
+  // 任务 C：空正文在 Markdown ↔ Suzuri（Plate）之间可自由双向切换（含零宽空格/纯空白残留与已生成 draftId），非空正文保持隐藏切换按钮，三处撰写页统一拦截空正文发布
+  {
+    const richHelpers = load('utils/rich-content.ts', {
+      '@suzuri/editor/schema': schema,
+      '~/shared/types/base': { isRichFormat },
+    })
+    assert.equal(typeof richHelpers.hasMarkdownContent, 'function', 'rich-content 必须导出 hasMarkdownContent')
+    assert.equal(typeof richHelpers.applyEmptyFormatChange, 'function', 'rich-content 必须导出 applyEmptyFormatChange')
+    assert.equal(typeof richHelpers.emptyPlatePublishError, 'function', 'rich-content 必须导出 emptyPlatePublishError')
+
+    // 1) 验证 MarkdownWriteEditor 在空正文（含零宽空格 \u200B 与纯换行）下传给 WriteEditorBase 的 hasContent 为 false，非空正文为 true
+    const stubComp = (name) => vue.defineComponent({ name, inheritAttrs: false, setup(_, { slots, attrs }) { return () => vue.h(name, attrs, slots.default?.()) } })
+    const loadTsx = (path, mocks) => {
+      const src = readFileSync(new URL(`src/${path}`, admin), 'utf8')
+      const code = ts.transpileModule(src, {
+        compilerOptions: {
+          module: ts.ModuleKind.CommonJS,
+          target: ts.ScriptTarget.ES2022,
+          jsx: ts.JsxEmit.React,
+          jsxFactory: '__h',
+          jsxFragmentFactory: '__Frag',
+        },
+      }).outputText
+      const mod = { exports: {} }
+      vm.runInNewContext(code, {
+        module: mod,
+        exports: mod.exports,
+        require: (id) => mocks[id] ?? require(id),
+        __h: vue.h,
+        __Frag: vue.Fragment,
+        IntersectionObserver: class { observe() {} disconnect() {} },
+        console,
+      })
+      return mod.exports
+    }
+    const { WriteEditorBase } = loadTsx('components/editor/write-editor/WriteEditorBase.tsx', {
+      vue: { ...vue, onMounted: () => {}, onUnmounted: () => {} },
+      'lucide-vue-next': { FileCode2: stubComp('FileCode2'), Pencil: stubComp('Pencil') },
+      'naive-ui': { NElement: stubComp('NElement'), NTooltip: stubComp('NTooltip') },
+      '~/shared/types/base': { isRichFormat },
+      '~/components/input/ghost-input': { GhostInput: stubComp('GhostInput') },
+      '../universal/use-editor-setting': {
+        useEditorConfig: () => ({ general: { setting: { fontSize: 14, fontFamily: '', renderMode: 'wysiwyg' } }, destory: () => {} }),
+      },
+      './index.css': {},
+    })
+    const { MarkdownWriteEditor } = loadTsx('components/editor/write-editor/MarkdownWriteEditor.tsx', {
+      vue,
+      '../codemirror/codemirror': { CodemirrorEditor: stubComp('CodemirrorEditor') },
+      '../codemirror/editor-store': { useEditorStore: () => ({ setValue: () => {}, focus: () => {} }) },
+      '../codemirror/ImageDropZone': { ImageDropZone: stubComp('ImageDropZone') },
+      '../universal/props': { editorBaseProps: { text: { type: String, required: true }, onChange: { type: Function, required: true }, renderMode: { type: String }, unSaveConfirm: { type: Boolean, default: true }, saveConfirmFn: { type: Function } } },
+      '../universal/use-editor-setting': {
+        useEditorConfig: () => ({ general: { setting: { renderMode: 'wysiwyg' } } }),
+      },
+      '~/utils/rich-content': richHelpers,
+      './WriteEditorBase': { WriteEditorBase },
+    })
+
+    const renderBaseForMarkdown = (text, onContentFormatChange) => {
+      const renderMd = MarkdownWriteEditor.setup(
+        { loading: false, title: '随便写写', onTitleChange: () => {}, text, onChange: () => {}, contentFormat: 'markdown', onContentFormatChange },
+        { expose: () => {}, slots: {}, attrs: {}, emit: () => {} },
+      )
+      const mdVNode = renderMd()
+      assert.equal(mdVNode.type, WriteEditorBase)
+      const renderBase = WriteEditorBase.setup(mdVNode.props, { slots: { default: () => null }, attrs: {}, emit: () => {}, expose: () => {} })
+      return { baseProps: mdVNode.props, tree: renderBase() }
+    }
+    const collectButtons = (node, out = []) => {
+      if (!node) return out
+      if (Array.isArray(node)) { node.forEach((n) => collectButtons(n, out)); return out }
+      if (typeof node === 'object') {
+        if (node.type === 'button') out.push(node)
+        if (Array.isArray(node.children)) node.children.forEach((c) => collectButtons(c, out))
+        else if (node.children && typeof node.children === 'object') {
+          for (const v of Object.values(node.children)) {
+            if (typeof v === 'function') collectButtons(v(), out)
+          }
+        }
+      }
+      return out
+    }
+
+    for (const blankText of ['', '   ', '\n\n', '\u200B', ' \u200B\n ']) {
+      const switched = []
+      const { baseProps, tree } = renderBaseForMarkdown(blankText, (fmt) => switched.push(fmt))
+      assert.equal(baseProps.hasContent, false, `Markdown 空正文 (${JSON.stringify(blankText)}) 必须判为无内容`)
+      const buttons = collectButtons(tree)
+      const toRichBtn = buttons.find((b) => /切换到.*编辑器/.test(String(b.props?.['aria-label'])))
+      const toSourceBtn = buttons.find((b) => /源代码模式|所见即所得模式/.test(String(b.props?.['aria-label'])))
+      assert.ok(toRichBtn, `空正文 (${JSON.stringify(blankText)}) 在 Markdown 下必须显示切回富文本按钮`)
+      assert.equal(toSourceBtn, undefined, '空正文下不应只剩源代码模式按钮而遮盖切回按钮')
+      toRichBtn.props.onClick()
+      assert.deepEqual(switched, ['plate'], '点击切回按钮必须切回 plate')
+    }
+
+    // 非空 Markdown 正文：保持隐藏格式切换按钮（防止无损丢失），显示源代码/所见即所得切换
+    {
+      const { baseProps, tree } = renderBaseForMarkdown('实际内容', () => {})
+      assert.equal(baseProps.hasContent, true, '非空 Markdown 正文必须判为有内容')
+      const buttons = collectButtons(tree)
+      assert.equal(buttons.find((b) => /切换到.*编辑器/.test(String(b.props?.['aria-label']))), undefined, '非空正文不得显示直接切换格式按钮')
+      assert.ok(buttons.find((b) => /源代码模式/.test(String(b.props?.['aria-label']))), '非空 Markdown 正文应显示切换源代码模式按钮')
+    }
+
+    // 2) 空正文双向切换 helper：清理零宽空格与空信封残留，并同步 preferredContentFormat
+    {
+      const doc = { contentFormat: 'plate', content: richHelpers.createEmptyPlateContent(), text: '\u200B' }
+      const savedPrefs = []
+      richHelpers.applyEmptyFormatChange(doc, 'markdown', (fmt) => savedPrefs.push(fmt))
+      assert.equal(doc.contentFormat, 'markdown')
+      assert.equal(doc.text, '', '从空 Plate 切到 Markdown 必须清理零宽空格残留')
+      assert.equal(doc.content, '', '切到 Markdown 必须清理空 Plate 信封')
+      assert.deepEqual(savedPrefs, ['markdown'])
+
+      // 模拟已生成 draftId 的空 Markdown 草稿带入零宽空格，切回 Plate
+      doc.text = ' \u200B\n '
+      richHelpers.applyEmptyFormatChange(doc, 'plate', (fmt) => savedPrefs.push(fmt))
+      assert.equal(doc.contentFormat, 'plate')
+      assert.equal(doc.text, '')
+      assert.equal(doc.content, '')
+      assert.deepEqual(savedPrefs, ['markdown', 'plate'])
+
+      // 非空 Plate 正文（纯文本与纯图片非文本块）调用 applyEmptyFormatChange 必须被守卫拦截，不得改字段也不得改偏好
+      for (const nonEmptyContent of [words, image]) {
+        const plateDoc = { contentFormat: 'plate', content: nonEmptyContent, text: 'keep' }
+        const blockedPrefs = []
+        const changed = richHelpers.applyEmptyFormatChange(plateDoc, 'markdown', (fmt) => blockedPrefs.push(fmt))
+        assert.equal(changed, false, '非空 Plate 正文切格式必须被守卫拦截并返回 false')
+        assert.equal(plateDoc.contentFormat, 'plate', '被拦截时不得修改 contentFormat')
+        assert.equal(plateDoc.content, nonEmptyContent, '被拦截时不得清空或改写 content')
+        assert.equal(plateDoc.text, 'keep', '被拦截时不得清空 text')
+        assert.deepEqual(blockedPrefs, [], '被拦截时不得调用 setPreferred')
+      }
+
+      // 非空 Markdown 正文调用 applyEmptyFormatChange 必须被守卫拦截，不得改字段也不得改偏好
+      {
+        const mdDoc = { contentFormat: 'markdown', content: '', text: '# 真实正文' }
+        const blockedPrefs = []
+        const changed = richHelpers.applyEmptyFormatChange(mdDoc, 'plate', (fmt) => blockedPrefs.push(fmt))
+        assert.equal(changed, false, '非空 Markdown 正文切格式必须被守卫拦截并返回 false')
+        assert.equal(mdDoc.contentFormat, 'markdown', '被拦截时不得修改 contentFormat')
+        assert.equal(mdDoc.content, '', '被拦截时不得改写 content')
+        assert.equal(mdDoc.text, '# 真实正文', '被拦截时不得清空 text')
+        assert.deepEqual(blockedPrefs, [], '被拦截时不得调用 setPreferred')
+      }
+    }
+
+    // 3) 三处撰写页都必须接入空正文发布拦截与空格式切换清理，PlateEditor 不回传纯零宽空格
+    for (const page of ['manage-posts', 'manage-notes', 'manage-pages']) {
+      const source = readFileSync(new URL(`src/views/${page}/write.tsx`, admin), 'utf8')
+      assert.ok(source.includes('emptyPlatePublishError('), `${page} 必须拦截空 Plate 正文发布`)
+      assert.ok(source.includes('applyEmptyFormatChange('), `${page} 切换格式必须走 applyEmptyFormatChange 清理空残留`)
+    }
+    const plateEditorSrc = readFileSync(new URL('src/components/editor/plate/PlateEditor.tsx', admin), 'utf8')
+    assert.ok(plateEditorSrc.includes('hasMarkdownContent('), 'PlateEditor 回传 textChange 时必须过滤纯零宽空格')
   }
 }
 

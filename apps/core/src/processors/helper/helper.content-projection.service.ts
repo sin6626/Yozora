@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common'
 
 import { ContentFormat } from '~/shared/types/content-format.type'
 import {
+  createEmptyPlateEnvelopeJson,
   isPlateEnvelope,
   projectPlateContent,
 } from '~/utils/plate-content.util'
@@ -14,17 +15,31 @@ type ContentDocument = {
 
 @Injectable()
 export class ContentProjectionService {
-  // Autosave runs mid-edit (a new link starts as "https://"), so a Plate draft keeps
-  // any well-formed envelope with its last good text; publish re-checks.
+  // Autosave runs mid-edit (a new link starts as "https://") or before the body is typed,
+  // so a Plate draft normalizes an empty body on create/format-switch and keeps any
+  // well-formed envelope with its last good text; publish re-checks strictly.
   populateDraftText<T extends ContentDocument>(
     doc: T,
     existing?: ContentDocument,
   ): boolean {
+    const format =
+      doc.contentFormat ?? existing?.contentFormat ?? ContentFormat.Markdown
+    const formatChanged =
+      existing !== undefined &&
+      doc.contentFormat !== undefined &&
+      doc.contentFormat !== (existing.contentFormat ?? ContentFormat.Markdown)
+    if (
+      format === ContentFormat.Plate &&
+      (doc.content == null || doc.content === '') &&
+      (!existing?.content || formatChanged)
+    ) {
+      doc.content = createEmptyPlateEnvelopeJson()
+      doc.text = ''
+      return true
+    }
     try {
       return this.projectText(doc, existing)
     } catch (error) {
-      const format =
-        doc.contentFormat ?? existing?.contentFormat ?? ContentFormat.Markdown
       if (format !== ContentFormat.Plate || !isPlateEnvelope(doc.content)) {
         throw error
       }
@@ -84,7 +99,11 @@ export class ContentProjectionService {
       )
     }
     const content =
-      doc.content ?? (formatChanged ? undefined : existing?.content)
+      doc.content === undefined
+        ? formatChanged
+          ? undefined
+          : existing?.content
+        : doc.content
     if (!content) {
       throw new BadRequestException(
         `content is required when contentFormat is ${format}`,

@@ -1,3 +1,59 @@
+import { createEmptyDocument, createEnvelope } from '@suzuri/editor/schema'
+import type { ContentFormat } from '~/shared/types/base'
+import { isRichFormat } from '~/shared/types/base'
+
+const INVISIBLE_EMPTY_RE = /[\u200B\uFEFF]/g
+
+export const EMPTY_RICH_CONTENT_ERROR = '正文不能为空'
+
+let cachedEmptyPlateContent: string | null = null
+
+export function hasMarkdownContent(text?: string | null): boolean {
+  if (!text) return false
+  return text.replace(INVISIBLE_EMPTY_RE, '').trim().length > 0
+}
+
+export function createEmptyPlateContent(): string {
+  if (!cachedEmptyPlateContent) {
+    cachedEmptyPlateContent = JSON.stringify(
+      createEnvelope(createEmptyDocument()),
+    )
+  }
+  return cachedEmptyPlateContent
+}
+
+export function emptyPlatePublishError(
+  contentFormat: string | undefined,
+  content: unknown,
+): string | null {
+  if (contentFormat !== 'plate') return null
+  return hasRichContent(content) ? null : EMPTY_RICH_CONTENT_ERROR
+}
+
+export function applyEmptyFormatChange(
+  target: {
+    contentFormat: ContentFormat
+    content: string
+    text: string
+  },
+  nextFormat: ContentFormat,
+  setPreferred?: (format: ContentFormat) => void,
+): boolean {
+  const hasCurrentBody = isRichFormat(target.contentFormat)
+    ? hasRichContent(target.content)
+    : hasMarkdownContent(target.text)
+  if (hasCurrentBody) return false
+  target.contentFormat = nextFormat
+  if (!hasMarkdownContent(target.text)) {
+    target.text = ''
+  }
+  if (nextFormat === 'markdown' || !hasRichContent(target.content)) {
+    target.content = ''
+  }
+  setPreferred?.(nextFormat)
+  return true
+}
+
 function hasNodeContent(node: unknown): boolean {
   if (typeof node !== 'object' || node === null || !('type' in node)) {
     return true
@@ -23,7 +79,9 @@ function hasNodeContent(node: unknown): boolean {
 // Plate (Suzuri envelope): empty paragraphs are not content; any other element (image, table, …) or text is.
 function hasPlateNodeContent(node: unknown): boolean {
   if (typeof node !== 'object' || node === null) return false
-  if ('text' in node) return typeof node.text === 'string' && node.text.trim().length > 0
+  if ('text' in node) {
+    return typeof node.text === 'string' && hasMarkdownContent(node.text)
+  }
   if (!('children' in node) || !Array.isArray(node.children)) return true
   if ('type' in node && node.type !== 'paragraph') return true
   return node.children.some(hasPlateNodeContent)

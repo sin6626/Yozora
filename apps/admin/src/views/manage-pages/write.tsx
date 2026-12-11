@@ -46,6 +46,10 @@ import { useLayout } from '~/layouts/content'
 import { DraftRefType } from '~/models/draft'
 import { RouteName } from '~/router/name'
 import { UIStore } from '~/stores/ui'
+import {
+  applyEmptyFormatChange,
+  emptyPlatePublishError,
+} from '~/utils/rich-content'
 
 type PageReactiveType = WriteBaseType & {
   subtitle: string
@@ -184,6 +188,14 @@ const PageWriteView = defineComponent(() => {
         toast.error('路径为空')
         return null
       }
+      const emptyBodyError = emptyPlatePublishError(
+        data.contentFormat,
+        data.content,
+      )
+      if (emptyBodyError) {
+        toast.error(emptyBodyError)
+        return null
+      }
       return {
         ...toRaw(data),
         title: data.title.trim(),
@@ -284,8 +296,7 @@ const PageWriteView = defineComponent(() => {
         }}
         contentFormat={data.contentFormat}
         onContentFormatChange={(v) => {
-          data.contentFormat = v
-          setPreferredContentFormat(v)
+          applyEmptyFormatChange(data, v, setPreferredContentFormat)
         }}
         richContent={data.content ? JSON.parse(data.content) : undefined}
         onRichContentChange={(v) => {

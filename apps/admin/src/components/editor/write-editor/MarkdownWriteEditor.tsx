@@ -7,6 +7,7 @@ import { useEditorStore } from '../codemirror/editor-store'
 import { ImageDropZone } from '../codemirror/ImageDropZone'
 import { editorBaseProps } from '../universal/props'
 import { useEditorConfig } from '../universal/use-editor-setting'
+import { hasMarkdownContent } from '~/utils/rich-content'
 import { WriteEditorBase } from './WriteEditorBase'
 
 export const MarkdownWriteEditor = defineComponent({
@@ -50,7 +51,7 @@ export const MarkdownWriteEditor = defineComponent({
     const { general } = useEditorConfig()
     const titleInputRef = ref<{ focus: () => void }>()
 
-    const hasContent = computed(() => !!props.text)
+    const hasContent = computed(() => hasMarkdownContent(props.text))
 
     expose({
       setValue: (value: string) => {

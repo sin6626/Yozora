@@ -3,7 +3,12 @@ import type { DraftModel, DraftRefType, TypeSpecificData } from '~/models/draft'
 
 import { draftsApi } from '~/api'
 import { isRichFormat } from '~/shared/types/base'
-import { hasRichContent, richContentForComparison } from '~/utils/rich-content'
+import {
+  createEmptyPlateContent,
+  hasMarkdownContent,
+  hasRichContent,
+  richContentForComparison,
+} from '~/utils/rich-content'
 
 export interface DraftData {
   title: string
@@ -46,9 +51,16 @@ export const useServerDraft = (
   const isSaving = ref(false)
   const lastSavedTime = ref<Date | null>(null)
   const memoPreviousData = ref<string | null>(null)
+  let lastFailedSnapshot: string | null = null
+  let stateEpoch = 0
   let pendingSave: Promise<void> | null = null
   let disposed = false
   let autoSaveTimer: ReturnType<typeof setInterval> | null = null
+
+  const resetFailureGuard = () => {
+    lastFailedSnapshot = null
+    stateEpoch += 1
+  }
 
   const getSnapshot = (data: DraftData) =>
     JSON.stringify({
@@ -66,9 +78,9 @@ export const useServerDraft = (
     !!data.title.trim() ||
     (isRichFormat(data.contentFormat)
       ? hasRichContent(data.content)
-      : !!data.text.trim())
+      : hasMarkdownContent(data.text))
 
-  const doSave = (): Promise<void> => {
+  const doSave = (saveOptions?: { force?: boolean }): Promise<void> => {
     if (disposed || pendingSave) return pendingSave ?? Promise.resolve()
     const data: DraftData = JSON.parse(JSON.stringify(getData()))
     // Legacy Lexical documents are read-only; never autosave or write them back.
@@ -81,12 +93,29 @@ export const useServerDraft = (
       onTitleFallback?.(data.title)
     }
     const snapshot = getSnapshot(data)
+    if (
+      !saveOptions?.force &&
+      lastFailedSnapshot !== null &&
+      snapshot === lastFailedSnapshot
+    ) {
+      return Promise.resolve()
+    }
+    if (saveOptions?.force) {
+      lastFailedSnapshot = null
+    }
+    const attemptEpoch = stateEpoch
     isSaving.value = true
     pendingSave = (async () => {
       try {
         const payload = {
           ...data,
           title: data.title.trim(),
+          content:
+            data.contentFormat === 'plate'
+              ? data.content || createEmptyPlateContent()
+              : isRichFormat(data.contentFormat)
+                ? data.content
+                : undefined,
           images: data.images?.filter((img) => img != null && img.src),
         }
         let response: DraftModel
@@ -102,10 +131,17 @@ export const useServerDraft = (
           if (!disposed) onDraftCreated?.(response.id)
         }
         memoPreviousData.value = snapshot
+        resetFailureGuard()
         lastSavedVersion.value = response.version
         lastSavedTime.value = new Date()
       } catch (error) {
         console.error('[Draft] Save failed:', error)
+        if (
+          attemptEpoch === stateEpoch &&
+          getSnapshot(JSON.parse(JSON.stringify(getData()))) === snapshot
+        ) {
+          lastFailedSnapshot = snapshot
+        }
       }
     })().finally(() => {
       isSaving.value = false
@@ -131,6 +167,7 @@ export const useServerDraft = (
           meta: draft.meta,
           typeSpecificData: draft.typeSpecificData || {},
         })
+        resetFailureGuard()
         // 更新关联的已发布内容 ID
         if (draft.refId) {
           currentRefId.value = draft.refId
@@ -162,6 +199,7 @@ export const useServerDraft = (
           meta: draft.meta,
           typeSpecificData: draft.typeSpecificData || {},
         })
+        resetFailureGuard()
       }
       return draft
     } catch {
@@ -209,6 +247,7 @@ export const useServerDraft = (
       lastSavedVersion.value = 0
       lastSavedTime.value = null
       memoPreviousData.value = null
+      resetFailureGuard()
     } catch (error) {
       console.error('[Draft] Delete failed:', error)
     }
@@ -235,12 +274,13 @@ export const useServerDraft = (
 
   const saveImmediately = async () => {
     while (pendingSave) await pendingSave
-    await doSave()
+    await doSave({ force: true })
   }
 
   // 更新记忆数据（用于初始化后同步）
   const syncMemory = () => {
     memoPreviousData.value = getSnapshot(getData())
+    resetFailureGuard()
   }
 
   // 检查当前数据是否与已保存的草稿一致
@@ -267,7 +307,7 @@ export const useServerDraft = (
     lastSavedVersion: computed(() => lastSavedVersion.value),
     hasUnsavedChanges: computed(() => !checkIsSynced()),
 
-    saveDraft: doSave,
+    saveDraft: () => doSave(),
     saveImmediately,
     loadDraftById,
     loadDraftByRef,

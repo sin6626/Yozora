@@ -8,7 +8,9 @@ export function plateMarkdown(content?: string): string {
   if (!content) return ''
   try {
     const result = toMarkdown(content)
-    return result.ok ? result.markdown.trim() : ''
+    if (!result.ok) return ''
+    const trimmed = result.markdown.trim()
+    return trimmed.replace(/[\u200B\uFEFF]/g, '').trim().length > 0 ? trimmed : ''
   } catch {
     return ''
   }

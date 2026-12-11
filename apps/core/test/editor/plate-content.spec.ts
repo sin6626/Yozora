@@ -421,6 +421,105 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
         BadRequestException,
       )
     })
+
+    it('normalizes empty content for a new plate draft to a valid empty envelope with empty text', () => {
+      for (const emptyContent of ['', undefined, null as any]) {
+        const doc: {
+          title: string
+          contentFormat: ContentFormat
+          content?: string
+          text?: string
+        } = {
+          title: '随便写写',
+          contentFormat: ContentFormat.Plate,
+          content: emptyContent,
+          text: '',
+        }
+        expect(service.populateDraftText(doc)).toBe(true)
+        expect(typeof doc.content).toBe('string')
+        expect(
+          validateDocument(doc.content, { requireEnvelope: true }).ok,
+        ).toBe(true)
+        expect(doc.text).toBe('')
+      }
+    })
+
+    it('normalizes empty content when switching an existing markdown draft to plate (even if stale content exists)', () => {
+      for (const existing of [
+        { contentFormat: ContentFormat.Markdown, text: 'md' },
+        {
+          contentFormat: ContentFormat.Markdown,
+          text: 'md',
+          content: 'stale-non-plate-residue',
+        },
+      ]) {
+        for (const emptyContent of ['', undefined, null as any]) {
+          const doc: {
+            contentFormat: ContentFormat
+            content?: string
+            text?: string
+          } = {
+            contentFormat: ContentFormat.Plate,
+            content: emptyContent,
+          }
+          expect(service.populateDraftText(doc, existing)).toBe(true)
+          expect(
+            validateDocument(doc.content, { requireEnvelope: true }).ok,
+          ).toBe(true)
+          expect(doc.text).toBe('')
+        }
+      }
+    })
+
+    it('preserves existing content when updating only title on an existing plate draft', () => {
+      const storedContent = envelopeOf([paragraph({ text: 'kept body' })])
+      const existing = {
+        contentFormat: ContentFormat.Plate,
+        content: storedContent,
+        text: 'kept body',
+      }
+      const patch: { title: string; content?: string; text?: string } = {
+        title: 'Renamed draft',
+      }
+      expect(service.populateDraftText(patch as any, existing)).toBe(false)
+      expect(patch.content).toBeUndefined()
+      expect(patch.text).toBeUndefined()
+    })
+
+    it('still rejects explicit empty string or null content on an existing plate draft so clients cannot wipe body', () => {
+      const existing = {
+        contentFormat: ContentFormat.Plate,
+        content: envelopeOf([paragraph({ text: 'must keep' })]),
+        text: 'must keep',
+      }
+      for (const badContent of ['', null as any]) {
+        const doc = {
+          contentFormat: ContentFormat.Plate,
+          content: badContent,
+        }
+        expect(() => service.populateDraftText(doc as any, existing)).toThrow(
+          'content is required when contentFormat is plate',
+        )
+      }
+    })
+
+    it('projects an empty plate envelope to empty string without zero-width space residue', () => {
+      const emptyEnvelope = envelopeOf([paragraph({ text: '' })])
+      const projected = projectPlateContent(emptyEnvelope)
+      expect(projected.text).toBe('')
+    })
+
+    it('still rejects empty plate content on publish/update via populateText', () => {
+      for (const emptyContent of ['', undefined]) {
+        expect(() =>
+          service.populateText({
+            contentFormat: ContentFormat.Plate,
+            content: emptyContent,
+            text: '',
+          }),
+        ).toThrow('content is required when contentFormat is plate')
+      }
+    })
   })
 
   describe('media references', () => {

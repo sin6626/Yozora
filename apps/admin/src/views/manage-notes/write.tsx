@@ -56,6 +56,11 @@ import type { Coordinate, NoteModel } from '~/models/note'
 import type { ContentFormat, WriteBaseType } from '~/shared/types/base'
 import { isRichFormat, publishFormatError } from '~/shared/types/base'
 import { UIStore } from '~/stores/ui'
+import {
+  applyEmptyFormatChange,
+  emptyPlatePublishError,
+  hasMarkdownContent,
+} from '~/utils/rich-content'
 import { getDayOfYear } from '~/utils/time'
 
 type NoteReactiveType = {
@@ -268,6 +273,14 @@ const NoteWriteView = defineComponent(() => {
       toast.error('标题为空')
       return
     }
+    const emptyBodyError = emptyPlatePublishError(
+      data.contentFormat,
+      data.content,
+    )
+    if (emptyBodyError) {
+      toast.error(emptyBodyError)
+      return
+    }
 
     const parseDataToPayload = () => {
       return {
@@ -388,8 +401,7 @@ const NoteWriteView = defineComponent(() => {
         }}
         contentFormat={data.contentFormat}
         onContentFormatChange={(v) => {
-          data.contentFormat = v
-          setPreferredContentFormat(v)
+          applyEmptyFormatChange(data, v, setPreferredContentFormat)
         }}
         richContent={data.content ? JSON.parse(data.content) : undefined}
         onRichContentChange={(v) => {
@@ -400,7 +412,9 @@ const NoteWriteView = defineComponent(() => {
         subtitleSlot={() => (
           <div class="flex items-center gap-2 text-sm text-neutral-500">
             <span>{`${WEB_URL}${buildNotePublicPath({ ...data, nid: nid.value })}`}</span>
-            {data.text.length > 0 && <AiHelperButton reactiveData={data} />}
+            {hasMarkdownContent(data.text) && (
+              <AiHelperButton reactiveData={data} />
+            )}
           </div>
         )}
       />

@@ -22,6 +22,7 @@ import { defineComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { PlateInitialValue } from './initial-value'
 
 import { prepareInitialValue } from './initial-value'
+import { hasMarkdownContent } from '~/utils/rich-content'
 
 import '@fontsource-variable/noto-serif-sc'
 import './plate-editor.css'
@@ -128,7 +129,10 @@ export const PlateEditor = defineComponent({
             if (unmounting) return
             emit('change', envelope)
             const markdown = toMarkdown(envelope)
-            if (markdown.ok) emit('textChange', markdown.markdown.trim())
+            if (markdown.ok) {
+              const projected = markdown.markdown.trim()
+              emit('textChange', hasMarkdownContent(projected) ? projected : '')
+            }
           },
         }),
       )

@@ -50,6 +50,11 @@ import { useLayout } from '~/layouts/content'
 import { DraftRefType } from '~/models/draft'
 import { CategoryStore } from '~/stores/category'
 import { UIStore } from '~/stores/ui'
+import {
+  applyEmptyFormatChange,
+  emptyPlatePublishError,
+  hasMarkdownContent,
+} from '~/utils/rich-content'
 
 import { useMemoPostList } from './hooks/use-memo-post-list'
 
@@ -244,6 +249,14 @@ const PostWriteView = defineComponent(() => {
       toast.error('请选择分类')
       return
     }
+    const emptyBodyError = emptyPlatePublishError(
+      data.contentFormat,
+      data.content,
+    )
+    if (emptyBodyError) {
+      toast.error(emptyBodyError)
+      return
+    }
 
     const payload = {
       ...data,
@@ -354,8 +367,7 @@ const PostWriteView = defineComponent(() => {
         }}
         contentFormat={data.contentFormat}
         onContentFormatChange={(v) => {
-          data.contentFormat = v
-          setPreferredContentFormat(v)
+          applyEmptyFormatChange(data, v, setPreferredContentFormat)
         }}
         richContent={data.content ? JSON.parse(data.content) : undefined}
         onRichContentChange={(v) => {
@@ -372,7 +384,7 @@ const PostWriteView = defineComponent(() => {
             }}
             placeholder="slug"
           >
-            {(!data.title || !data.slug) && data.text.length > 0 && (
+            {(!data.title || !data.slug) && hasMarkdownContent(data.text) && (
               <AiHelperButton reactiveData={data} />
             )}
           </SlugInput>

@@ -1,5 +1,7 @@
 import {
   collectMedia,
+  createEmptyDocument,
+  createEnvelope,
   isSuzuriEnvelope,
   toMarkdown,
   validateDocument,
@@ -18,6 +20,23 @@ type PlateNode = Record<string, unknown>
 
 const SPOILER_MASK = '■■■'
 const EMPTY_PARAGRAPH: PlateNode = { type: 'paragraph', children: [{ text: '' }] }
+const INVISIBLE_EMPTY_RE = /[\u200B\uFEFF]/g
+
+let cachedEmptyPlateEnvelopeJson: string | null = null
+
+export function createEmptyPlateEnvelopeJson(): string {
+  if (!cachedEmptyPlateEnvelopeJson) {
+    cachedEmptyPlateEnvelopeJson = JSON.stringify(
+      createEnvelope(createEmptyDocument()),
+    )
+  }
+  return cachedEmptyPlateEnvelopeJson
+}
+
+function normalizeProjectedMarkdown(raw: string): string {
+  const trimmed = raw.trim()
+  return trimmed.replace(INVISIBLE_EMPTY_RE, '').trim().length > 0 ? trimmed : ''
+}
 
 function parseEnvelope(content: string): {
   envelope: SuzuriEnvelope
@@ -465,7 +484,7 @@ export function sanitizePlatePublicText(
       if (!needsReproject) return text
       const sanitized = sanitizeEnvelopeForPublicText(checked.envelope)
       const projected = toMarkdown(sanitized)
-      return projected.ok ? projected.markdown.trim() : ''
+      return projected.ok ? normalizeProjectedMarkdown(projected.markdown) : ''
     } catch {
       // Fail closed when Plate content is corrupt/unparseable so untrusted legacy text cannot leak.
       return ''
@@ -673,7 +692,7 @@ export function projectPlateContent(content: string): {
   }
   return {
     content: restamped ? JSON.stringify(envelope) : content,
-    text: markdown.markdown.trim(),
+    text: normalizeProjectedMarkdown(markdown.markdown),
   }
 }
 
