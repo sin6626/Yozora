@@ -20,7 +20,7 @@
   color: var(--foreground);
 }
 
-.suzuri-callout {
+.debug-suzuri .suzuri-callout {
   --tone: var(--primary);
   margin-block: var(--space-4);
   padding: var(--space-3) var(--space-4);
@@ -28,9 +28,9 @@
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--tone) 7%, transparent);
 }
-.suzuri-callout[data-variant="tip"] { --tone: var(--success); }
-.suzuri-callout[data-variant="warning"] { --tone: var(--moonlight); }
-.suzuri-callout[data-variant="caution"] { --tone: var(--danger); }
+.debug-suzuri .suzuri-callout[data-variant="tip"] { --tone: var(--success); }
+.debug-suzuri .suzuri-callout[data-variant="warning"] { --tone: var(--moonlight); }
+.debug-suzuri .suzuri-callout[data-variant="caution"] { --tone: var(--danger); }
 
 .suzuri-live {
   position: relative;

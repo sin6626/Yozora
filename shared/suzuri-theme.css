@@ -4,14 +4,6 @@
    or skin Suzuri with Yozora brand hues. Native Suzuri already tracks both
    .dark (Admin) and [data-theme='dark'] (Web). */
 
-.suzuri-root .suzuri-callout-body > :first-child {
-  margin-top: 0;
-}
-
-.suzuri-root .suzuri-callout-body > :last-child {
-  margin-bottom: 0;
-}
-
 /* 手记：前后台同一串字体。思源宋体由两边各自加载（后台的字体包叫 Noto Serif SC Variable，
    前台 next/font 叫 Noto Serif SC），加粗按中文排版习惯用黑体。
    !important：后台的 PostCSS 会把 Suzuri 的 @layer 展开成更高优先级的选择器。 */
