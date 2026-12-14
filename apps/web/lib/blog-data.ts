@@ -358,10 +358,58 @@ export async function getMatchedNotes(match: NoteMatch, page: number, lang: Cont
 // 之后这篇和普通手记走同一条路渲染：标题、心情、目录、评论、相邻手记都有，刷新也不用再输。
 export const noteUnlockCookie = (nid: number) => `note-unlock-${nid}`;
 
-// 正文译文由页面另取；lang 只把心情、天气、话题和相邻手记的标题换成译文。
-export async function getNote(nid: number, lang: ContentLang = "zh") {
+const strictIsoTimestamp = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?(Z|([+-])(\d{2}):(\d{2}))$/;
+
+// 严格校验 ISO 8601 时间戳与日历日期真实存在，拒绝 JS Date.parse 对 2025-02-30 等非法日期的静默滚月，
+// 并使用 setUTCFullYear 保留公元 0..99 原始年份（避免 Date.UTC 将 0..99 静默映射为 1900..1999）。
+function parseStrictIsoTimestamp(raw: string): number | null {
+  const match = strictIsoTimestamp.exec(raw);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const ms = match[7] ? Number(match[7].padEnd(3, "0")) : 0;
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+    return null;
+  }
+  let offsetMinutes = 0;
+  if (match[8] !== "Z") {
+    const offHour = Number(match[10]);
+    const offMin = Number(match[11]);
+    if (offHour > 23 || offMin > 59) return null;
+    offsetMinutes = (match[9] === "+" ? 1 : -1) * (offHour * 60 + offMin);
+  }
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  date.setUTCHours(hour, minute, second, ms);
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return date.getTime() - offsetMinutes * 60_000;
+}
+
+function hasUnpublishedPublicAt(note: object): boolean {
+  const value = (note as { publicAt?: string | Date | null }).publicAt;
+  if (value === undefined || value === null || value === "") return false;
+  if (value instanceof Date) {
+    const ts = value.getTime();
+    return !Number.isFinite(ts) || ts > Date.now();
+  }
+  if (typeof value !== "string") return true;
+  const ts = parseStrictIsoTimestamp(value);
+  // 任何不合规/滚月字符串或尚未到期的定时发布时间，按安全侧一律视为未公开。
+  return ts === null || ts > Date.now();
+}
+
+async function loadNote(nid: number, lang: ContentLang, password?: string, options?: { requirePublicAtPassed?: boolean }) {
   const names = await localizedNames(lang);
-  const password = (await cookies()).get(noteUnlockCookie(nid))?.value;
   let result;
   try {
     result = await coreNote(nid, password);
@@ -372,6 +420,9 @@ export async function getNote(nid: number, lang: ContentLang = "zh") {
   }
   if (!result) return null;
   const { data: note, prev, next } = result;
+  if (options?.requirePublicAtPassed && (isLocked(note) || (note as { isPublished?: boolean }).isPublished === false || hasUnpublishedPublicAt(note))) {
+    return null;
+  }
   // Mix Space 的 prev 是更新的一篇，next 是更早的一篇。
   const link = (item?: { id?: string; nid?: number; title?: string }) =>
     item?.nid && item.title ? { nid: item.nid, title: (item.id && names?.titles[item.id]) || item.title, locked: isLocked(item) } : null;
@@ -394,6 +445,17 @@ export async function getNote(nid: number, lang: ContentLang = "zh") {
     newer: link(prev),
     older: link(next),
   };
+}
+
+// 严格匿名的公开手记读取（绝不读取访客解锁 Cookie，且拒绝未来定时 publicAt 手记），供 /api/og 等公共分享出口使用。
+export async function getPublicNote(nid: number, lang: ContentLang = "zh") {
+  return loadNote(nid, lang, undefined, { requirePublicAtPassed: true });
+}
+
+// 正文译文由页面另取；lang 只把心情、天气、话题和相邻手记的标题换成译文。
+export async function getNote(nid: number, lang: ContentLang = "zh") {
+  const password = (await cookies()).get(noteUnlockCookie(nid))?.value;
+  return loadNote(nid, lang, password);
 }
 
 // lang：外文页面用后台“AI i18n”翻好的作品名和介绍（Core GET /ai/i18n/:lang 的 projects），没有的保持中文并标出原文语言。

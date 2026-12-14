@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 
 // 检查灰度时不让搜索引擎收录的开关（apps/web/lib/indexing.ts，docs/deploy-beta.md）：SITE_NOINDEX=1 时 robots.txt 整站禁止、不给站点地图；
-// 没设时照常放行、只挡 /api/ 和 /debug。用法：node scripts/verify-indexing.mjs（pnpm verify）
+// 没设时照常放行、放行分享图 /api/og，仍挡其余 /api/ 和 /debug。用法：node scripts/verify-indexing.mjs（pnpm verify）
 const require = createRequire(new URL('../apps/web/package.json', import.meta.url))
 const ts = require('typescript')
 const source = readFileSync(new URL('../apps/web/lib/indexing.ts', import.meta.url), 'utf8')
@@ -21,10 +21,14 @@ assert.deepEqual(plain(hidden.robotsFor('https://beta.example.com')), { rules: {
 
 const open = load({})
 assert.equal(open.hiddenFromSearch(), false)
-assert.deepEqual(plain(open.robotsFor('https://example.com')), { rules: { userAgent: '*', allow: '/', disallow: ['/api/', '/debug'] }, sitemap: 'https://example.com/sitemap.xml' }, '正式上线时照常放行')
+assert.deepEqual(
+  plain(open.robotsFor('https://example.com')),
+  { rules: { userAgent: '*', allow: ['/', '/api/og'], disallow: ['/api/', '/debug'] }, sitemap: 'https://example.com/sitemap.xml' },
+  '正式上线时放行全站与 /api/og，仍禁止其余 /api/ 与 /debug',
+)
 assert.equal(load({ SITE_NOINDEX: 'true' }).hiddenFromSearch(), false, '只认 1，免得写错时悄悄挡住正式站')
 
-console.log('PASS 灰度不收录开关：SITE_NOINDEX=1 时 robots 整站禁止，没设时照常')
+console.log('PASS 灰度不收录开关：SITE_NOINDEX=1 时 robots 整站禁止，正式站放行 /api/og 且仍挡其余 /api/ 和 /debug')
 
 const beta = load({ SITE_NOINDEX: '1', BETA_SHARE_URLS: 'https://beta.example.com/ https://beta.example.com/notes/10' })
 assert.equal(beta.betaShareUrls()[0].origin, 'https://beta.example.com')

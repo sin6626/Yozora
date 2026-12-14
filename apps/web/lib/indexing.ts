@@ -23,5 +23,5 @@ export function robotsFor(siteUrl: string, hidden = hiddenFromSearch()): Metadat
   ] };
   return hidden
     ? { rules: { userAgent: "*", disallow: "/" } }
-    : { rules: { userAgent: "*", allow: "/", disallow: ["/api/", "/debug"] }, sitemap: `${siteUrl}/sitemap.xml` };
+    : { rules: { userAgent: "*", allow: ["/", "/api/og"], disallow: ["/api/", "/debug"] }, sitemap: `${siteUrl}/sitemap.xml` };
 }
