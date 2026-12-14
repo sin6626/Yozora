@@ -1066,6 +1066,131 @@ assert.equal(formatChangeNotice({ contentFormat: 'plate' }, { contentFormat: 'pl
     }
     const plateEditorSrc = readFileSync(new URL('src/components/editor/plate/PlateEditor.tsx', admin), 'utf8')
     assert.ok(plateEditorSrc.includes('hasMarkdownContent('), 'PlateEditor 回传 textChange 时必须过滤纯零宽空格')
+    assert.ok(plateEditorSrc.includes('resolveSuzuriPlaceholders('), 'PlateEditor 必须通过 resolveSuzuriPlaceholders 统一注入中文占位文案')
+    assert.ok(plateEditorSrc.includes('props.placeholders'), 'PlateEditor 必须透传并监听 placeholders')
+
+    const renderedSuzuriElements = []
+    let mountedPlateHook = null
+    const {
+      DEFAULT_SUZURI_PLACEHOLDERS,
+      PlateEditor,
+      resolveSuzuriPlaceholders,
+    } = loadTsx('components/editor/plate/PlateEditor.tsx', {
+      '@suzuri/editor/react': { SuzuriEditor },
+      '@suzuri/editor/schema': schema,
+      react: adminRequire('react'),
+      'react-dom/client': {
+        createRoot: () => ({
+          render(el) {
+            renderedSuzuriElements.push(el)
+          },
+          unmount() {},
+        }),
+      },
+      vue: {
+        ...vue,
+        onMounted: (fn) => {
+          mountedPlateHook = fn
+        },
+        onBeforeUnmount: () => {},
+      },
+      './initial-value': { prepareInitialValue },
+      '~/utils/rich-content': richHelpers,
+      '@fontsource-variable/noto-serif-sc': {},
+      './plate-editor.css': {},
+    })
+    const defaultPh = resolveSuzuriPlaceholders()
+    assert.equal(defaultPh.paragraph, '输入 / 打开命令菜单…')
+    assert.equal(defaultPh.caption, '添加图片说明…')
+    assert.equal(typeof defaultPh.heading, 'function')
+    for (let level = 1; level <= 6; level++) {
+      assert.equal(defaultPh.heading(level), `标题 ${level}`)
+    }
+    const fromSinglePh = resolveSuzuriPlaceholders('自定义输入提示…')
+    assert.equal(fromSinglePh.paragraph, '自定义输入提示…', '显式 placeholder 应作用于空段落')
+    assert.equal(fromSinglePh.caption, DEFAULT_SUZURI_PLACEHOLDERS.caption)
+    const customPh = resolveSuzuriPlaceholders('旧提示', { paragraph: '段提示', heading: '章节标题', caption: '写图注' })
+    assert.deepEqual({ ...customPh }, { paragraph: '段提示', heading: '章节标题', caption: '写图注' })
+    const imageWithCaptionHtml = renderToString(
+      createElement(SuzuriEditor, {
+        initialValue: schema.createEnvelope({
+          children: [{ type: 'image', url: 'https://img.example/a.png', children: [{ text: '' }] }],
+        }),
+        placeholder: defaultPh.paragraph,
+        placeholders: defaultPh,
+      }),
+    )
+    assert.ok(imageWithCaptionHtml.includes('添加图片说明…'), 'SuzuriEditor 渲染图注时应使用中文 placeholder')
+    assert.equal(imageWithCaptionHtml.includes('Write a caption...'), false, 'SuzuriEditor 不应残留英文默认图注占位')
+
+    // 4) PlateWriteEditor -> PlateEditor -> SuzuriEditor 透传链路：不得硬编码 placeholder 覆盖自定义 placeholders.paragraph（空文档与非空文档均一致生效）
+    const { PlateWriteEditor } = loadTsx('components/editor/write-editor/PlateWriteEditor.tsx', {
+      vue,
+      '~/hooks/use-save-confirm': { useSaveConfirm: () => {} },
+      '~/utils/rich-content': richHelpers,
+      '../plate/PlateEditor': { PlateEditor },
+      '../plate/uploads': {
+        usePlateUploads: () => ({
+          pending: vue.ref(0),
+          uploadImage: async () => ({ url: '' }),
+          uploadLivePhoto: async () => ({ url: '' }),
+          downloadLivePhoto: () => {},
+          uploadVideo: async () => ({ url: '' }),
+          uploadAudio: async () => ({ url: '' }),
+          resolveLinkCard: async () => null,
+          saveExcalidraw: async () => {},
+          cancel: () => {},
+        }),
+      },
+      './WriteEditorBase': { WriteEditorBase: stubComp('WriteEditorBase') },
+    })
+    const renderPlateWriteToSuzuri = (extraProps = {}) => {
+      renderedSuzuriElements.length = 0
+      mountedPlateHook = null
+      const renderWrite = PlateWriteEditor.setup(
+        {
+          loading: false,
+          title: '',
+          onTitleChange: () => {},
+          contentFormat: 'plate',
+          variant: 'note',
+          ...extraProps,
+        },
+        { slots: {}, attrs: {}, emit: () => {}, expose: () => {} },
+      )
+      const baseVNode = renderWrite()
+      const rawChildren = typeof baseVNode.children?.default === 'function' ? baseVNode.children.default() : baseVNode.children
+      const plateVNode = Array.isArray(rawChildren) ? rawChildren[0] : rawChildren
+      assert.equal(plateVNode?.type, PlateEditor, 'PlateWriteEditor 必须把 PlateEditor 放进 WriteEditorBase 默认插槽')
+      const mergedPlateProps = {
+        documentKey: 'default',
+        variant: 'article',
+        surface: 'transparent',
+        stickyToolbar: false,
+        toolbarVariant: 'card',
+        ...plateVNode.props,
+      }
+      PlateEditor.setup(mergedPlateProps, { slots: {}, attrs: {}, emit: () => {}, expose: () => {} })
+      assert.equal(typeof mountedPlateHook, 'function', 'PlateEditor 应注册 onMounted 挂载 React 根节点')
+      mountedPlateHook()
+      const suzuriEl = renderedSuzuriElements.at(-1)
+      assert.ok(suzuriEl, 'PlateEditor 应向 SuzuriEditor 渲染 React 元素')
+      return { plateVNode, suzuriEl, html: renderToString(suzuriEl) }
+    }
+
+    const defaultEmpty = renderPlateWriteToSuzuri()
+    assert.equal(defaultEmpty.plateVNode.props.placeholder, undefined, 'PlateWriteEditor 不得硬编码 placeholder 覆盖 placeholders.paragraph')
+    assert.equal(defaultEmpty.suzuriEl.props.placeholder, '输入 / 打开命令菜单…', '未传 placeholders 时空文档应回退到默认中文占位')
+    assert.equal(defaultEmpty.suzuriEl.props.placeholders.paragraph, '输入 / 打开命令菜单…')
+    assert.ok(defaultEmpty.html.includes('输入 / 打开命令菜单…'), '空文档默认渲染应显示中文占位')
+    assert.equal(defaultEmpty.html.includes('Type something...'), false)
+
+    const customEmpty = renderPlateWriteToSuzuri({ placeholders: { paragraph: '记下此刻的想法…' } })
+    assert.equal(customEmpty.plateVNode.props.placeholder, undefined, '传入自定义 placeholders 时不得夹带硬编码 placeholder')
+    assert.equal(customEmpty.suzuriEl.props.placeholder, '记下此刻的想法…', '自定义 placeholders.paragraph 必须在新建空文档下生效')
+    assert.equal(customEmpty.suzuriEl.props.placeholders.paragraph, '记下此刻的想法…')
+    assert.ok(customEmpty.html.includes('记下此刻的想法…'), '空文档真实渲染 HTML 必须展示自定义 placeholders.paragraph')
+    assert.equal(customEmpty.html.includes('输入 / 打开命令菜单…'), false, '自定义 placeholders.paragraph 不得被硬编码默认文案覆盖')
   }
 }
 

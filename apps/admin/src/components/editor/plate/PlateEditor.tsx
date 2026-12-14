@@ -2,9 +2,11 @@ import type {
   SuzuriAudioUploadHandler,
   SuzuriExcalidrawEditorRenderer,
   SuzuriExcalidrawSaveHandler,
+  SuzuriHeadingLevel,
   SuzuriLinkCardResolver,
   SuzuriLivePhotoDownloadHandler,
   SuzuriLivePhotoUploadHandler,
+  SuzuriPlaceholders,
   SuzuriToolbarVariant,
   SuzuriUploadHandler,
   SuzuriVideoUploadHandler,
@@ -28,6 +30,28 @@ import '@fontsource-variable/noto-serif-sc'
 import './plate-editor.css'
 
 const LazyExcalidrawModal = lazy(() => import('./ExcalidrawModal'))
+
+const defaultHeadingPlaceholder = (level: SuzuriHeadingLevel) => `标题 ${level}`
+
+export const DEFAULT_SUZURI_PLACEHOLDERS = {
+  paragraph: '输入 / 打开命令菜单…',
+  heading: defaultHeadingPlaceholder,
+  caption: '添加图片说明…',
+} satisfies Required<SuzuriPlaceholders>
+
+export function resolveSuzuriPlaceholders(
+  placeholder?: string,
+  placeholders?: SuzuriPlaceholders,
+): SuzuriPlaceholders {
+  return {
+    paragraph:
+      placeholders?.paragraph ??
+      placeholder ??
+      DEFAULT_SUZURI_PLACEHOLDERS.paragraph,
+    heading: placeholders?.heading ?? DEFAULT_SUZURI_PLACEHOLDERS.heading,
+    caption: placeholders?.caption ?? DEFAULT_SUZURI_PLACEHOLDERS.caption,
+  }
+}
 
 const defaultExcalidrawRenderer: SuzuriExcalidrawEditorRenderer = (ctx) =>
   createElement(
@@ -60,6 +84,7 @@ export const PlateEditor = defineComponent({
     initialValue: [String, Object, Array] as PropType<SuzuriDocumentInput>,
     documentKey: { type: String, default: 'default' },
     placeholder: String,
+    placeholders: Object as PropType<SuzuriPlaceholders>,
     variant: {
       type: String as PropType<'article' | 'note'>,
       default: 'article',
@@ -105,11 +130,16 @@ export const PlateEditor = defineComponent({
         )
         return
       }
+      const resolvedPlaceholders = resolveSuzuriPlaceholders(
+        props.placeholder,
+        props.placeholders,
+      )
       root?.render(
         createElement(SuzuriEditor, {
           initialValue: initial.value,
           documentKey: props.documentKey,
-          placeholder: props.placeholder,
+          placeholder: props.placeholder ?? resolvedPlaceholders.paragraph,
+          placeholders: resolvedPlaceholders,
           font: props.variant === 'note' ? 'serif' : 'sans',
           variant: 'default',
           surface: props.surface,
@@ -145,6 +175,7 @@ export const PlateEditor = defineComponent({
         () => [
           props.documentKey,
           props.placeholder,
+          props.placeholders,
           props.variant,
           props.surface,
           props.stickyToolbar,

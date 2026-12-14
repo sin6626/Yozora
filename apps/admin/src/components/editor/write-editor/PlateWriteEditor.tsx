@@ -1,3 +1,4 @@
+import type { SuzuriPlaceholders } from '@suzuri/editor/react'
 import type { SuzuriEnvelope } from '@suzuri/editor/schema'
 import type { ContentFormat } from '~/shared/types/base'
 import type { PropType, VNode } from 'vue'
@@ -48,6 +49,7 @@ export const PlateWriteEditor = defineComponent({
       type: String as PropType<WriteEditorVariant>,
       default: 'post',
     },
+    placeholders: Object as PropType<SuzuriPlaceholders>,
   },
   setup(props) {
     const editorRef = ref<{ focus: () => void }>()
@@ -105,7 +107,7 @@ export const PlateWriteEditor = defineComponent({
           class="h-full w-full"
           documentKey={String(documentKey.value)}
           initialValue={props.richContent}
-          placeholder="输入 / 打开命令菜单…"
+          placeholders={props.placeholders}
           variant={props.variant === 'note' ? 'note' : 'article'}
           surface="transparent"
           toolbarVariant="card"
