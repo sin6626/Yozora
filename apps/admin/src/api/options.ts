@@ -80,6 +80,30 @@ export type TestNotebookConnectionResult =
       latencyMs?: number
     }
 
+export type YuujinchouConfigStatus = NotebookConfigStatus
+export type YuujinchouOptionsView = NotebookOptionsView
+export type UpdateYuujinchouOptionsPayload = UpdateNotebookOptionsPayload
+export type TestYuujinchouConnectionPayload = TestNotebookConnectionPayload
+export type YuujinchouTestErrorCode = NotebookTestErrorCode
+
+export type TestYuujinchouConnectionResult =
+  | {
+      ok: true
+      repo: string
+      ref: string
+      characterCount: number
+      publicCount: number
+      lockedCount: number
+      generatedAt: string
+      latencyMs: number
+    }
+  | {
+      ok: false
+      code: YuujinchouTestErrorCode
+      message: string
+      latencyMs?: number
+    }
+
 export const optionsApi = {
   // 获取所有配置
   getAll: () => request.get<SystemOptions>('/options'),
@@ -105,6 +129,17 @@ export const optionsApi = {
 
   testNotebookConnection: (data: TestNotebookConnectionPayload) =>
     request.post<TestNotebookConnectionResult>('/options/notebook/test', {
+      data,
+    }),
+
+  // 友人帐数据源：专属读写口，密钥只回脱敏摘要
+  getYuujinchou: () => request.get<YuujinchouOptionsView>('/options/yuujinchou'),
+
+  updateYuujinchou: (data: UpdateYuujinchouOptionsPayload) =>
+    request.patch<YuujinchouOptionsView>('/options/yuujinchou', { data }),
+
+  testYuujinchouConnection: (data: TestYuujinchouConnectionPayload) =>
+    request.post<TestYuujinchouConnectionResult>('/options/yuujinchou/test', {
       data,
     }),
 

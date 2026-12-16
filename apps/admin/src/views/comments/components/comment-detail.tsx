@@ -45,16 +45,21 @@ const getReferenceLink = (row: CommentModel) => {
   const ref = (row as any).ref
   switch (row.refType) {
     case 'posts': {
-      return `${WEB_URL}/posts/${ref.category.slug}/${ref.slug}`
+      return ref?.category?.slug && ref?.slug
+        ? `${WEB_URL}/posts/${ref.category.slug}/${ref.slug}`
+        : ''
     }
     case 'notes': {
-      return `${WEB_URL}/notes/${ref.nid}`
+      return ref?.nid !== undefined ? `${WEB_URL}/notes/${ref.nid}` : ''
     }
     case 'pages': {
-      return `${WEB_URL}/${ref.slug}`
+      return ref?.slug ? `${WEB_URL}/${ref.slug}` : ''
     }
     case 'recentlies': {
-      return `${WEB_URL}/thinking/${ref.id}`
+      return ref?.id ? `${WEB_URL}/thinking/${ref.id}` : ''
+    }
+    case 'yuujinchou': {
+      return `${WEB_URL}/yuujinchou`
     }
     default:
       return ''
@@ -109,6 +114,13 @@ export const CommentDetail = defineComponent({
     const user = computed(() => userStore.user)
 
     const link = computed(() => getReferenceLink(props.comment))
+    const referenceTitle = computed(() => {
+      if (props.comment.refType === 'yuujinchou') {
+        return '友人帐'
+      }
+      const ref = props.comment.ref
+      return ref && typeof ref === 'object' ? ref.title || '' : ''
+    })
     const isReply = computed(() => !!props.comment.parentCommentId)
     const isTrash = computed(() => props.currentTab === 2)
     const commentBody = computed(() =>
@@ -344,7 +356,7 @@ export const CommentDetail = defineComponent({
                 <CommentMarkdownRender text={commentBody.value} />
               </div>
 
-              {props.comment.ref?.title && (
+              {referenceTitle.value && (
                 <div class="flex items-center gap-2 rounded-md border border-neutral-100 bg-neutral-50 px-3 py-2 text-sm text-neutral-600 transition-colors hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800">
                   <span class="text-neutral-400">来源:</span>
                   <a
@@ -353,7 +365,7 @@ export const CommentDetail = defineComponent({
                     class="truncate font-medium hover:underline"
                     rel="noreferrer"
                   >
-                    {props.comment.ref.title}
+                    {referenceTitle.value}
                   </a>
                   <ChevronRightIcon class="ml-auto h-4 w-4 text-neutral-400" />
                 </div>

@@ -22,14 +22,16 @@ import { TabMetaPresets } from './tabs/meta-presets'
 import { TabNotebook } from './tabs/notebook'
 import { TabSystem } from './tabs/system'
 import { TabUser } from './tabs/user'
+import { TabYuujinchou } from './tabs/yuujinchou'
 
-const staticGroupKeys = ['user', 'account', 'meta-preset', 'notebook']
+const staticGroupKeys = ['user', 'account', 'meta-preset', 'notebook', 'yuujinchou']
 
 const staticGroupTitles: Record<string, string> = {
   user: '用户',
   account: '账号安全',
   'meta-preset': 'Meta 预设',
   notebook: '真的小本子',
+  yuujinchou: '友人帐',
 }
 
 const staticComponentMap: Record<string, ReturnType<typeof defineComponent>> = {
@@ -37,6 +39,7 @@ const staticComponentMap: Record<string, ReturnType<typeof defineComponent>> = {
   account: TabAccount,
   'meta-preset': TabMetaPresets,
   notebook: TabNotebook,
+  yuujinchou: TabYuujinchou,
 }
 
 export default defineComponent({

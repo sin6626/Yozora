@@ -10,6 +10,7 @@ import {
   Shield as ShieldIcon,
   Sparkles as SparklesIcon,
   User as UserIcon,
+  Users as UsersIcon,
 } from 'lucide-vue-next'
 import { NScrollbar } from 'naive-ui'
 import { computed, defineComponent } from 'vue'
@@ -47,6 +48,12 @@ const staticGroupsAfter: StaticGroup[] = [
     description: '数据源、Webhook',
     icon: 'book-open',
   },
+  {
+    key: 'yuujinchou',
+    title: '友人帐',
+    description: '数据源、Webhook',
+    icon: 'users',
+  },
 ]
 
 const iconMap: Record<string, LucideIcon> = {
@@ -57,6 +64,7 @@ const iconMap: Record<string, LucideIcon> = {
   settings: SettingsIcon,
   sparkles: SparklesIcon,
   user: UserIcon,
+  users: UsersIcon,
   'list-plus': ListPlusIcon,
   'book-open': BookOpenIcon,
   database: DatabaseIcon,
