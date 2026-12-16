@@ -5,6 +5,7 @@ import { BizException } from '~/common/exceptions/biz.exception'
 import { ArticleTypeEnum } from '~/constants/article.constant'
 import { BusinessEvents, EventScope } from '~/constants/business-event.constant'
 import {
+  CollectionRefTypes,
   NOTE_COLLECTION_NAME,
   POST_COLLECTION_NAME,
   MURMUR_COLLECTION_NAME,
@@ -535,6 +536,7 @@ export class ActivityService implements OnModuleInit, OnModuleDestroy {
     const docs = await this.commentService.model
       .find({
         isWhispers: false,
+        refType: { $ne: CollectionRefTypes.Yuujinchou },
         state: commentShouldAudit
           ? CommentState.Read
           : {

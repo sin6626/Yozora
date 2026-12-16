@@ -80,6 +80,22 @@ export class TestNotebookConnectionDto extends createZodDto(
   TestNotebookConnectionSchema,
 ) {}
 
+/**
+ * Yuujinchou options update schema (supports camelCase and snake_case keys)
+ */
+export const UpdateYuujinchouOptionsSchema = UpdateNotebookOptionsSchema
+export class UpdateYuujinchouOptionsDto extends createZodDto(
+  UpdateYuujinchouOptionsSchema,
+) {}
+
+/**
+ * Yuujinchou connection test schema
+ */
+export const TestYuujinchouConnectionSchema = TestNotebookConnectionSchema
+export class TestYuujinchouConnectionDto extends createZodDto(
+  TestYuujinchouConnectionSchema,
+) {}
+
 // Type exports
 export type ConfigKeyInput = z.infer<typeof ConfigKeySchema>
 export type EmailTemplateTypeInput = z.infer<typeof EmailTemplateTypeSchema>
@@ -89,4 +105,10 @@ export type UpdateNotebookOptionsBody = z.infer<
 >
 export type TestNotebookConnectionBody = z.infer<
   typeof TestNotebookConnectionSchema
+>
+export type UpdateYuujinchouOptionsBody = z.infer<
+  typeof UpdateYuujinchouOptionsSchema
+>
+export type TestYuujinchouConnectionBody = z.infer<
+  typeof TestYuujinchouConnectionSchema
 >

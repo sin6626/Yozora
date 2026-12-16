@@ -45,7 +45,10 @@ describe('CommentController routes', () => {
 
     const order: string[] = []
     const model = {
-      findOne: () => ({ lean: () => ({ populate: async () => ({ ref: { _id: 'post-1' } }) }) }),
+      findOne: () => ({
+        select: () => ({ lean: async () => ({ ref: 'post-1' }) }),
+        lean: async () => ({ ref: 'post-1' }),
+      }),
       updateMany: vi.fn(async () => order.push('unpin-others')),
       updateOne: vi.fn(async () => order.push('update')),
     }

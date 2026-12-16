@@ -26,14 +26,22 @@ import { configDtoMapping, IConfig } from './configs.interface'
 import { OptionModel } from './configs.model'
 import type { OAuthConfig } from './configs.schema'
 import {
-  isValidNotebookRef,
-  isValidNotebookRepo,
-  isValidNotebookToken,
-  isValidNotebookWebhookSecret,
-  toPublicNotebookOptions,
-  type NotebookOptionsPublicView,
-  type UpdateNotebookOptionsInput,
+  isValidGitHubRef,
+  isValidGitHubRepo,
+  isValidGitHubToken,
+  isValidGitHubWebhookSecret,
+  toPublicGitHubSourceOptions,
+  type GitHubSourceOptionsPublicView,
+  type UpdateGitHubSourceOptionsInput,
+} from './github-source-config.util'
+import type {
+  NotebookOptionsPublicView,
+  UpdateNotebookOptionsInput,
 } from './notebook-config.util'
+import type {
+  UpdateYuujinchouOptionsInput,
+  YuujinchouOptionsPublicView,
+} from './yuujinchou-config.util'
 
 const configsKeySet = new Set(Object.keys(configDtoMapping))
 
@@ -146,8 +154,8 @@ export class ConfigsService {
 
   /**
    * Get config for the admin API response.
-   * SinPersonalSpace: 其他历史设置沿用后台回显密钥约定；notebookOptions 强制通过
-   * sanitizeConfigForResponse 置空密钥，严禁从通用接口回传明文。
+   * SinPersonalSpace: 其他历史设置沿用后台回显密钥约定；notebookOptions 与
+   * yuujinchouOptions 强制通过 sanitizeConfigForResponse 置空密钥，严禁从通用接口回传明文。
    */
   public async getConfigForResponse(): Promise<Readonly<IConfig>> {
     const config = await this.getConfig()
@@ -157,20 +165,24 @@ export class ConfigsService {
         config.notebookOptions,
         'notebookOptions',
       ),
+      yuujinchouOptions: sanitizeConfigForResponse(
+        config.yuujinchouOptions,
+        'yuujinchouOptions',
+      ),
     }
   }
 
   /**
-   * Get a specific config section for the admin API response（notebookOptions 强制脱敏置空）。
+   * Get a specific config section for the admin API response（notebookOptions / yuujinchouOptions 强制脱敏置空）。
    */
   public async getForResponse<T extends keyof IConfig>(
     key: T,
   ): Promise<Readonly<IConfig[T]>> {
     const config = await this.waitForConfigReady()
-    if (key === 'notebookOptions') {
+    if (key === 'notebookOptions' || key === 'yuujinchouOptions') {
       return sanitizeConfigForResponse(
         config[key] as Record<string, unknown>,
-        'notebookOptions',
+        key,
       ) as unknown as Readonly<IConfig[T]>
     }
     return config[key]
@@ -178,22 +190,42 @@ export class ConfigsService {
 
   public async getNotebookOptionsPublic(): Promise<NotebookOptionsPublicView> {
     const current = await this.get('notebookOptions')
-    return toPublicNotebookOptions(current)
+    return toPublicGitHubSourceOptions(current)
   }
 
   public async patchNotebookOptions(
     rawInput: UpdateNotebookOptionsInput,
   ): Promise<NotebookOptionsPublicView> {
+    return this.patchGitHubSourceOptions('notebookOptions', rawInput)
+  }
+
+  public async getYuujinchouOptionsPublic(): Promise<YuujinchouOptionsPublicView> {
+    const current = await this.get('yuujinchouOptions')
+    return toPublicGitHubSourceOptions(current)
+  }
+
+  public async patchYuujinchouOptions(
+    rawInput: UpdateYuujinchouOptionsInput,
+  ): Promise<YuujinchouOptionsPublicView> {
+    return this.patchGitHubSourceOptions('yuujinchouOptions', rawInput)
+  }
+
+  private async patchGitHubSourceOptions(
+    key: 'notebookOptions' | 'yuujinchouOptions',
+    rawInput: UpdateGitHubSourceOptionsInput,
+  ): Promise<GitHubSourceOptionsPublicView> {
     if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
       throw new BizException(ErrorCodeEnum.InvalidBody)
     }
-    const input = camelcaseKeys(rawInput as Record<string, unknown>) as UpdateNotebookOptionsInput
-    const current = await this.get('notebookOptions')
+    const input = camelcaseKeys(
+      rawInput as Record<string, unknown>,
+    ) as UpdateGitHubSourceOptionsInput
+    const current = await this.get(key)
 
     let nextRepo = current.repo ?? ''
     if (input.repo !== undefined) {
       const trimmed = input.repo.trim()
-      if (trimmed && !isValidNotebookRepo(trimmed)) {
+      if (trimmed && !isValidGitHubRepo(trimmed)) {
         throw new BizException(
           ErrorCodeEnum.ConfigValidationFailed,
           'repo: 仓库格式无效，应为 owner/repo',
@@ -205,7 +237,7 @@ export class ConfigsService {
     let nextRef = current.ref ?? ''
     if (input.ref !== undefined) {
       const trimmed = input.ref.trim()
-      if (trimmed && !isValidNotebookRef(trimmed)) {
+      if (trimmed && !isValidGitHubRef(trimmed)) {
         throw new BizException(
           ErrorCodeEnum.ConfigValidationFailed,
           'ref: 分支名格式无效',
@@ -221,7 +253,7 @@ export class ConfigsService {
         'token 与 clearToken 不能同时设置',
       )
     }
-    if (rawToken && !isValidNotebookToken(rawToken)) {
+    if (rawToken && !isValidGitHubToken(rawToken)) {
       throw new BizException(
         ErrorCodeEnum.ConfigValidationFailed,
         'token: GitHub PAT 格式无效（长度需 1-512 且不含空白或控制字符）',
@@ -238,7 +270,7 @@ export class ConfigsService {
         'webhookSecret 与 clearWebhookSecret 不能同时设置',
       )
     }
-    if (rawWebhookSecret && !isValidNotebookWebhookSecret(rawWebhookSecret)) {
+    if (rawWebhookSecret && !isValidGitHubWebhookSecret(rawWebhookSecret)) {
       throw new BizException(
         ErrorCodeEnum.ConfigValidationFailed,
         'webhookSecret: 密钥长度需 16-256 且不含空白或控制字符',
@@ -249,7 +281,7 @@ export class ConfigsService {
         ? ''
         : rawWebhookSecret || (current.webhookSecret ?? '')
 
-    await this.patch('notebookOptions', {
+    await this.patch(key, {
       repo: nextRepo,
       ref: nextRef,
       token: nextToken,
@@ -258,8 +290,8 @@ export class ConfigsService {
     })
 
     // patch() 返回密文态，保存后重读解密值再生成脱敏视图，避免对 $${mx}$$ 密文打码
-    const saved = await this.get('notebookOptions')
-    return toPublicNotebookOptions(saved)
+    const saved = await this.get(key)
+    return toPublicGitHubSourceOptions(saved)
   }
 
   private async patch<T extends keyof IConfig>(
@@ -324,6 +356,12 @@ export class ConfigsService {
       throw new BizException(
         ErrorCodeEnum.InvalidParameter,
         '请使用 PATCH /options/notebook 更新小本子配置',
+      )
+    }
+    if (key === 'yuujinchouOptions') {
+      throw new BizException(
+        ErrorCodeEnum.InvalidParameter,
+        '请使用 PATCH /options/yuujinchou 更新友人帐配置',
       )
     }
     value = camelcaseKeys(value) as any

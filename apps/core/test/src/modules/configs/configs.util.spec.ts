@@ -24,9 +24,11 @@ describe('encrypt.util', () => {
     expect(paths).toContain('oauth.secrets.*.*')
     expect(paths).toContain('notebookOptions.token')
     expect(paths).toContain('notebookOptions.webhookSecret')
+    expect(paths).toContain('yuujinchouOptions.token')
+    expect(paths).toContain('yuujinchouOptions.webhookSecret')
 
     // Ensure exact count
-    expect(paths.length).toBe(14)
+    expect(paths.length).toBe(16)
   })
   describe('path-based encryption', () => {
     test('should encrypt mailOptions.smtp.pass', () => {

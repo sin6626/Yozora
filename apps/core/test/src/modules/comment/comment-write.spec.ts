@@ -15,6 +15,7 @@ import {
   ReaderReplyCommentSchema,
 } from '~/modules/comment/comment.schema'
 import { CommentService } from '~/modules/comment/comment.service'
+import { YuujinchouCommentWhitelistService } from '~/modules/comment/yuujinchou-comment-whitelist.service'
 import { generateDefaultConfig } from '~/modules/configs/configs.default'
 import { OwnerService } from '~/modules/owner/owner.service'
 import { ReaderService } from '~/modules/reader/reader.service'
@@ -150,6 +151,10 @@ describe('CommentService logged-in identity handling', () => {
         {
           provide: ReaderService,
           useValue: mockReaderService,
+        },
+        {
+          provide: YuujinchouCommentWhitelistService,
+          useValue: { isAllowed: vi.fn().mockResolvedValue(false) },
         },
       ],
     }).compile()

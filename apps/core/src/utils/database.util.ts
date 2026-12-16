@@ -11,6 +11,7 @@ import {
   PAGE_COLLECTION_NAME,
   POST_COLLECTION_NAME,
   RECENTLY_COLLECTION_NAME,
+  YUUJINCHOU_COLLECTION_NAME,
 } from '~/constants/db.constant'
 import { logger } from '~/global/consola.global'
 
@@ -72,6 +73,7 @@ export const normalizeRefType = (type: keyof typeof CollectionRefTypes) => {
       Note: NOTE_COLLECTION_NAME,
       Page: PAGE_COLLECTION_NAME,
       Recently: RECENTLY_COLLECTION_NAME,
+      Yuujinchou: YUUJINCHOU_COLLECTION_NAME,
     }[type] as CollectionRefTypes) || (type as CollectionRefTypes)
   )
 }

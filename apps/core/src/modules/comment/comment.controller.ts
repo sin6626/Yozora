@@ -23,6 +23,7 @@ import { BizException } from '~/common/exceptions/biz.exception'
 import { CannotFindException } from '~/common/exceptions/cant-find.exception'
 import { NoContentCanBeModifiedException } from '~/common/exceptions/no-content-canbe-modified.exception'
 import { BusinessEvents, EventScope } from '~/constants/business-event.constant'
+import { CollectionRefTypes } from '~/constants/db.constant'
 import { ErrorCodeEnum } from '~/constants/error-code.constant'
 import { EventManagerService } from '~/processors/helper/helper.event.service'
 import { RedisService } from '~/processors/redis/redis.service'
@@ -362,10 +363,11 @@ export class CommentController {
         .findOne({
           _id: id,
         })
+        .select('ref')
         .lean()
-        .populate('ref')
 
-      const refId = (currentRefModel?.ref as any)?._id
+      const rawRef = currentRefModel?.ref
+      const refId = (rawRef as any)?._id ?? rawRef
       if (refId) {
         await this.commentService.model.updateMany(
           {
@@ -396,12 +398,20 @@ export class CommentController {
   @Auth()
   async deleteComment(@Param() params: MongoIdDto) {
     const { id } = params
+    const existing = await this.commentService.model
+      .findById(id)
+      .select('refType')
+      .lean()
     await this.commentService.softDeleteComment(id)
+    const scope =
+      existing?.refType === CollectionRefTypes.Yuujinchou
+        ? EventScope.TO_SYSTEM_ADMIN
+        : EventScope.TO_SYSTEM_VISITOR
     await this.eventManager.emit(
       BusinessEvents.COMMENT_DELETE,
       { id },
       {
-        scope: EventScope.TO_SYSTEM_VISITOR,
+        scope,
         nextTick: true,
       },
     )

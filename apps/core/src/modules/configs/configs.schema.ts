@@ -460,6 +460,27 @@ export const NotebookOptionsSchema = section(
 export class NotebookOptionsDto extends createZodDto(NotebookOptionsSchema) {}
 export type NotebookOptionsConfig = z.infer<typeof NotebookOptionsSchema>
 
+// ==================== Yuujinchou Options ====================
+export const YuujinchouOptionsSchema = section(
+  '友人帐',
+  {
+    repo: field.plain(z.string().trim().optional(), 'GitHub 仓库'),
+    ref: field.plain(z.string().trim().optional(), '分支'),
+    token: field.password(z.string().trim().optional(), 'GitHub PAT'),
+    webhookSecret: field.password(
+      z.string().trim().optional(),
+      'Webhook Secret',
+    ),
+    updatedAt: field.plain(z.string().optional(), '更新时间'),
+  },
+  // 隐藏于通用 FormDSL（SectionFields），由后台独立 TabYuujinchou 专属渲染，杜绝通用密码回显框误用
+  { 'ui:options': { type: 'hidden' } },
+)
+export class YuujinchouOptionsDto extends createZodDto(
+  YuujinchouOptionsSchema,
+) {}
+export type YuujinchouOptionsConfig = z.infer<typeof YuujinchouOptionsSchema>
+
 // ==================== Config Schema Mapping ====================
 export const configSchemaMapping = {
   url: UrlSchema,
@@ -481,6 +502,7 @@ export const configSchemaMapping = {
   ai: AISchema,
   oauth: OAuthSchema,
   notebookOptions: NotebookOptionsSchema,
+  yuujinchouOptions: YuujinchouOptionsSchema,
 } as const
 
 export type ConfigSchemaMapping = typeof configSchemaMapping
@@ -508,6 +530,7 @@ export const FullConfigSchema = withMeta(
     ai: AISchema,
     oauth: OAuthSchema,
     notebookOptions: NotebookOptionsSchema,
+    yuujinchouOptions: YuujinchouOptionsSchema,
   }),
   {
     title: '设置',

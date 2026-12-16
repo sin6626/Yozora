@@ -51,6 +51,12 @@ export class BaseOptionController {
         '请使用 PATCH /options/notebook 更新小本子配置',
       )
     }
+    if (key === 'yuujinchouOptions') {
+      throw new BizException(
+        ErrorCodeEnum.InvalidParameter,
+        '请使用 PATCH /options/yuujinchou 更新友人帐配置',
+      )
+    }
     if (typeof body !== 'object') {
       throw new BizException(ErrorCodeEnum.InvalidBody)
     }

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CommentState } from '~/modules/comment/comment.model'
 import { CommentService } from '~/modules/comment/comment.service'
+import { YuujinchouCommentWhitelistService } from '~/modules/comment/yuujinchou-comment-whitelist.service'
 import { ConfigsService } from '~/modules/configs/configs.service'
 import { OwnerService } from '~/modules/owner/owner.service'
 import { ReaderService } from '~/modules/reader/reader.service'
@@ -83,6 +84,10 @@ describe('CommentService thread model', () => {
               commentShouldAudit: false,
             }),
           },
+        },
+        {
+          provide: YuujinchouCommentWhitelistService,
+          useValue: { isAllowed: vi.fn().mockResolvedValue(false) },
         },
       ],
     }).compile()

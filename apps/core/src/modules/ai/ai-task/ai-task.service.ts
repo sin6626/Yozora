@@ -145,6 +145,7 @@ export class AiTaskService {
       [CollectionRefTypes.Note]: 'Note',
       [CollectionRefTypes.Page]: 'Page',
       [CollectionRefTypes.Recently]: 'Recently',
+      [CollectionRefTypes.Yuujinchou]: 'Yuujinchou',
     }
 
     return {

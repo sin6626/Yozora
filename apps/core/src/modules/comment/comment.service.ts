@@ -19,6 +19,7 @@ import { OwnerService } from '../owner/owner.service'
 import { ReaderModel } from '../reader/reader.model'
 import { ReaderService } from '../reader/reader.service'
 import { CommentModel, CommentState } from './comment.model'
+import { YuujinchouCommentWhitelistService } from './yuujinchou-comment-whitelist.service'
 
 const COMMENT_REPLY_THRESHOLD = 20
 const COMMENT_REPLY_EDGE_SIZE = 3
@@ -37,6 +38,7 @@ export class CommentService {
     private readonly eventManager: EventManagerService,
     @Inject(forwardRef(() => ReaderService))
     private readonly readerService: ReaderService,
+    private readonly yuujinchouWhitelistService: YuujinchouCommentWhitelistService,
   ) {}
 
   public get model() {
@@ -229,7 +231,13 @@ export class CommentService {
 
     let ref: (WriteBaseModel & { _id: any }) | null = null
     let refType = type
-    if (type) {
+    const isYuujinchou = type === CollectionRefTypes.Yuujinchou
+    if (isYuujinchou) {
+      const allowed = await this.yuujinchouWhitelistService.isAllowed(id)
+      if (!allowed) {
+        throw new BizException(ErrorCodeEnum.CommentForbidden)
+      }
+    } else if (type) {
       const model = this.getModelByRefType(type)
 
       ref = await model.findById(id).lean()
@@ -241,7 +249,7 @@ export class CommentService {
         refType = type
       }
     }
-    if (!ref) {
+    if (!isYuujinchou && !ref) {
       throw new BizException(ErrorCodeEnum.CommentPostNotExists)
     }
     if (doc.anchor) {
@@ -281,14 +289,16 @@ export class CommentService {
       isDeleted: false,
     })
 
-    await this.databaseService.getModelByRefType(refType!).updateOne(
-      { _id: ref._id },
-      {
-        $inc: {
-          commentsIndex: 1,
+    if (!isYuujinchou && ref) {
+      await this.databaseService.getModelByRefType(refType!).updateOne(
+        { _id: ref._id },
+        {
+          $inc: {
+            commentsIndex: 1,
+          },
         },
-      },
-    )
+      )
+    }
 
     return comment
   }
@@ -307,6 +317,14 @@ export class CommentService {
     const parent = await this.commentModel.findById(id)
     if (!parent) {
       throw new CannotFindException()
+    }
+
+    if (parent.refType === CollectionRefTypes.Yuujinchou) {
+      const parentRefId = this.toObjectId(parent.ref as any).toHexString()
+      const allowed = await this.yuujinchouWhitelistService.isAllowed(parentRefId)
+      if (!allowed) {
+        throw new BizException(ErrorCodeEnum.CommentForbidden)
+      }
     }
 
     const reader = await this.assignReaderToComment()
@@ -379,6 +397,9 @@ export class CommentService {
   }
 
   async allowComment(id: string, type?: CollectionRefTypes) {
+    if (type === CollectionRefTypes.Yuujinchou) {
+      return this.yuujinchouWhitelistService.isAllowed(id)
+    }
     if (type) {
       const model = this.getModelByRefType(type)
       const doc = await model.findById(id)
@@ -402,17 +423,24 @@ export class CommentService {
         select: '+ip +agent',
         page,
         limit: size,
-        populate: [
-          { path: 'parentCommentId' },
-          {
-            path: 'ref',
-            select: 'title _id slug nid categoryId content',
-          },
-        ],
+        populate: [{ path: 'parentCommentId' }],
         sort: { created: -1 },
         autopopulate: false,
       },
     )
+
+    const nonYuujinchouDocs = queryList.docs.filter(
+      (doc) => doc.refType !== CollectionRefTypes.Yuujinchou,
+    )
+    if (
+      nonYuujinchouDocs.length > 0 &&
+      typeof this.commentModel.populate === 'function'
+    ) {
+      await this.commentModel.populate(nonYuujinchouDocs, {
+        path: 'ref',
+        select: 'title _id slug nid categoryId content',
+      })
+    }
 
     await this.fillAndReplaceAvatarUrl(queryList.docs)
 
@@ -682,7 +710,10 @@ export class CommentService {
       BusinessEvents.COMMENT_UPDATE,
       { id, text },
       {
-        scope: comment.isWhispers ? EventScope.TO_SYSTEM_ADMIN : EventScope.ALL,
+        scope:
+          comment.isWhispers || comment.refType === CollectionRefTypes.Yuujinchou
+            ? EventScope.TO_SYSTEM_ADMIN
+            : EventScope.ALL,
       },
     )
   }

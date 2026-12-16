@@ -1,59 +1,42 @@
 import type { NotebookOptionsConfig } from './configs.schema'
+import {
+  GITHUB_SOURCE_REF_MAX_LEN,
+  GITHUB_SOURCE_REF_RE,
+  GITHUB_SOURCE_REPO_MAX_LEN,
+  GITHUB_SOURCE_REPO_RE,
+  GITHUB_SOURCE_SECRET_FORBIDDEN_RE,
+  GITHUB_SOURCE_TOKEN_MAX_LEN,
+  GITHUB_SOURCE_WEBHOOK_SECRET_MAX_LEN,
+  GITHUB_SOURCE_WEBHOOK_SECRET_MIN_LEN,
+  isPlainRecord,
+  isValidGitHubRef,
+  isValidGitHubRepo,
+  isValidGitHubToken,
+  isValidGitHubWebhookSecret,
+  maskSecret,
+  toPublicGitHubSourceOptions,
+  type GitHubSourceConfigStatus,
+  type GitHubSourceOptionsPublicView,
+  type GitHubSourceTestErrorCode,
+  type UpdateGitHubSourceOptionsInput,
+} from './github-source-config.util'
 
-export const NOTEBOOK_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
-export const NOTEBOOK_REF_RE = /^[A-Za-z0-9._/-]+$/
-export const NOTEBOOK_SECRET_FORBIDDEN_RE = /[\s\u0000-\u001F\u007F]/
+export const NOTEBOOK_REPO_RE = GITHUB_SOURCE_REPO_RE
+export const NOTEBOOK_REF_RE = GITHUB_SOURCE_REF_RE
+export const NOTEBOOK_SECRET_FORBIDDEN_RE = GITHUB_SOURCE_SECRET_FORBIDDEN_RE
 
-export const NOTEBOOK_REPO_MAX_LEN = 200
-export const NOTEBOOK_REF_MAX_LEN = 128
-export const NOTEBOOK_TOKEN_MAX_LEN = 512
-export const NOTEBOOK_WEBHOOK_SECRET_MIN_LEN = 16
-export const NOTEBOOK_WEBHOOK_SECRET_MAX_LEN = 256
+export const NOTEBOOK_REPO_MAX_LEN = GITHUB_SOURCE_REPO_MAX_LEN
+export const NOTEBOOK_REF_MAX_LEN = GITHUB_SOURCE_REF_MAX_LEN
+export const NOTEBOOK_TOKEN_MAX_LEN = GITHUB_SOURCE_TOKEN_MAX_LEN
+export const NOTEBOOK_WEBHOOK_SECRET_MIN_LEN =
+  GITHUB_SOURCE_WEBHOOK_SECRET_MIN_LEN
+export const NOTEBOOK_WEBHOOK_SECRET_MAX_LEN =
+  GITHUB_SOURCE_WEBHOOK_SECRET_MAX_LEN
 
-const KNOWN_TOKEN_PREFIXES = [
-  'github_pat_',
-  'ghp_',
-  'gho_',
-  'ghu_',
-  'ghs_',
-  'ghr_',
-] as const
-
-export type NotebookConfigStatus = 'empty' | 'partial' | 'configured'
-
-export interface NotebookOptionsPublicView {
-  repo: string
-  ref: string
-  tokenConfigured: boolean
-  tokenMasked: string
-  webhookSecretConfigured: boolean
-  webhookSecretMasked: string
-  status: NotebookConfigStatus
-  updatedAt: string | null
-}
-
-export interface UpdateNotebookOptionsInput {
-  repo?: string
-  ref?: string
-  token?: string
-  clearToken?: boolean
-  webhookSecret?: string
-  clearWebhookSecret?: boolean
-}
-
-export type NotebookTestErrorCode =
-  | 'missing_repo'
-  | 'invalid_repo'
-  | 'invalid_ref'
-  | 'missing_token'
-  | 'auth_failed'
-  | 'permission_denied'
-  | 'not_found'
-  | 'redirect_blocked'
-  | 'timeout'
-  | 'network_error'
-  | 'invalid_json'
-  | 'invalid_schema'
+export type NotebookConfigStatus = GitHubSourceConfigStatus
+export type NotebookOptionsPublicView = GitHubSourceOptionsPublicView
+export type UpdateNotebookOptionsInput = UpdateGitHubSourceOptionsInput
+export type NotebookTestErrorCode = GitHubSourceTestErrorCode
 
 export type NotebookConnectionTestResult =
   | {
@@ -72,94 +55,16 @@ export type NotebookConnectionTestResult =
       latencyMs?: number
     }
 
-export function isValidNotebookRepo(repo: string): boolean {
-  if (!repo || repo.length > NOTEBOOK_REPO_MAX_LEN) return false
-  if (!NOTEBOOK_REPO_RE.test(repo)) return false
-  const [owner, name] = repo.split('/')
-  if (!owner || !name) return false
-  if (owner === '.' || owner === '..' || name === '.' || name === '..') {
-    return false
-  }
-  return true
-}
-
-export function isValidNotebookRef(ref: string): boolean {
-  if (!ref || ref.length > NOTEBOOK_REF_MAX_LEN) return false
-  if (!NOTEBOOK_REF_RE.test(ref)) return false
-  if (
-    ref.startsWith('/') ||
-    ref.endsWith('/') ||
-    ref.includes('..') ||
-    ref.includes('//')
-  ) {
-    return false
-  }
-  return true
-}
-
-export function isValidNotebookToken(token: string): boolean {
-  if (!token || token.length > NOTEBOOK_TOKEN_MAX_LEN) return false
-  return !NOTEBOOK_SECRET_FORBIDDEN_RE.test(token)
-}
-
-export function isValidNotebookWebhookSecret(secret: string): boolean {
-  if (
-    !secret ||
-    secret.length < NOTEBOOK_WEBHOOK_SECRET_MIN_LEN ||
-    secret.length > NOTEBOOK_WEBHOOK_SECRET_MAX_LEN
-  ) {
-    return false
-  }
-  return !NOTEBOOK_SECRET_FORBIDDEN_RE.test(secret)
-}
-
-export function maskSecret(raw: string | undefined): string {
-  const value = raw?.trim() ?? ''
-  if (!value) return ''
-  // 短密钥全掩码，绝不暴露首尾字符
-  if (value.length < 12) return '••••••••'
-  const prefix = KNOWN_TOKEN_PREFIXES.find((p) => value.startsWith(p))
-  if (prefix && value.length >= prefix.length + 6) {
-    return `${prefix}••••${value.slice(-4)}`
-  }
-  return `${value.slice(0, 4)}••••${value.slice(-4)}`
-}
+export const isValidNotebookRepo = isValidGitHubRepo
+export const isValidNotebookRef = isValidGitHubRef
+export const isValidNotebookToken = isValidGitHubToken
+export const isValidNotebookWebhookSecret = isValidGitHubWebhookSecret
+export { maskSecret }
 
 export function toPublicNotebookOptions(
   raw: Partial<NotebookOptionsConfig> | undefined,
 ): NotebookOptionsPublicView {
-  const repo = raw?.repo?.trim() ?? ''
-  const ref = raw?.ref?.trim() ?? ''
-  const token = raw?.token?.trim() ?? ''
-  const webhookSecret = raw?.webhookSecret?.trim() ?? ''
-  const updatedAt = raw?.updatedAt?.trim() || null
-
-  const tokenConfigured = token.length > 0
-  const webhookSecretConfigured = webhookSecret.length > 0
-
-  let status: NotebookConfigStatus
-  if (repo && tokenConfigured) {
-    status = 'configured'
-  } else if (!repo && !ref && !tokenConfigured && !webhookSecretConfigured) {
-    status = 'empty'
-  } else {
-    status = 'partial'
-  }
-
-  return {
-    repo,
-    ref,
-    tokenConfigured,
-    tokenMasked: maskSecret(token),
-    webhookSecretConfigured,
-    webhookSecretMasked: maskSecret(webhookSecret),
-    status,
-    updatedAt,
-  }
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
+  return toPublicGitHubSourceOptions(raw)
 }
 
 // 仅做连通性与基础结构浅校验，完整严格 Schema 校验以 apps/web/lib/notebook.ts 为唯一真相源

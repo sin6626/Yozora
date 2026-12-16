@@ -46,9 +46,11 @@ export const TRANSLATION_ENTRY_COLLECTION_NAME = 'translation_entries'
 export const I18N_SOURCE_COLLECTION_NAME = 'i18n_sources'
 
 export const USER_COLLECTION_NAME = 'users'
+export const YUUJINCHOU_COLLECTION_NAME = 'yuujinchou'
 export enum CollectionRefTypes {
   Post = POST_COLLECTION_NAME,
   Note = NOTE_COLLECTION_NAME,
   Page = PAGE_COLLECTION_NAME,
   Recently = RECENTLY_COLLECTION_NAME,
+  Yuujinchou = YUUJINCHOU_COLLECTION_NAME,
 }

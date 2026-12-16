@@ -135,4 +135,11 @@ export const generateDefaultConfig: () => IConfig = () => ({
     webhookSecret: '',
     updatedAt: '',
   },
+  yuujinchouOptions: {
+    repo: '',
+    ref: '',
+    token: '',
+    webhookSecret: '',
+    updatedAt: '',
+  },
 })

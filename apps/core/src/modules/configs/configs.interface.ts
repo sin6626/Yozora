@@ -20,6 +20,7 @@ import {
   type SeoSchema,
   type ThirdPartyServiceIntegrationSchema,
   type UrlSchema,
+  type YuujinchouOptionsSchema,
 } from './configs.schema'
 
 /**
@@ -53,6 +54,7 @@ export abstract class IConfig {
   ai: z.infer<typeof AISchema>
   oauth: z.infer<typeof OAuthSchema>
   notebookOptions: Required<z.infer<typeof NotebookOptionsSchema>>
+  yuujinchouOptions: Required<z.infer<typeof YuujinchouOptionsSchema>>
 }
 
 export type IConfigKeys = keyof IConfig

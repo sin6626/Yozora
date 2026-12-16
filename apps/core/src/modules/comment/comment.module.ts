@@ -10,6 +10,7 @@ import { CommentController } from './comment.controller'
 import { CommentLifecycleService } from './comment.lifecycle.service'
 import { CommentService } from './comment.service'
 import { CommentSpamFilterService } from './comment.spam-filter'
+import { YuujinchouCommentWhitelistService } from './yuujinchou-comment-whitelist.service'
 
 @Module({
   controllers: [CommentController],
@@ -17,8 +18,14 @@ import { CommentSpamFilterService } from './comment.spam-filter'
     CommentService,
     CommentLifecycleService,
     CommentSpamFilterService,
+    YuujinchouCommentWhitelistService,
   ],
-  exports: [CommentService, CommentLifecycleService, CommentSpamFilterService],
+  exports: [
+    CommentService,
+    CommentLifecycleService,
+    CommentSpamFilterService,
+    YuujinchouCommentWhitelistService,
+  ],
   imports: [
     OwnerModule,
     GatewayModule,

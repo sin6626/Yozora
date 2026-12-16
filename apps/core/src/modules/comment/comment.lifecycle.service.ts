@@ -114,7 +114,12 @@ export class CommentLifecycleService implements OnModuleInit {
         { scope: EventScope.TO_SYSTEM_ADMIN },
       )
 
-      if ((!commentShouldAudit || isAuthenticated) && !comment.isWhispers) {
+      const isYuujinchou = comment.refType === CollectionRefTypes.Yuujinchou
+      if (
+        !isYuujinchou &&
+        (!commentShouldAudit || isAuthenticated) &&
+        !comment.isWhispers
+      ) {
         await this.eventManager.broadcast(
           BusinessEvents.COMMENT_CREATE,
           omit(comment, ['ip', 'agent']),
@@ -136,10 +141,13 @@ export class CommentLifecycleService implements OnModuleInit {
       await this.appendIpLocation(commentId, ipLocation.ip)
     })
 
+    const isYuujinchou = comment.refType === CollectionRefTypes.Yuujinchou
     if (isAuthenticated) {
       this.sendEmail(comment, CommentReplyMailType.Guest)
       this.eventManager.broadcast(BusinessEvents.COMMENT_CREATE, comment, {
-        scope: EventScope.TO_SYSTEM_VISITOR,
+        scope: isYuujinchou
+          ? EventScope.TO_SYSTEM_ADMIN
+          : EventScope.TO_SYSTEM_VISITOR,
       })
     } else {
       const configs = await this.configsService.get('commentOptions')
@@ -154,7 +162,7 @@ export class CommentLifecycleService implements OnModuleInit {
 
       this.sendEmail(comment, CommentReplyMailType.Owner)
       this.eventManager.broadcast(BusinessEvents.COMMENT_CREATE, comment, {
-        scope: EventScope.ALL,
+        scope: isYuujinchou ? EventScope.TO_SYSTEM_ADMIN : EventScope.ALL,
       })
     }
   }
@@ -168,8 +176,10 @@ export class CommentLifecycleService implements OnModuleInit {
     const ownerInfo = await this.ownerService.getOwnerInfo()
 
     const refType = comment.refType
-    const refModel = this.getModelByRefType(refType)
-    const refDoc = await refModel.findById(comment.ref)
+    const isYuujinchou = refType === CollectionRefTypes.Yuujinchou
+    const refDoc = isYuujinchou
+      ? null
+      : await this.getModelByRefType(refType).findById(comment.ref)
     const time = new Date(comment.created!)
     const parent: CommentModel | null = await this.commentModel
       .findOne({ _id: comment.parentCommentId })
@@ -179,15 +189,38 @@ export class CommentLifecycleService implements OnModuleInit {
       time.getMonth() + 1
     }/${time.getFullYear()}`
 
-    if (!refDoc || !ownerInfo.mail) return
+    if ((!isYuujinchou && !refDoc) || !ownerInfo.mail) return
     if (type === CommentReplyMailType.Owner && !comment.mail) return
     if (type === CommentReplyMailType.Guest && !parent?.mail) return
+
+    const refTitle = isYuujinchou
+      ? '友人帐'
+      : refType === CollectionRefTypes.Recently
+        ? '速记'
+        : refDoc.title
+    const postAggregate = isYuujinchou
+      ? {
+          title: '友人帐',
+          created: time.toISOString(),
+          id: String(comment.ref ?? ''),
+          modified: null,
+          text: '',
+        }
+      : {
+          title: refDoc.title,
+          created: new Date(refDoc.created!).toISOString(),
+          id: refDoc.id!,
+          modified: refDoc.modified
+            ? new Date(refDoc.modified!).toISOString()
+            : null,
+          text: refDoc.text,
+        }
 
     this.sendCommentNotificationMail({
       to: type === CommentReplyMailType.Owner ? ownerInfo.mail : parent!.mail,
       type,
       source: {
-        title: refType === CollectionRefTypes.Recently ? '速记' : refDoc.title,
+        title: refTitle,
         text: comment.text,
         author:
           (type === CommentReplyMailType.Guest
@@ -209,15 +242,7 @@ export class CommentLifecycleService implements OnModuleInit {
             isWhispers: comment.isWhispers || false,
           } as CommentModelRenderProps,
           parent,
-          post: {
-            title: refDoc.title,
-            created: new Date(refDoc.created!).toISOString(),
-            id: refDoc.id!,
-            modified: refDoc.modified
-              ? new Date(refDoc.modified!).toISOString()
-              : null,
-            text: refDoc.text,
-          },
+          post: postAggregate,
         },
       },
     })
@@ -277,11 +302,16 @@ export class CommentLifecycleService implements OnModuleInit {
     }
     const { adminUrl } = await this.configsService.get('url')
 
+    const targetLabel =
+      comment.refType === CollectionRefTypes.Recently
+        ? '速记'
+        : comment.refType === CollectionRefTypes.Yuujinchou
+          ? '友人帐'
+          : '文章'
+
     await this.barkService.push({
       title: '收到一条新评论',
-      body: `${comment.author} 评论了你的${
-        comment.refType === CollectionRefTypes.Recently ? '速记' : '文章'
-      }：${comment.text}`,
+      body: `${comment.author} 评论了你的${targetLabel}：${comment.text}`,
       icon: comment.avatar,
       url: `${adminUrl}#/comments`,
     })
@@ -310,6 +340,9 @@ export class CommentLifecycleService implements OnModuleInit {
       }
       case CollectionRefTypes.Recently: {
         return new URL(`/thinking/${model._id}`, base).toString()
+      }
+      case CollectionRefTypes.Yuujinchou: {
+        return new URL('/yuujinchou', base).toString()
       }
     }
   }
