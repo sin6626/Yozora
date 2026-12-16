@@ -8,10 +8,11 @@ import { openLoginDialog } from "./account-menu";
 import EmojiPicker from "./emoji-picker";
 import { rich } from "../lib/i18n/rich";
 import { useLocale, useT } from "./locale-provider";
+import { useCommentRefresh } from "./comment-refresh-context";
 import type { Messages } from "../lib/i18n/messages/zh";
 import { signOut, useLoginError, useReaderSession, type LoginProvider } from "./reader-session";
 
-export type CommentRefType = "Post" | "Note" | "Page" | "Recently";
+export type CommentRefType = "Post" | "Note" | "Page" | "Recently" | "Yuujinchou";
 
 // allowGuest：后台是否允许游客评论；providers：后台启用了哪些读者登录（GitHub / Google）。
 // variant="chat"：文章侧栏评论悬浮窗里的紧凑输入框（标签只给读屏、一行身份信息、发送结果由页头夜航岛播报），
@@ -36,6 +37,7 @@ export default function CommentForm({ apiUrl, allowGuest, providers, refId, refT
   const id = useId();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const router = useRouter();
+  const onRefresh = useCommentRefresh();
   const session = useReaderSession(apiUrl);
   const loginError = useLoginError("comments");
   const reader = session.status === "reader" ? session.reader : null;
@@ -73,7 +75,8 @@ export default function CommentForm({ apiUrl, allowGuest, providers, refId, refT
         message: body.isWhispers ? t.whisperDone : t.done,
       });
       // 评论列表每次向 Core 现取（Core 收到新评论会清自己的接口缓存），刷新就能看到刚发的，否则看起来像没发出去（再点会被 Core 的 20 秒防重拦成 409）。
-      router.refresh();
+      if (onRefresh) void onRefresh();
+      else router.refresh();
       onDone?.();
     } catch {
       setStatus({ type: "error", message: t.network });
