@@ -8,6 +8,8 @@ import { realHref } from "../lib/address-typing";
 // 所以过渡就绪时看一眼地址：和上一次播的时候一样就是没换页，直接跳过这次过渡（内容立刻换上，不闪）。
 const pageOf = () => realHref().split("#")[0];
 let shown = typeof window === "undefined" ? "" : pageOf();
+// 页面自己用 pushState 换了地址（友人帐观星台切人）：把当前地址记成“已经播过”，接下来的内容变化不再整页过渡
+export const keepPage = () => { shown = pageOf(); };
 
 function onUpdate() {
   const page = pageOf();

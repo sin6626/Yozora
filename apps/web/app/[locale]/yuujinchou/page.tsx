@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import PageLoading from "@/components/page-loading";
-import { YuujinchouObservatoryStatic, YuujinchouState } from "@/components/yuujinchou-states";
+import { YuujinchouObservatoryPage, YuujinchouState } from "@/components/yuujinchou-states";
 import { getLocale } from "@/lib/i18n/server";
 import { yuujinchouIndexMetadata } from "@/lib/page-metadata";
 import { getYuujinchouDefaultPage } from "@/lib/yuujinchou-data";
@@ -15,7 +15,7 @@ async function Observatory() {
   const result = await getYuujinchouDefaultPage(await getLocale());
   switch (result.status) {
     case "ok":
-      return <YuujinchouObservatoryStatic view={result.view} roster={result.roster} />;
+      return <YuujinchouObservatoryPage view={result.view} roster={result.roster} />;
     case "error":
       console.error(`[yuujinchou] failed to load index (code=${result.code})`);
       return <YuujinchouState kind="error" retryHref="/yuujinchou" />;

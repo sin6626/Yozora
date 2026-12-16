@@ -236,7 +236,7 @@
 }
 
 /* 中文、日文的小标签和名字拉开一点字距；英文不拉 */
-:is(.yuujinchou-kicker, .yuujinchou-label, .yuujinchou-tabs button):is(:lang(zh), :lang(ja)) {
+:is(.yuujinchou-kicker, .yuujinchou-label, .yuujinchou-tabs button, .yuujinchou-dial button):is(:lang(zh), :lang(ja)) {
   letter-spacing: 0.12em;
 }
 
@@ -710,6 +710,335 @@
   margin-top: var(--space-4);
 }
 
+/* —— Y06b：活的观星台 —— */
+
+/* Live2D 叠在服务端先画好的静态立绘上面，就绪后自己淡入；画布是透明的，就绪后底下那张立绘要藏起来，不然全身、换表情时透出两层 */
+.yuujinchou-live2d {
+  position: absolute;
+  inset: 0;
+}
+
+.yuujinchou-figure > img {
+  transition: opacity 320ms var(--ease-out);
+}
+
+.yuujinchou-figure:has(.yuujinchou-live2d [data-stage-state="ready"]) > img {
+  opacity: 0;
+}
+
+/* 舞台左上角的一行小字：星光正在落位 / 当前以静帧立绘呈像 */
+.yuujinchou-stage-badge {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  pointer-events: none;
+}
+
+.yuujinchou-stage-badge[data-state="loading"]::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  animation: yuujinchou-blink 900ms var(--ease-out) infinite alternate;
+}
+
+@keyframes yuujinchou-blink {
+  from {
+    opacity: 0.25;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* 表情拨盘：观测环右半圈的五个刻位（--a 是角度，CSS 三角函数摆位，不在脚本里算），当前那档是一颗亮星 */
+.yuujinchou-dial {
+  --r: calc(min(92cqw, 86cqh) / 2);
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+}
+
+.yuujinchou-dial li {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 0;
+  height: 0;
+  translate: calc(cos(var(--a)) * var(--r)) calc(sin(var(--a)) * var(--r));
+}
+
+.yuujinchou-dial button {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 2rem;
+  padding: 0 var(--space-2) 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  translate: -5px -1rem;
+  transition: color var(--duration-fast);
+}
+
+.yuujinchou-dial button::before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--muted-foreground);
+  opacity: 0.6;
+  transition: scale var(--duration-base) var(--ease-out), opacity var(--duration-base), background-color var(--duration-base), box-shadow var(--duration-base);
+}
+
+@media (hover: hover) {
+  .yuujinchou-dial button:hover {
+    color: var(--foreground);
+  }
+}
+
+.yuujinchou-dial button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.yuujinchou-dial button[aria-pressed="true"] {
+  color: var(--foreground);
+}
+
+.yuujinchou-dial button[aria-pressed="true"]::before {
+  opacity: 1;
+  scale: 1.8;
+  background: var(--foreground);
+  box-shadow: 0 0 8px 2px var(--star-glow);
+}
+
+/* 眼镜、半身/全身：舞台右上角两颗小按钮 */
+.yuujinchou-stage-tools {
+  position: absolute;
+  right: 0;
+  top: 0;
+  display: flex;
+  gap: var(--space-1);
+}
+
+.yuujinchou-tool {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: color var(--duration-fast), background-color var(--duration-fast);
+}
+
+@media (hover: hover) {
+  .yuujinchou-tool:hover {
+    background: var(--accent);
+    color: var(--foreground);
+  }
+}
+
+.yuujinchou-tool:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.yuujinchou-tool[aria-pressed="true"] {
+  background: var(--primary-soft);
+  color: var(--foreground);
+}
+
+/* 手机的一排表情按钮（宽屏用环上的拨盘，这一排不显示） */
+.yuujinchou-expr-row {
+  display: none;
+}
+
+
+/* 换人：旧的稍微淡下去等新一位到；到了从一侧浮上来 */
+.yuujinchou-observatory :is(.yuujinchou-figure, .yuujinchou-dossier) {
+  transition: opacity 200ms var(--ease-out);
+}
+
+.yuujinchou-observatory[data-pending] :is(.yuujinchou-figure, .yuujinchou-dossier) {
+  opacity: 0.45;
+}
+
+.yuujinchou-figure[data-arrived] {
+  animation: yuujinchou-arrive-figure 420ms var(--ease-out);
+}
+
+.yuujinchou-dossier[data-arrived] {
+  animation: yuujinchou-arrive-dossier 320ms var(--ease-out);
+}
+
+@keyframes yuujinchou-arrive-figure {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+
+@keyframes yuujinchou-arrive-dossier {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* 眉标右边一颗复制专属直链的小按钮 */
+.yuujinchou-kicker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.yuujinchou-copy {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: color var(--duration-fast), background-color var(--duration-fast);
+}
+
+@media (hover: hover) {
+  .yuujinchou-copy:hover {
+    background: var(--accent);
+    color: var(--foreground);
+  }
+}
+
+.yuujinchou-copy:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.yuujinchou-copy[data-copied] {
+  color: var(--success);
+}
+
+/* 档案正文里的链接 */
+:is(.yuujinchou-first, .yuujinchou-memory-text) a {
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--link) 40%, transparent);
+  text-underline-offset: 0.2em;
+}
+
+/* 记忆碎片：日期倒序，左列旧式数字日期，右列正文和配图 */
+.yuujinchou-memories {
+  display: grid;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.yuujinchou-memory {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.yuujinchou-memory time {
+  color: var(--muted-foreground);
+  font-family: var(--yuu-oldstyle);
+  font-size: 1.0625rem;
+  font-variant-numeric: oldstyle-nums tabular-nums;
+  line-height: var(--leading-normal);
+}
+
+.yuujinchou-memory-text p {
+  margin: 0 0 var(--space-2);
+  font-family: var(--yuu-wenkai);
+  line-height: var(--leading-relaxed);
+}
+
+.yuujinchou-memory-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.yuujinchou-memory-zoom {
+  display: block;
+  width: 10rem;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--muted);
+  cursor: zoom-in;
+}
+
+.yuujinchou-memory-zoom img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+}
+
+.yuujinchou-memory-zoom:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.yuujinchou-empty-note {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+}
+
+/* 回应：评论区本身在标签里，不再要“评论”大标题（留给读屏）和上边距 */
+.yuujinchou-replies .comments {
+  margin-top: 0;
+}
+
+.yuujinchou-replies .comments > h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* —— 平板与手机：舞台在上，头像排夹在中间，档案在下面自然往下排 —— */
 @media (max-width: 63.99rem) {
   .yuujinchou {
@@ -745,6 +1074,72 @@
     -webkit-mask-image: none;
     mask-image: none;
   }
+
+  /* 环上的拨盘收起，换成舞台下面一排互斥的按钮；眼镜、镜头也挪进这一排 */
+  .yuujinchou-dial,
+  .yuujinchou-stage-tools {
+    display: none;
+  }
+
+  .yuujinchou-observatory[data-controls] {
+    grid-template-areas:
+      "stage"
+      "controls"
+      "roster"
+      "dossier";
+  }
+
+  /* 表情一组、眼镜和镜头一组：放得下就一行，放不下两组各占一行，不会把一颗按钮单独挤到下一行 */
+  .yuujinchou-expr-row {
+    grid-area: controls;
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2) var(--space-3);
+    margin-top: calc(var(--space-8) * -1);
+  }
+
+  .yuujinchou-expr-group,
+  .yuujinchou-expr-tools {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .yuujinchou-expr-tools {
+    gap: var(--space-1);
+  }
+
+  .yuujinchou-expr-group > button {
+    height: 2rem;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-full);
+    background: transparent;
+    color: var(--muted-foreground);
+    font: inherit;
+    font-size: var(--text-xs);
+    cursor: pointer;
+    transition: color var(--duration-fast), background-color var(--duration-fast), border-color var(--duration-fast);
+  }
+
+  .yuujinchou-expr-group > button[aria-pressed="true"] {
+    border-color: color-mix(in srgb, var(--primary) 55%, transparent);
+    background: var(--primary-soft);
+    color: var(--foreground);
+  }
+
+  .yuujinchou-expr-group > button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  .yuujinchou-observatory[data-controls] .yuujinchou-roster {
+    margin-top: 0;
+  }
 }
 
 @media (max-width: 39.99rem) {
@@ -754,6 +1149,11 @@
 
   .yuujinchou-roster {
     margin-top: calc(var(--space-8) * -1);
+  }
+
+  .yuujinchou-memory {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
   }
 }
 
@@ -765,7 +1165,15 @@
 
   .yuujinchou-silhouette-seal,
   .yuujinchou-seal-line[data-error],
-  .yuujinchou-state[data-kind="error"] .yuujinchou-state-star {
+  .yuujinchou-state[data-kind="error"] .yuujinchou-state-star,
+  .yuujinchou-stage-badge::before,
+  .yuujinchou-figure[data-arrived],
+  .yuujinchou-dossier[data-arrived] {
     animation: none;
+  }
+
+  .yuujinchou-observatory :is(.yuujinchou-figure, .yuujinchou-dossier),
+  .yuujinchou-dial button::before {
+    transition: none;
   }
 }

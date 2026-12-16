@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import YuujinchouSeal from "@/components/yuujinchou-seal";
-import { YuujinchouObservatoryStatic, YuujinchouState } from "@/components/yuujinchou-states";
+import { YuujinchouObservatoryPage, YuujinchouState } from "@/components/yuujinchou-states";
 import { getLocale } from "@/lib/i18n/server";
 import { yuujinchouCharacterMetadata } from "@/lib/page-metadata";
 import { getYuujinchouCharacterForRequest } from "@/lib/yuujinchou-data";
@@ -24,7 +24,7 @@ export default async function YuujinchouCharacterPage({ params }: { params: Prom
   const result = await getYuujinchouCharacterForRequest(decoded, await getLocale());
   switch (result.status) {
     case "ok":
-      return <YuujinchouObservatoryStatic view={result.view} roster={result.roster} />;
+      return <YuujinchouObservatoryPage view={result.view} roster={result.roster} />;
     case "locked":
       // 没解锁：只把 slug 和站长写的提示交给封印页，名字、立绘、记忆、commentRefId 都不进页面
       return <YuujinchouSeal slug={result.slug} lockHint={result.lockHint} />;

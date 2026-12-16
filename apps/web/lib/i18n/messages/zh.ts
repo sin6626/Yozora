@@ -692,6 +692,7 @@ const zh = {
     switching: "正在转动星盘…",
     switchFailed: "切换角色失败，请稍后重试。",
     zoomImage: "查看记忆配图",
+    zoomImageOf: msg<[alt: string]>("查看记忆配图：{alt}"),
   },
 };
 
