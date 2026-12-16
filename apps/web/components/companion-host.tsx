@@ -134,7 +134,8 @@ export default function CompanionHost({ sheets }: { sheets: CompanionSheets }) {
   const locale = useLocale();
   const t = useT().companion;
   const path = splitLocale(pathname, locales).path;
-  const hidden = path === "/debug" || path.startsWith("/debug/"); // 调试页有自己的预览实例
+  // 调试页有自己的预览实例；友人帐观星台里站着 Live2D 的久遠真，右下角不再放第二个她，也不和舞台抢帧
+  const hidden = ["/debug", "/yuujinchou"].some((base) => path === base || path.startsWith(`${base}/`));
 
   const presence = usePresenceStore((state) => state);
   const collapsedPref = useSyncExternalStore(watchPref, readPref, () => null);

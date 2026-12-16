@@ -35,6 +35,9 @@ import ThinkingPreview from "./thinking-preview";
 import ToastButtons from "./toast-buttons";
 import CompanionPreview from "./companion-preview";
 import YuujinchouLive2DPreview from "./yuujinchou-live2d-preview";
+import YuujinchouFallbackPreview from "./yuujinchou-states-preview";
+import YuujinchouSeal from "@/components/yuujinchou-seal";
+import { YuujinchouState } from "@/components/yuujinchou-states";
 import { getSiteContent } from "@/lib/blog-data";
 
 // 评论悬浮窗的示例消息（不读库）
@@ -410,6 +413,21 @@ export default function DebugPage() {
             <h2>友人帐 2.5D Live2D 舞台冒烟</h2>
             <p className="post-meta">components/yuujinchou-live2d-stage.tsx + yuujinchou-portrait-stage.tsx：通过 next/dynamic 懒加载本地 /api/yuujinchou/local-live2d/kuon-shin/v2/ 42 件 WebP 贴图，支持 5 档表情、眼镜、半身/全身与三级降级静态立绘（未设 SHIN_FRIENDS_LOCAL_DIR 时自动平滑回退 poster）</p>
             <YuujinchouLive2DPreview />
+          </li>
+          <li id="debug-yuujinchou-states" style={{ "--yuu-min-h": "0px" } as CSSProperties}>
+            <h2>友人帐观星台全态</h2>
+            <p className="post-meta">b-sealed 封印页（yuujinchou-seal.tsx）：观测环里只有通用匿名剪影，右边匿名眉标、· · ·、信纸横线口令；第一份带站长写的提示（lockHint），可以真的输一次口令看横线变红轻晃（示例 slug 不存在，服务端按口令错处理）</p>
+            <div data-testid="yuu-seal-hint"><YuujinchouSeal slug="debug-sealed" lockHint="我们第一次一起看星星的那座城市" /></div>
+            <p className="post-meta">不带提示、刚输错一次（横线变红，提示口令不对）</p>
+            <div data-testid="yuu-seal-wrong"><YuujinchouSeal slug="debug-sealed" initialState={{ ok: false, code: "wrong_password", attempt: 1 }} /></div>
+            <p className="post-meta">输错太多次被限流（15 分钟 10 次）</p>
+            <div data-testid="yuu-seal-limited"><YuujinchouSeal slug="debug-sealed" initialState={{ ok: false, code: "rate_limited", retryAfterSeconds: 840, attempt: 1 }} /></div>
+            <p className="post-meta">yuujinchou-states.tsx：没接友人帐仓库、仓库里没有公开的同行者、这次没读到（类名是 yuujinchou-state，不是站内 404 的 .empty-state）</p>
+            <div data-testid="yuu-state-unconfigured"><YuujinchouState kind="unconfigured" /></div>
+            <div data-testid="yuu-state-empty"><YuujinchouState kind="empty" /></div>
+            <div data-testid="yuu-state-error"><YuujinchouState kind="error" retryHref="/debug" /></div>
+            <p className="post-meta">WebGL2 用不了、贴图拉不到时：观测环里的 Live2D 舞台退回静态立绘</p>
+            <YuujinchouFallbackPreview />
           </li>
         </ul>
       </div>

@@ -68,8 +68,9 @@ try {
     };
   })()`);
   assert.equal(more.label, "其他角落", "更多面板有和其他面板一样的小标题");
-  assert.deepEqual(more.texts, ["作品 夜里敲出来的小东西", "友链 夜空里的邻居们", "一言 朋友们说过的好句子", "思考 读到什么，想到什么"], "更多面板的四项和说明");
-  assert.deepEqual(more.hrefs, ["/projects", "/friends", "/says", "/thinking"]);
+  // 2026-12-16 预期变更：友人帐（/yuujinchou）加在“其他角落”第一行，四项变五项
+  assert.deepEqual(more.texts, ["友人帐 一路同行的人", "作品 夜里敲出来的小东西", "友链 夜空里的邻居们", "一言 朋友们说过的好句子", "思考 读到什么，想到什么"], "更多面板的五项和说明");
+  assert.deepEqual(more.hrefs, ["/yuujinchou", "/projects", "/friends", "/says", "/thinking"]);
   assert.ok(more.column, "一栏上下排");
   assert.equal(more.icons, 0, "行里不放图标，和分类一样用小星");
   assert.ok(more.looks.every((look) => look === timelineLook.row), `行的字号、内边距、行高和时间线面板的分类一样（${more.looks[0]} / ${timelineLook.row}）`);
