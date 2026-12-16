@@ -645,6 +645,13 @@ const zh = {
     rosterHint: "左右方向键可切换观星位",
     stageLabel: msg<[name: string]>("{name} 的观星舞台"),
     expressionsLabel: "切换表情",
+    expressions: {
+      calm_truth: { short: "沉静", label: "沉静求真" },
+      curious: { short: "好奇", label: "好奇追问" },
+      focused: { short: "专注", label: "认真专注" },
+      startled: { short: "微愣", label: "微愣" },
+      sleepy: { short: "困倦", label: "困倦疲惫" },
+    },
     glassesOn: "戴上眼镜",
     glassesOff: "摘下眼镜",
     cameraBust: "半身视角",

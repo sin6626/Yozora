@@ -21,6 +21,7 @@ export interface YuujinchouLive2DStageProps {
   cameraPreset?: CameraPreset;
   fetchTimeoutMs?: number;
   forceFallback?: boolean;
+  showPoster?: boolean;
   className?: string;
   ariaLabel?: string;
   onLoadStateChange?: (state: YuujinchouStageLoadState) => void;
@@ -42,6 +43,7 @@ export default function YuujinchouLive2DStage({
   cameraPreset = "bust",
   fetchTimeoutMs = 8000,
   forceFallback = false,
+  showPoster = true,
   className,
   ariaLabel,
   onLoadStateChange,
@@ -165,24 +167,26 @@ export default function YuujinchouLive2DStage({
         overflow: "hidden",
       }}
     >
-      {/* eslint-disable-next-line @next/next/no-img-element -- 友人帐代理/图床立绘，不走 Next 图片优化 */}
-      <img
-        src={posterUrl}
-        alt={posterAlt}
-        draggable={false}
-        style={{
-          position: "absolute",
-          inset: 0,
-          width: "100%",
-          height: "100%",
-          objectFit: "cover",
-          objectPosition: "50% 18%",
-          opacity: isCanvasReady ? 0 : 1,
-          transition: "opacity 320ms ease",
-          pointerEvents: "none",
-          userSelect: "none",
-        }}
-      />
+      {showPoster && (
+        /* eslint-disable-next-line @next/next/no-img-element -- 友人帐代理/图床立绘，不走 Next 图片优化 */
+        <img
+          src={posterUrl}
+          alt={posterAlt}
+          draggable={false}
+          style={{
+            position: "absolute",
+            inset: 0,
+            width: "100%",
+            height: "100%",
+            objectFit: "contain",
+            objectPosition: "center bottom",
+            opacity: isCanvasReady ? 0 : 1,
+            transition: "opacity 320ms ease",
+            pointerEvents: "none",
+            userSelect: "none",
+          }}
+        />
+      )}
       {!forceFallback && (
         <canvas
           key={`${rigUrl}::${assetBaseUrl}`}

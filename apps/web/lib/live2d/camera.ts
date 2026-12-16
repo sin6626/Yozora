@@ -179,7 +179,8 @@ export class CameraController {
 	}
 
 	private resolveEffectiveTop(viewportW: number): number {
-		const needsTopSafe = viewportW < CAMERA_NARROW_BREAKPOINT_PX || this.inset.bottom > 0;
+		// 仅在调用方启用了底部避让抽屉且窄屏时追加顶部安全区；常规嵌入舞台保持 0，保证各视口尺寸与静态 poster 1:1 比例重合
+		const needsTopSafe = this.inset.bottom > 0 && viewportW < CAMERA_NARROW_BREAKPOINT_PX;
 		return needsTopSafe ? Math.max(this.inset.top, CAMERA_TOP_BADGE_SAFE_PX) : this.inset.top;
 	}
 

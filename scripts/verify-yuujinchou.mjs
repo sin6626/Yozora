@@ -917,6 +917,12 @@ const yuujinchouAuth = loadTs("../apps/web/lib/yuujinchou-auth.ts", {
   assert.equal(zhMod.default.nav.moreLinks.yuujinchou.label, "友人帐");
   assert.equal(zhMod.default.nav.moreLinks.yuujinchou.note, "一路同行的人");
   assert.equal(typeof zhMod.default.yuujinchou.sealSubmit, "string");
+  for (const id of ["calm_truth", "curious", "focused", "startled", "sleepy"]) {
+    const entry = zhMod.default.yuujinchou.expressions?.[id];
+    assert.equal(typeof entry?.short, "string", `zh.yuujinchou.expressions.${id}.short 必须存在`);
+    assert.equal(typeof entry?.label, "string", `zh.yuujinchou.expressions.${id}.label 必须存在`);
+    assert.ok(entry.short.trim().length > 0 && entry.label.trim().length > 0);
+  }
 
   const i18nConfig = loadTs("../apps/web/lib/i18n/config.ts");
   const sampleParsed = yuujinchou.parseYuujinchouIndex(makeSampleIndex());

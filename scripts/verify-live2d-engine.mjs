@@ -528,6 +528,73 @@ function createTsLoader(baseDir, extraGlobals = {}) {
   assert.equal(portraitMod.exports.formatFocalPoint({ x: 0.5, y: 0.25 }), "50% 25%");
   assert.equal(portraitMod.exports.formatFocalPoint({ x: -0.3, y: 1.5 }), "0% 100%");
   assert.equal(portraitMod.exports.formatFocalPoint({ x: Number.NaN, y: 0.4 }), "50% 40%");
+
+  // 6. YuujinchouLive2DStage: showPoster 默认渲染 contain+center bottom，showPoster=false 时不渲染重复 img
+  const stageSrc = readFileSync(path.join(ROOT, "apps/web/components/yuujinchou-live2d-stage.tsx"), "utf8");
+  const stageCode = ts.transpileModule(stageSrc, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  }).outputText;
+  const stageMod = { exports: {} };
+  const jsxNode = (type, props) => ({ type, props });
+  vm.runInNewContext(stageCode, {
+    module: stageMod,
+    exports: stageMod.exports,
+    require: (id) => {
+      if (id === "react/jsx-runtime") return { jsx: jsxNode, jsxs: jsxNode };
+      if (id === "react") {
+        return {
+          useRef: (init) => ({ current: init }),
+          useState: (init) => [init, () => {}],
+          useEffect: () => {},
+        };
+      }
+      if (id === "@/lib/live2d") return { createLive2DEngine: () => ({ attach() {}, destroy() {}, setExpression() {}, setGlasses() {}, setCameraPreset() {} }) };
+      return require(id);
+    },
+  });
+  const YuujinchouLive2DStage = stageMod.exports.default;
+  const collectChildren = (node) => {
+    const raw = node?.props?.children;
+    return (Array.isArray(raw) ? raw : [raw]).filter(Boolean);
+  };
+  const defaultTree = YuujinchouLive2DStage({
+    rigUrl: "/rig.json",
+    assetBaseUrl: "/v2/",
+    posterUrl: "/poster.webp",
+    posterAlt: "Kuon Shin",
+  });
+  const defaultChildren = collectChildren(defaultTree);
+  const defaultImg = defaultChildren.find((c) => c.type === "img");
+  const defaultCanvas = defaultChildren.find((c) => c.type === "canvas");
+  assert.ok(defaultImg, "默认 showPoster=true 必须渲染内部 poster <img>");
+  assert.ok(defaultCanvas, "默认必须渲染 <canvas>");
+  assert.equal(defaultImg.props.style.objectFit, "contain", "内部 poster 必须统一为 object-fit: contain");
+  assert.equal(defaultImg.props.style.objectPosition, "center bottom", "内部 poster 必须统一为 object-position: center bottom");
+
+  const noPosterTree = YuujinchouLive2DStage({
+    rigUrl: "/rig.json",
+    assetBaseUrl: "/v2/",
+    posterUrl: "/poster.webp",
+    posterAlt: "Kuon Shin",
+    showPoster: false,
+  });
+  const noPosterChildren = collectChildren(noPosterTree);
+  assert.equal(noPosterChildren.some((c) => c.type === "img"), false, "showPoster=false 时绝不渲染重复的内部 <img>");
+  assert.equal(noPosterChildren.some((c) => c.type === "canvas"), true, "showPoster=false 时必须保留单一 <canvas>");
+  // 7. CameraController 无额外 inset 时在任意 4:5 视口下保持 1:1 比例不变（与静态 poster 0px 漂移）
+  const { CameraController } = createTsLoader(LIVE2D_DIR)("camera.ts");
+  const cam = new CameraController({
+    bust: { centerX: 544, centerY: 420, visibleHeight: 760 },
+    full: { centerX: 544, centerY: 816, visibleHeight: 1680 },
+  });
+  const refTransform = cam.computeTransform(720, 900);
+  for (const [w, h] of [[295, 368.75], [455, 568.75], [531, 663.75], [800, 1000]]) {
+    const t = cam.computeTransform(w, h);
+    assert.ok(Math.abs(t.offsetX - refTransform.offsetX) < 1e-6, `${w}x${h} offsetX 必须与 720x900 一致`);
+    assert.ok(Math.abs(t.offsetY - refTransform.offsetY) < 1e-6, `${w}x${h} offsetY 必须与 720x900 一致`);
+    assert.ok(Math.abs(t.scaleX - refTransform.scaleX) < 1e-6, `${w}x${h} NDC scaleX 必须与 720x900 一致`);
+    assert.ok(Math.abs(t.scaleY - refTransform.scaleY) < 1e-6, `${w}x${h} NDC scaleY 必须与 720x900 一致`);
+  }
 }
 
-console.log("PASS live2d engine: 13 trimmed files, zero mediapipe/deps, zero non-yuujinchou static imports, rig validation, safe texture URL, stage-rect pointer, DPR cap, timeout/abort, lifecycle, lost-context fallback, custom expressions & focalPoint");
+console.log("PASS live2d engine: 13 trimmed files, zero mediapipe/deps, zero non-yuujinchou static imports, rig validation, safe texture URL, stage-rect pointer, DPR cap, timeout/abort, lifecycle, lost-context fallback, custom expressions, focalPoint & showPoster");
