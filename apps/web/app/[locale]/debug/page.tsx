@@ -34,6 +34,7 @@ import SaySkyPreview from "./say-sky-preview";
 import ThinkingPreview from "./thinking-preview";
 import ToastButtons from "./toast-buttons";
 import CompanionPreview from "./companion-preview";
+import YuujinchouLive2DPreview from "./yuujinchou-live2d-preview";
 import { getSiteContent } from "@/lib/blog-data";
 
 // 评论悬浮窗的示例消息（不读库）
@@ -404,6 +405,11 @@ export default function DebugPage() {
           <li>
             <h2>页面切换动画</h2>
             <p className="post-meta">点击左侧任意导航即可看到，样式在 globals.css 末尾的 page-switch</p>
+          </li>
+          <li id="debug-yuujinchou-live2d">
+            <h2>友人帐 2.5D Live2D 舞台冒烟</h2>
+            <p className="post-meta">components/yuujinchou-live2d-stage.tsx + yuujinchou-portrait-stage.tsx：通过 next/dynamic 懒加载本地 /api/yuujinchou/local-live2d/kuon-shin/v2/ 42 件 WebP 贴图，支持 5 档表情、眼镜、半身/全身与三级降级静态立绘（未设 SHIN_FRIENDS_LOCAL_DIR 时自动平滑回退 poster）</p>
+            <YuujinchouLive2DPreview />
           </li>
         </ul>
       </div>
