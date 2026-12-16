@@ -96,3 +96,5 @@
 2026-12-10：新增全站右下角状态伴侣（方向 C 小夜灯，默认通过 `theme/yozora.companion` 开关控制、图集走 R2 不进公开仓）与 Presence 云函数 `typing` 独立速率通道，详见[伴侣需求变更单](./companion-prd.md)与[站长状态说明](./owner-presence.md)。
 
 2026-12-11：新增纯原生 macOS 菜单栏输入速率小工具 `Yozora Pulse`（`tools/companion-mac/`），独立向 `/fn/ps/update` 的 `typing` 通道上报量化速率，零密钥入库，运行期配置位于 `~/.config/yozora-companion/config.json`，详见[需求文档](./companion-mac-prd.md)与[使用说明](../tools/companion-mac/README.md)。
+
+2026-12-17：新增「友人帐（`shin-friends`）」模块（`/yuujinchou`、`/yuujinchou/[slug]`，`B · 观星台` 方向，角色私有数据存放于独立私有仓不入公开仓）：包含 Core `yuujinchouOptions` 加密配置通道与 `CollectionRefTypes.Yuujinchou` 安全评论扩展、Admin `#/setting?group=yuujinchou` 配置页、Web 隐私锁/限流/媒体代理/Webhook 热刷新、按需加载的纯 WebGL2 2.5D Live2D 引擎（支持静态 `poster` 三级降级），以及全链路离线 E2E（`scripts/e2e/yuujinchou.mjs`、`scripts/e2e/admin-yuujinchou-settings.mjs`）；架构细则见根目录 [AGENTS.md](../AGENTS.md)。
