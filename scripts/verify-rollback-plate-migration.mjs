@@ -432,6 +432,7 @@ function makeInMemoryDb(dbName, backingStore, { onUpdate } = {}) {
   const webhookEvents = loadTs('../apps/web/lib/webhook-events.ts')
   const revalidatedTags = []
   let notebookInvalidates = 0
+  let yuujinchouInvalidates = 0
   const routeMod = loadTs('../apps/web/app/api/webhooks/mix-space/route.ts', {
     Buffer,
     process,
@@ -441,9 +442,11 @@ function makeInMemoryDb(dbName, backingStore, { onUpdate } = {}) {
         ? webhookEvents
         : id.endsWith('/lib/notebook-data')
           ? { invalidateNotebookConfigAndCache: () => { notebookInvalidates++ } }
-          : id === 'next/cache'
-            ? { revalidateTag: (tag) => revalidatedTags.push(tag) }
-            : webRequire(id),
+          : id.endsWith('/lib/yuujinchou-data')
+            ? { invalidateYuujinchouConfigAndCache: () => { yuujinchouInvalidates++ } }
+            : id === 'next/cache'
+              ? { revalidateTag: (tag) => revalidatedTags.push(tag) }
+              : webRequire(id),
   })
   const prevSecret = process.env.MIX_SPACE_WEBHOOK_SECRET
   const testSecret = 'rollback-webhook-test-secret'
@@ -455,6 +458,7 @@ function makeInMemoryDb(dbName, backingStore, { onUpdate } = {}) {
     assert.deepEqual(await response.json(), { event: 'CONTENT_REFRESH', revalidated: true })
     assert.deepEqual([...revalidatedTags].sort(), [...webhookEvents.allTags].sort(), 'CONTENT_REFRESH 必须使全部公开缓存标签失效')
     assert.equal(notebookInvalidates, 1, 'CONTENT_REFRESH 必须同步失效小本子配置与索引缓存')
+    assert.equal(yuujinchouInvalidates, 1, 'CONTENT_REFRESH 必须同步失效友人帐配置与索引缓存')
   } finally {
     if (prevSecret === undefined) delete process.env.MIX_SPACE_WEBHOOK_SECRET
     else process.env.MIX_SPACE_WEBHOOK_SECRET = prevSecret

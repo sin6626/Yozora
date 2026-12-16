@@ -9,6 +9,7 @@ import { zh } from "@/lib/i18n/messages";
 import { localize } from "@/lib/i18n/msg";
 import { loadCoverFont, loadImage, ogSize } from "@/lib/og";
 import { createOgCache, matchesIfNoneMatch, ogCacheKey, ogEtag, ogRenderKey } from "@/lib/og-cache";
+import { getPublicYuujinchouCharacter } from "@/lib/yuujinchou-data";
 
 const ogCache = createOgCache();
 // 稳定 URL 的 OG 图要求共享代理每次回源校验可见性与 ETag，防止内容改为加密/定时/删除/改名后仍被代理缓存交付旧图。
@@ -57,6 +58,22 @@ async function loadCard(query: URLSearchParams, lang: string): Promise<Cover | n
     if (!page) return null;
     const content = await translated(page.id, lang, { title: page.title, description: page.subtitle });
     return { kind: "page", title: content.title, caption: content.description ?? "", seed: page.id };
+  }
+  if (type === "yuujinchou") {
+    const entry = lang === defaultLocale ? zh.nav.moreLinks.yuujinchou : localize(zh, (await getI18nBundle(lang)).messages).nav.moreLinks.yuujinchou;
+    const slug = query.get("slug");
+    if (!slug) {
+      return { kind: "page", title: entry.label, caption: entry.note, seed: "yuujinchou:index" };
+    }
+    // 严格调用匿名 getPublicYuujinchouCharacter（绝不读解锁 Cookie），locked / draft / 缺失一律返回 null -> 404
+    const character = await getPublicYuujinchouCharacter(slug, lang);
+    if (!character) return null;
+    return {
+      kind: "page",
+      title: character.name,
+      caption: kicker(entry.label, character.worldRole, character.summary),
+      seed: `yuujinchou:${character.slug}`,
+    };
   }
   return null;
 }

@@ -160,6 +160,9 @@ const ts = require('typescript')
       getSiteDescription: async () => ({ text: 'desc' }),
       getSiteSettings: async () => ({ name: 'Sin’s Yozora' }),
     },
+    '@/lib/yuujinchou-data': {
+      getPublicYuujinchouCharacter: async () => null,
+    },
     '@/lib/date': { formatDate: () => '2026-12-14' },
     '@/lib/i18n/config': i18nConfig,
     '@/lib/i18n/data': { getI18nBundle: async () => ({ messages: {} }) },

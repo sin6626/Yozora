@@ -22,6 +22,7 @@ const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKi
 const calls = []
 let failInvalidation = false
 let notebookInvalidates = 0
+let yuujinchouInvalidates = 0
 const module = { exports: {} }
 vm.runInNewContext(code, {
   module, exports: module.exports, Buffer, process, Response,
@@ -29,12 +30,14 @@ vm.runInNewContext(code, {
     ? webhookEvents
     : id.endsWith('/lib/notebook-data')
       ? { invalidateNotebookConfigAndCache: () => { notebookInvalidates++ } }
-      : id === 'next/cache'
-        ? { revalidateTag: (...args) => {
-          if (failInvalidation) throw new Error('storage unavailable')
-          calls.push(args)
-        } }
-        : require(id),
+      : id.endsWith('/lib/yuujinchou-data')
+        ? { invalidateYuujinchouConfigAndCache: () => { yuujinchouInvalidates++ } }
+        : id === 'next/cache'
+          ? { revalidateTag: (...args) => {
+            if (failInvalidation) throw new Error('storage unavailable')
+            calls.push(args)
+          } }
+          : require(id),
 })
 const previous = process.env.MIX_SPACE_WEBHOOK_SECRET
 const secret = 'local-test-secret-not-a-real-credential'
@@ -98,11 +101,15 @@ try {
   assert.equal(notebookInvalidates, 0, 'invalid OPTION_UPDATE id must be rejected before invalidation')
   assert.deepEqual(await tagsFor('OPTION_UPDATE', JSON.stringify({ id, key: 'notebookOptions' })), ['notebook'])
   assert.equal(notebookInvalidates, 1, 'OPTION_UPDATE(notebookOptions) must invalidate notebook config and cache')
+  assert.equal(yuujinchouInvalidates, 0, 'OPTION_UPDATE(notebookOptions) must not invalidate yuujinchou config/cache')
+  assert.deepEqual(await tagsFor('OPTION_UPDATE', JSON.stringify({ id, key: 'yuujinchouOptions' })), ['yuujinchou'])
+  assert.equal(yuujinchouInvalidates, 1, 'OPTION_UPDATE(yuujinchouOptions) must invalidate yuujinchou config and cache')
   // AI i18n 译文更新：载荷只有 { langs }，没有内容 ID
   assert.deepEqual(await tagsFor('I18N_UPDATE', JSON.stringify({ langs: ['en'] })), ['i18n'])
   assert.deepEqual(await tagsFor('OWNER_UPDATE', JSON.stringify({ id })), ['blog:navigation'])
-  assert.deepEqual((await tagsFor('CONTENT_REFRESH', '"restore_done"')).sort(), ['activity-sky', 'blog:ai', 'blog:categories', 'blog:comments', 'blog:links', 'blog:murmurs', 'blog:navigation', 'blog:notes', 'blog:pages', 'blog:posts', 'blog:projects', 'blog:recently', 'blog:says', 'blog:theme', 'i18n', 'notebook'])
+  assert.deepEqual((await tagsFor('CONTENT_REFRESH', '"restore_done"')).sort(), ['activity-sky', 'blog:ai', 'blog:categories', 'blog:comments', 'blog:links', 'blog:murmurs', 'blog:navigation', 'blog:notes', 'blog:pages', 'blog:posts', 'blog:projects', 'blog:recently', 'blog:says', 'blog:theme', 'i18n', 'notebook', 'yuujinchou'])
   assert.equal(notebookInvalidates, 2, 'CONTENT_REFRESH must also invalidate notebook config and cache')
+  assert.equal(yuujinchouInvalidates, 2, 'CONTENT_REFRESH must also invalidate yuujinchou config and cache')
   for (const event of ['READER_CREATE', 'LINK_APPLY', 'VISITOR_ONLINE', 'OPTION_CREATE']) await expectStatus(event, JSON.stringify({ id }), 400)
   await expectStatus('NOTE_UPDATE', JSON.stringify({ id: 'bad' }), 400)
   await expectStatus('NOTE_UPDATE', JSON.stringify({ langs: ['en'] }), 400)

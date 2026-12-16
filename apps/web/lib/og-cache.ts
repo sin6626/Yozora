@@ -42,6 +42,11 @@ export function ogCacheKey(query: URLSearchParams, lang: string): string | null 
     const slug = query.get("slug");
     return slug ? JSON.stringify([lang, "page", slug]) : null;
   }
+  if (type === "yuujinchou") {
+    const slug = query.get("slug");
+    if (!slug) return JSON.stringify([lang, "yuujinchou"]);
+    return /^[a-z0-9][a-z0-9-]{1,47}$/.test(slug) ? JSON.stringify([lang, "yuujinchou", slug]) : null;
+  }
   return null;
 }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { createHash, randomBytes, scryptSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash, createHmac, randomBytes, scryptSync } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -659,6 +659,7 @@ const yuujinchouAuth = loadTs("../apps/web/lib/yuujinchou-auth.ts", {
       yuujinchouAuth.verifyUnlockCookie(setCalls[0].value, "locked-friend", LOCK_HASH),
       true,
     );
+    console.log("PASS yuujinchou Y04a: schema, cross-slug isolation, 5-state data layer, async scrypt semaphore, 4096 rate-limit cap, prod secret gate, unlock action, character action & CommentRefreshContext");
   } finally {
     if (origNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = origNodeEnv;
@@ -669,4 +670,315 @@ const yuujinchouAuth = loadTs("../apps/web/lib/yuujinchou-auth.ts", {
   }
 }
 
-console.log("PASS yuujinchou Y04a: schema, cross-slug isolation, 5-state data layer, async scrypt semaphore, 4096 rate-limit cap, prod secret gate, unlock action, character action & CommentRefreshContext");
+// 7. Y04b: 媒体代理（locked Cookie 强校验 + private, no-store / public immutable / 哈希篡改 503）
+{
+  const tempDir = mkdtempSync(path.join(tmpdir(), "yuu-media-"));
+  const cacheDir = path.join(tempDir, "cache");
+  const origCacheDir = process.env.YUUJINCHOU_MEDIA_CACHE_DIR;
+  const origLocal = process.env.SHIN_FRIENDS_LOCAL_DIR;
+  const pubBytes = Buffer.from("RIFF\x00\x00\x00\x00WEBPVP8 pub-avatar");
+  const lockBytes = Buffer.from("RIFF\x00\x00\x00\x00WEBPVP8 locked-secret");
+  const pubHash = createHash("sha256").update(pubBytes).digest("hex").slice(0, 16);
+  const lockHash = createHash("sha256").update(lockBytes).digest("hex").slice(0, 16);
+  const cookieJar = new Map();
+
+  try {
+    process.env.YUUJINCHOU_MEDIA_CACHE_DIR = cacheDir;
+    process.env.SHIN_FRIENDS_LOCAL_DIR = tempDir;
+    mkdirSync(path.join(tempDir, "friends", "assets", "kuon-shin"), { recursive: true });
+    mkdirSync(path.join(tempDir, "friends", "assets", "locked-friend"), { recursive: true });
+    writeFileSync(path.join(tempDir, "friends", "assets", "kuon-shin", "avatar.webp"), pubBytes);
+    writeFileSync(path.join(tempDir, "friends", "assets", "locked-friend", "avatar.webp"), lockBytes);
+
+    const mediaRoute = loadTs("../apps/web/app/api/yuujinchou/media/[...path]/route.ts", {
+      "next/navigation": { unstable_rethrow: () => {} },
+      "next/headers": { cookies: async () => ({ get: (name) => (cookieJar.has(name) ? { name, value: cookieJar.get(name) } : undefined) }) },
+      "@/lib/yuujinchou": yuujinchou, "@/lib/yuujinchou-auth": yuujinchouAuth,
+      "@/lib/yuujinchou-data": {
+        lookupYuujinchouMediaWithConfig: async (relPath) => {
+          const config = { mode: "local", dir: tempDir };
+          if (relPath === "kuon-shin/avatar.webp") {
+            return { media: { asset: { src: relPath, hash: pubHash, bytes: pubBytes.byteLength }, ownerSlug: "kuon-shin", visibility: "public" }, config };
+          }
+          if (relPath === "locked-friend/avatar.webp") {
+            return { media: { asset: { src: relPath, hash: lockHash, bytes: lockBytes.byteLength }, ownerSlug: "locked-friend", visibility: "locked", passwordHash: LOCK_HASH }, config };
+          }
+          return { media: null, config };
+        },
+      },
+    });
+
+    const ctx = (segs) => ({ params: Promise.resolve({ path: segs }) });
+    // 非法路径（.. / .svg）返回 400
+    assert.equal((await mediaRoute.GET(new Request("http://localhost/api/yuujinchou/media/bad"), ctx(["..", "etc"]))).status, 400);
+    assert.equal((await mediaRoute.GET(new Request("http://localhost/api/yuujinchou/media/a.svg"), ctx(["kuon-shin", "a.svg"]))).status, 400);
+
+    // public 资产带匹配 ?v=<hash> 返回 200 + immutable（GET & HEAD 一致）
+    const pubReq = (m) => new Request(`http://localhost/api/yuujinchou/media/kuon-shin/avatar.webp?v=${pubHash}`, { method: m });
+    const pubGet = await mediaRoute.GET(pubReq("GET"), ctx(["kuon-shin", "avatar.webp"]));
+    const pubHead = await mediaRoute.HEAD(pubReq("HEAD"), ctx(["kuon-shin", "avatar.webp"]));
+    assert.equal(pubGet.status, 200);
+    assert.equal(pubHead.status, 200);
+    assert.equal(pubGet.headers.get("cache-control"), "public, max-age=31536000, immutable");
+    assert.equal(pubHead.headers.get("cache-control"), "public, max-age=31536000, immutable");
+    assert.equal(Buffer.from(await pubGet.arrayBuffer()).equals(pubBytes), true);
+    assert.equal((await pubHead.arrayBuffer()).byteLength, 0);
+
+    // locked 资产无 Cookie 返回 404 + private, no-store
+    const lockReq = (m) => new Request(`http://localhost/api/yuujinchou/media/locked-friend/avatar.webp?v=${lockHash}`, { method: m });
+    const deniedGet = await mediaRoute.GET(lockReq("GET"), ctx(["locked-friend", "avatar.webp"]));
+    const deniedHead = await mediaRoute.HEAD(lockReq("HEAD"), ctx(["locked-friend", "avatar.webp"]));
+    assert.equal(deniedGet.status, 404);
+    assert.equal(deniedHead.status, 404);
+    assert.equal(deniedGet.headers.get("cache-control"), "private, no-store");
+    assert.equal(deniedHead.headers.get("cache-control"), "private, no-store");
+
+    // locked 资产带有效 Cookie 返回 200 + 强制 private, no-store + Vary: Cookie（即使带 ?v= 也绝不 immutable）
+    const cookieVal = yuujinchouAuth.signUnlockCookie("locked-friend", LOCK_HASH);
+    assert.ok(cookieVal);
+    cookieJar.set(yuujinchouAuth.yuujinchouCookieName("locked-friend"), cookieVal);
+    const allowGet = await mediaRoute.GET(lockReq("GET"), ctx(["locked-friend", "avatar.webp"]));
+    const allowHead = await mediaRoute.HEAD(lockReq("HEAD"), ctx(["locked-friend", "avatar.webp"]));
+    assert.equal(allowGet.status, 200);
+    assert.equal(allowHead.status, 200);
+    assert.equal(allowGet.headers.get("cache-control"), "private, no-store");
+    assert.equal(allowHead.headers.get("cache-control"), "private, no-store");
+    assert.equal(allowGet.headers.get("vary"), "Cookie");
+    assert.equal(Buffer.from(await allowGet.arrayBuffer()).equals(lockBytes), true);
+
+    // 篡改文件触发哈希校验 503
+    writeFileSync(path.join(tempDir, "friends", "assets", "kuon-shin", "avatar.webp"), Buffer.from("tampered"));
+    const mismatchRes = await mediaRoute.GET(pubReq("GET"), ctx(["kuon-shin", "avatar.webp"]));
+    assert.equal(mismatchRes.status, 503);
+
+    // 远端 GitHub 模式：302 重定向拒绝 502 + 远端哈希不匹配 503（不污染磁盘缓存）
+    let remoteStatus = 302;
+    let remoteBody = pubBytes;
+    const remoteRoute = loadTs("../apps/web/app/api/yuujinchou/media/[...path]/route.ts", {
+      "next/navigation": { unstable_rethrow: () => {} },
+      "next/headers": { cookies: async () => ({ get: () => undefined }) },
+      "@/lib/yuujinchou": yuujinchou, "@/lib/yuujinchou-auth": yuujinchouAuth,
+      "@/lib/yuujinchou-data": {
+        lookupYuujinchouMediaWithConfig: async () => ({
+          media: { asset: { src: "kuon-shin/avatar.webp", hash: pubHash, bytes: pubBytes.byteLength }, ownerSlug: "kuon-shin", visibility: "public" },
+          config: { mode: "github", repo: "sin6626/shin-friends", ref: "main", token: "tok", webhookSecret: "" },
+        }),
+      },
+    }, { fetch: async () => new Response(remoteStatus === 302 ? null : remoteBody, { status: remoteStatus }) });
+    assert.equal((await remoteRoute.GET(pubReq("GET"), ctx(["kuon-shin", "avatar.webp"]))).status, 502);
+    remoteStatus = 200;
+    remoteBody = Buffer.from("corrupted-remote");
+    assert.equal((await remoteRoute.GET(pubReq("GET"), ctx(["kuon-shin", "avatar.webp"]))).status, 503);
+    remoteBody = pubBytes;
+    const remoteOk = await remoteRoute.GET(pubReq("GET"), ctx(["kuon-shin", "avatar.webp"]));
+    assert.equal(remoteOk.status, 200);
+    assert.equal(Buffer.from(await remoteOk.arrayBuffer()).equals(pubBytes), true);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+    if (origCacheDir === undefined) delete process.env.YUUJINCHOU_MEDIA_CACHE_DIR;
+    else process.env.YUUJINCHOU_MEDIA_CACHE_DIR = origCacheDir;
+    if (origLocal === undefined) delete process.env.SHIN_FRIENDS_LOCAL_DIR;
+    else process.env.SHIN_FRIENDS_LOCAL_DIR = origLocal;
+  }
+}
+
+// 8. Y04b: 本地 Live2D 代理（仅 local 模式放行 .json/.webp、realpath 防软链逃逸、生产模式一律 404）
+{
+  const tempDir = mkdtempSync(path.join(tmpdir(), "yuu-l2d-"));
+  const origLocal = process.env.SHIN_FRIENDS_LOCAL_DIR;
+  try {
+    const l2dDir = path.join(tempDir, ".local-live2d", "kuon-shin", "v2");
+    mkdirSync(l2dDir, { recursive: true });
+    const rigJson = Buffer.from('{"version":2}');
+    const texWebp = Buffer.from("RIFF\x00\x00\x00\x00WEBPVP8 tex");
+    writeFileSync(path.join(l2dDir, "rig.json"), rigJson);
+    writeFileSync(path.join(l2dDir, "face.webp"), texWebp);
+    writeFileSync(path.join(l2dDir, "note.txt"), "forbidden");
+    const outsideFile = path.join(tempDir, "secret.json");
+    writeFileSync(outsideFile, '{"secret":true}');
+    symlinkSync(outsideFile, path.join(l2dDir, "escape.json"));
+
+    const l2dRoute = loadTs("../apps/web/app/api/yuujinchou/local-live2d/[...path]/route.ts", {
+      "next/navigation": { unstable_rethrow: () => {} },
+    });
+    const ctx = (segs) => ({ params: Promise.resolve({ path: segs }) });
+
+    // 未设置 SHIN_FRIENDS_LOCAL_DIR（生产/GitHub 模式）-> 无条件 404 + no-store
+    delete process.env.SHIN_FRIENDS_LOCAL_DIR;
+    const prodRes = await l2dRoute.GET(new Request("http://localhost/api/yuujinchou/local-live2d/kuon-shin/v2/rig.json"), ctx(["kuon-shin", "v2", "rig.json"]));
+    assert.equal(prodRes.status, 404);
+    assert.equal(prodRes.headers.get("cache-control"), "no-store");
+
+    // 本地模式放行 .json 与 .webp（GET & HEAD）
+    process.env.SHIN_FRIENDS_LOCAL_DIR = tempDir;
+    const jsonRes = await l2dRoute.GET(new Request("http://localhost/api/yuujinchou/local-live2d/kuon-shin/v2/rig.json"), ctx(["kuon-shin", "v2", "rig.json"]));
+    assert.equal(jsonRes.status, 200);
+    assert.equal(jsonRes.headers.get("content-type"), "application/json; charset=utf-8");
+    assert.equal(Buffer.from(await jsonRes.arrayBuffer()).equals(rigJson), true);
+
+    const webpHead = await l2dRoute.HEAD(new Request("http://localhost/api/yuujinchou/local-live2d/kuon-shin/v2/face.webp", { method: "HEAD" }), ctx(["kuon-shin", "v2", "face.webp"]));
+    assert.equal(webpHead.status, 200);
+    assert.equal(webpHead.headers.get("content-type"), "image/webp");
+    assert.equal(Number(webpHead.headers.get("content-length")), texWebp.byteLength);
+
+    // 拒绝非 .json/.webp、目录穿越与软链逃逸
+    assert.equal((await l2dRoute.GET(new Request("http://localhost/api/yuujinchou/local-live2d/kuon-shin/v2/note.txt"), ctx(["kuon-shin", "v2", "note.txt"]))).status, 400);
+    assert.equal((await l2dRoute.GET(new Request("http://localhost/api/yuujinchou/local-live2d/.."), ctx(["..", "secret.json"]))).status, 400);
+    assert.equal((await l2dRoute.GET(new Request("http://localhost/api/yuujinchou/local-live2d/kuon-shin/v2/escape.json"), ctx(["kuon-shin", "v2", "escape.json"]))).status, 404);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+    if (origLocal === undefined) delete process.env.SHIN_FRIENDS_LOCAL_DIR;
+    else process.env.SHIN_FRIENDS_LOCAL_DIR = origLocal;
+  }
+}
+
+// 9. Y04b: Webhook 热刷新（/api/webhooks/yuujinchou 与 mix-space/route.ts 联动）
+{
+  const secret = "wh-secret-test-0123456789";
+  let cacheInvalidates = 0;
+  const revalidatedTags = [];
+  const whRoute = loadTs("../apps/web/app/api/webhooks/yuujinchou/route.ts", {
+    "next/cache": { revalidateTag: (...args) => revalidatedTags.push(args) },
+    "next/navigation": { unstable_rethrow: () => {} },
+    "@/lib/yuujinchou-data": {
+      resolveYuujinchouRuntimeConfig: async () => ({ mode: "github", repo: "sin6626/shin-friends", ref: "main", token: "tok", webhookSecret: secret }),
+      invalidateYuujinchouCache: () => { cacheInvalidates += 1; },
+    },
+  });
+  const sign = (raw) => `sha256=${createHmac("sha256", secret).update(raw).digest("hex")}`;
+  const pushBody = JSON.stringify({ ref: "refs/heads/main" });
+
+  // 非法签名 -> 401
+  const badSig = await whRoute.POST(new Request("http://localhost/api/webhooks/yuujinchou", {
+    method: "POST",
+    headers: { "x-github-event": "push", "x-hub-signature-256": "sha256=" + "0".repeat(64) },
+    body: pushBody,
+  }));
+  assert.equal(badSig.status, 401);
+  assert.equal(cacheInvalidates, 0);
+
+  // 非目标分支 -> 200 revalidated: false
+  const otherBranch = JSON.stringify({ ref: "refs/heads/dev" });
+  const skipRes = await whRoute.POST(new Request("http://localhost/api/webhooks/yuujinchou", {
+    method: "POST",
+    headers: { "x-github-event": "push", "x-hub-signature-256": sign(otherBranch) },
+    body: otherBranch,
+  }));
+  assert.equal(skipRes.status, 200);
+  assert.deepEqual(await skipRes.json(), { event: "push", revalidated: false });
+  assert.equal(cacheInvalidates, 0);
+
+  // 合法签名 + refs/heads/main -> 200 + 失效缓存与 tag
+  const okRes = await whRoute.POST(new Request("http://localhost/api/webhooks/yuujinchou", {
+    method: "POST",
+    headers: { "x-github-event": "push", "x-hub-signature-256": sign(pushBody) },
+    body: pushBody,
+  }));
+  assert.equal(okRes.status, 200);
+  assert.deepEqual(await okRes.json(), { event: "push", revalidated: true });
+  assert.equal(cacheInvalidates, 1);
+  assert.deepEqual(plain(revalidatedTags), [["yuujinchou", { expire: 0 }]]);
+}
+
+// 10. Y04b: Sitemap 严格仅收公开角色且异常吞错绝不 500
+{
+  const i18nConfig = loadTs("../apps/web/lib/i18n/config.ts");
+  let rosterMode = "ok";
+  const sitemapMod = loadTs("../apps/web/app/sitemap.ts", {
+    "@/lib/blog-data": { getSiteUrl: async () => "https://sin6626.me", getNavigationData: async () => ({ pageMeta: [] }), getCategories: async () => [], getTimeline: async () => [] },
+    "@/lib/i18n/config": i18nConfig,
+    "@/lib/i18n/data": { getSiteLocales: async () => ["zh", "en"] },
+    "@/lib/yuujinchou-data": {
+      getPublicYuujinchouRoster: async () => {
+        if (rosterMode === "throw") throw new Error("network boom");
+        if (rosterMode === "error") return { status: "error", code: "network_error", roster: [] };
+        return { status: "ok", roster: [{ slug: "kuon-shin", no: "01", name: "久遠真", avatarUrl: "/a.webp", accentColor: "#89a3b2", seal: "真", worldRole: "影身" }] };
+      },
+    },
+  });
+  const okUrls = (await sitemapMod.default()).map((e) => e.url);
+  assert.ok(okUrls.includes("https://sin6626.me/yuujinchou") && okUrls.includes("https://sin6626.me/yuujinchou/kuon-shin") && okUrls.includes("https://sin6626.me/en/yuujinchou/kuon-shin"));
+  assert.equal(okUrls.some((u) => u.includes("locked-friend") || u.includes("draft")), false);
+  rosterMode = "throw";
+  const fallbackUrls = (await sitemapMod.default()).map((e) => e.url);
+  assert.ok(fallbackUrls.includes("https://sin6626.me/posts"));
+  assert.equal(fallbackUrls.some((u) => u.includes("/yuujinchou")), false);
+}
+
+// 11. Y04b: OG 缓存键/路由与 Metadata 匿名隔离 + 中文基础词条核验
+{
+  const ogCacheMod = loadTs("../apps/web/lib/og-cache.ts");
+  assert.equal(ogCacheMod.ogCacheKey(new URLSearchParams("type=yuujinchou"), "zh"), JSON.stringify(["zh", "yuujinchou"]));
+  assert.equal(ogCacheMod.ogCacheKey(new URLSearchParams("type=yuujinchou&slug=kuon-shin&utm=1"), "zh"), JSON.stringify(["zh", "yuujinchou", "kuon-shin"]));
+  assert.equal(ogCacheMod.ogCacheKey(new URLSearchParams("type=yuujinchou&slug=../bad"), "zh"), null);
+
+  const msgMod = loadTs("../apps/web/lib/i18n/msg.ts");
+  const zhMod = loadTs("../apps/web/lib/i18n/messages/zh.ts", { "../msg": msgMod });
+  assert.equal(zhMod.default.nav.moreLinks.yuujinchou.label, "友人帐");
+  assert.equal(zhMod.default.nav.moreLinks.yuujinchou.note, "一路同行的人");
+  assert.equal(typeof zhMod.default.yuujinchou.sealSubmit, "string");
+
+  const i18nConfig = loadTs("../apps/web/lib/i18n/config.ts");
+  const sampleParsed = yuujinchou.parseYuujinchouIndex(makeSampleIndex());
+  const pubView = yuujinchou.toCharacterView(sampleParsed.characters[0], "zh", { useLocalLive2d: false });
+  let renderCalls = 0;
+  class FakeImageResponse {
+    constructor(el) { renderCalls += 1; this.buf = Buffer.from(`OG:${el.props.cover.title}:${el.props.cover.caption}`); }
+    async arrayBuffer() { return this.buf.buffer.slice(this.buf.byteOffset, this.buf.byteOffset + this.buf.byteLength); }
+  }
+  const ogRoute = loadTs("../apps/web/app/api/og/route.tsx", {
+    "next/og": { ImageResponse: FakeImageResponse },
+    "@/components/share-cover": { __esModule: true, default: (p) => p },
+    "@/lib/blog-data": { siteName: "Yozora", getArticleTranslation: async () => null, getOwner: async () => ({ name: "Sin", avatar: "" }), getPage: async () => null, getPost: async () => null, getPublicNote: async () => null, getSiteDescription: async () => ({ text: "desc" }), getSiteSettings: async () => ({ name: "Yozora" }) },
+    "@/lib/yuujinchou-data": { getPublicYuujinchouCharacter: async (slug) => (slug === "kuon-shin" ? pubView : null) },
+    "@/lib/date": { formatDate: () => "2026-12-16" },
+    "@/lib/i18n/config": i18nConfig,
+    "@/lib/i18n/data": { getI18nBundle: async () => ({ messages: {} }) },
+    "@/lib/i18n/messages": { zh: zhMod.default },
+    "@/lib/i18n/msg": msgMod,
+    "@/lib/og": { loadCoverFont: async () => Buffer.from("f"), loadImage: async () => null, ogSize: { width: 1200, height: 630 } },
+    "@/lib/og-cache": ogCacheMod,
+  }, {}, true);
+
+  const ogReq = (p) => ({ nextUrl: new URL(`https://sin6626.me${p}`), headers: new Headers() });
+  const ogIdx = await ogRoute.GET(ogReq("/api/og?v=2&type=yuujinchou"));
+  assert.equal(ogIdx.status, 200);
+  assert.match(Buffer.from(await ogIdx.arrayBuffer()).toString("utf8"), /友人帐/);
+  const ogPub = await ogRoute.GET(ogReq("/api/og?v=2&type=yuujinchou&slug=kuon-shin"));
+  const ogPubHead = await ogRoute.HEAD(ogReq("/api/og?v=2&type=yuujinchou&slug=kuon-shin"));
+  assert.equal(ogPub.status, 200);
+  assert.equal(ogPubHead.status, 200);
+  assert.match(Buffer.from(await ogPub.arrayBuffer()).toString("utf8"), /久遠 真/);
+  const ogLocked = await ogRoute.GET(ogReq("/api/og?v=2&type=yuujinchou&slug=locked-friend"));
+  const ogLockedHead = await ogRoute.HEAD(ogReq("/api/og?v=2&type=yuujinchou&slug=locked-friend"));
+  assert.equal(ogLocked.status, 404);
+  assert.equal(ogLockedHead.status, 404);
+  assert.equal(ogLocked.headers.get("cache-control"), "no-store");
+  assert.equal(renderCalls, 2, "locked 角色绝不触发 OG 渲染");
+
+  // page-metadata.ts: public 返回角色标题与 OG 图；locked 固定匿名「友人帐」+ noindex + 无 OG 图（不读 Cookie）
+  const metaMod = loadTs("../apps/web/lib/page-metadata.ts", {
+    "server-only": {}, "next/navigation": { unstable_rethrow: () => {} },
+    "./blog-data": { siteName: "Yozora", siteDescription: "desc", getArticleTranslation: async () => null, getCategories: async () => [], getNote: async () => null, getPage: async () => null, getPost: async () => null, getSiteDescription: async () => ({ text: "desc" }), getSiteSettings: async () => ({ name: "Yozora" }) },
+    "./yuujinchou-data": {
+      getPublicYuujinchouCharacter: async (slug) => (slug === "kuon-shin" ? pubView : null),
+      lookupYuujinchouLockedForUnlock: async (slug) => (slug === "locked-friend" ? { status: "locked", slug: "locked-friend", passwordHash: LOCK_HASH } : { status: "not_found" }),
+    },
+    "./i18n/config": i18nConfig, "./excerpt": { excerpt: (s) => s ?? "" }, "./og": { ogSize: { width: 1200, height: 630 } },
+    "./i18n/server": { getLocale: async () => "zh", getT: async () => zhMod.default },
+  });
+  const idxMeta = await metaMod.yuujinchouIndexMetadata();
+  assert.equal(idxMeta.title, "友人帐");
+  assert.ok(idxMeta.openGraph?.images?.[0]?.url.includes("type=yuujinchou"));
+  const pubMeta = await metaMod.yuujinchouCharacterMetadata(Promise.resolve({ slug: "kuon-shin" }));
+  assert.equal(pubMeta.title, "久遠 真");
+  assert.ok(pubMeta.openGraph?.images?.[0]?.url.includes("slug=kuon-shin"));
+  const lockMeta = await metaMod.yuujinchouCharacterMetadata(Promise.resolve({ slug: "locked-friend" }));
+  assert.equal(lockMeta.title, "友人帐");
+  assert.equal(lockMeta.description, "");
+  assert.deepEqual(plain(lockMeta.robots), { index: false, follow: false });
+  assert.deepEqual(plain(lockMeta.openGraph?.images), [], "locked 角色绝不生成角色 OG 图");
+  assert.deepEqual(plain(lockMeta.twitter?.images), [], "locked 角色绝不生成 Twitter 卡片图");
+}
+
+console.log("PASS yuujinchou Y04a + Y04b: all data, auth, media proxy, local live2d proxy, webhook, sitemap, OG, metadata & zh i18n checks passed");

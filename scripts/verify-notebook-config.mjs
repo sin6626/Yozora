@@ -489,6 +489,7 @@ try {
       "next/cache": { revalidateTag: (...args) => mxRevalidateCalls.push(args) },
       "../../../../lib/webhook-events": webhookEvents,
       "../../../../lib/notebook-data": mxWhData,
+      "../../../../lib/yuujinchou-data": { invalidateYuujinchouConfigAndCache: () => {} },
     },
     { globalThis: sharedGlobal },
   );

@@ -6,6 +6,7 @@ import { defaultLocale, localizeHref, ogLocale } from "./i18n/config";
 import { excerpt } from "./excerpt";
 import { ogSize } from "./og";
 import { getLocale, getT } from "./i18n/server";
+import { getPublicYuujinchouCharacter, lookupYuujinchouLockedForUnlock } from "./yuujinchou-data";
 
 // 详情页的 <title>、描述和分享卡片。和正文共用 getPost/getNote/getPage（React cache），同一次请求只向 Core 取一次。
 // 地址非法、内容不存在或读取失败时退回布局的默认值，错误提示和 404 由正文负责。
@@ -100,5 +101,43 @@ export async function categoryMetadata(params: Promise<{ slug: string }>) {
     const decoded = decodeURIComponent(slug);
     const category = (await getCategories(await getLocale())).find((item) => item.slug === decoded);
     return category ? describe(category.name, (await getT()).posts.categoryDescription(category.name), "website", `/categories/${reencode(slug)}`) : null;
+  });
+}
+
+export async function yuujinchouIndexMetadata(): Promise<Metadata> {
+  return safe(async () => {
+    const entry = (await getT()).nav.moreLinks.yuujinchou;
+    return describe(entry.label, entry.note, "website", "/yuujinchou", { type: "yuujinchou" });
+  });
+}
+
+export async function yuujinchouCharacterMetadata(params: Promise<{ slug: string }>): Promise<Metadata> {
+  const { slug } = await params;
+  return safe(async () => {
+    const decoded = decodeURIComponent(slug);
+    const locale = await getLocale();
+    // 严格匿名读取：严禁读解锁 Cookie，避免 locked 角色元数据或 OG 图外泄
+    const character = await getPublicYuujinchouCharacter(decoded, locale);
+    if (character) {
+      return describe(
+        character.name,
+        character.summary,
+        "website",
+        `/yuujinchou/${encodeURIComponent(character.slug)}`,
+        { type: "yuujinchou", slug: character.slug },
+      );
+    }
+    const locked = await lookupYuujinchouLockedForUnlock(decoded);
+    if (locked.status === "locked") {
+      const label = (await getT()).nav.moreLinks.yuujinchou.label;
+      return {
+        title: label,
+        description: "",
+        robots: { index: false, follow: false },
+        openGraph: { title: label, description: "", type: "website", images: [] },
+        twitter: { card: "summary", title: label, description: "", images: [] },
+      };
+    }
+    return null;
   });
 }

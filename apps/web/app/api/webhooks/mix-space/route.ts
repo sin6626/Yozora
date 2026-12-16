@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { revalidateTag } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import { invalidateNotebookConfigAndCache } from "../../../../lib/notebook-data";
+import { invalidateYuujinchouConfigAndCache } from "../../../../lib/yuujinchou-data";
 import { allTags, eventTags, idlessEvents } from "../../../../lib/webhook-events";
 
 const maxBodyBytes = 4 * 1024 * 1024;
@@ -61,6 +62,7 @@ export async function POST(request: Request) {
   const event = request.headers.get("x-webhook-event");
   if (event === "CONTENT_REFRESH") {
     invalidateNotebookConfigAndCache();
+    invalidateYuujinchouConfigAndCache();
     return revalidate(event, allTags);
   }
   if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
@@ -78,6 +80,10 @@ export async function POST(request: Request) {
   if (event === "OPTION_UPDATE" && "key" in payload && payload.key === "notebookOptions") {
     invalidateNotebookConfigAndCache();
     return revalidate(event, ["notebook"]);
+  }
+  if (event === "OPTION_UPDATE" && "key" in payload && payload.key === "yuujinchouOptions") {
+    invalidateYuujinchouConfigAndCache();
+    return revalidate(event, ["yuujinchou"]);
   }
   return revalidate(event, tags);
 }
