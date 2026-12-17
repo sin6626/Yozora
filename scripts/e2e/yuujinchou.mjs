@@ -374,6 +374,21 @@ async function clickSelector(browser, selector) {
   }
 }
 
+// 点一下，同时在页面里逐帧记下某个读数（不在 Node 里 sleep 抽样：开发模式下一次 CDP 往返就可能错过整段过渡）
+async function sampleWhileClicking(browser, clickSel, readExpr, ms = 700) {
+  return browser.evaluate(`(async () => {
+    const read = () => (${readExpr});
+    const samples = [read()];
+    document.querySelector(${JSON.stringify(clickSel)}).click();
+    const t0 = performance.now();
+    while (performance.now() - t0 < ${ms}) {
+      await new Promise((r) => requestAnimationFrame(r));
+      samples.push(read());
+    }
+    return samples;
+  })()`);
+}
+
 async function pressKey(browser, key, code = key) {
   await browser.send("Input.dispatchKeyEvent", { type: "keyDown", key, code });
   await browser.send("Input.dispatchKeyEvent", { type: "keyUp", key, code });
@@ -711,6 +726,29 @@ try {
     assert.equal(dialState.targetPressed, "true", `第 ${i} 档表情按钮点击后 aria-pressed 必须为 true`);
     assert.equal(dialState.pressedCount, 1, `第 ${i} 档表情激活时应仅 1 档处于 pressed 状态`);
   }
+  // 表情拨盘的发光游标：挂在观测环圆心上转到当前档的角度（-40°..+40°），换档时沿圆弧滑过去而不是原地硬切；
+  // 观测环按档位微偏（5 档共 10°），和换人的整格转角加在同一个 rotate 上
+  const dialRead = `parseFloat(getComputedStyle(document.querySelector('.yuujinchou-dial-cursor')).rotate) || 0`;
+  const ringRead = `parseFloat(getComputedStyle(document.querySelector('.yuujinchou-ring')).rotate) || 0`;
+  await sleep(900);
+  assert.equal(await browser.evaluate(`document.querySelectorAll('.yuujinchou-dial-cursor').length`), 1, "表情拨盘只能有一颗共享的发光游标");
+  assert.ok(Math.abs((await browser.evaluate(dialRead)) - 40) < 0.5, "第 5 档时游标应转到 +40°");
+  const ringAt5 = await browser.evaluate(ringRead);
+  await clickSelector(browser, ".yuujinchou-dial li:nth-child(1) button");
+  await sleep(900);
+  assert.ok(Math.abs((await browser.evaluate(dialRead)) + 40) < 0.5, "第 1 档时游标应转到 -40°");
+  const ringAt1 = await browser.evaluate(ringRead);
+  assert.ok(Math.abs(ringAt5 - ringAt1 - 10) < 0.5, `观测环按表情档位微偏：第 5 档比第 1 档多转 10°，实际 ${ringAt5 - ringAt1}°`);
+  const dialGlide = await sampleWhileClicking(browser, ".yuujinchou-dial li:nth-child(5) button", dialRead, 700);
+  assert.ok(Math.abs(dialGlide[0] + 40) < 0.5 && Math.abs(dialGlide.at(-1) - 40) < 0.5, `游标应从 -40° 滑到 +40°: ${dialGlide[0]} → ${dialGlide.at(-1)}`);
+  assert.ok(dialGlide.some((a) => a > -30 && a < 30), `游标要沿圆弧经过中间角度（不能硬切）: ${JSON.stringify(dialGlide.map((a) => Math.round(a)))}`);
+  assert.ok(dialGlide.every((a, i) => i === 0 || a >= dialGlide[i - 1] - 0.01), "游标滑行方向应单调（不回弹乱跳）");
+  // 减少动态效果：游标不过渡，点下去下一帧就在新刻位
+  await browser.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  const calmDial = await sampleWhileClicking(browser, ".yuujinchou-dial li:nth-child(1) button", dialRead, 200);
+  assert.ok(calmDial.slice(1).every((a) => Math.abs(a + 40) < 0.5), `减少动态效果时拨盘游标应瞬间到位: ${JSON.stringify(calmDial)}`);
+  assert.equal(await browser.evaluate(`getComputedStyle(document.querySelector('.yuujinchou-dial-cursor')).transitionDuration`), "0s", "减少动态效果时拨盘游标不过渡");
+  await browser.send("Emulation.setEmulatedMedia", { features: [] });
   const glassesBefore = await browser.evaluate(`document.querySelector('.yuujinchou-stage-tools button:first-child')?.getAttribute('aria-pressed')`);
   await clickSelector(browser, ".yuujinchou-stage-tools button:first-child");
   await sleep(80);
@@ -849,6 +887,37 @@ try {
       assert.ok(Math.abs(top - topsByTab[0][sel]) <= 1, `切标签时 ${sel} 上下跳了 ${top - topsByTab[0][sel]}px`);
     }
   }
+  // 标签栏底线上唯一一颗亮星：量出选中标签文字的中线，沿星轨滑过去；新面板从所在一侧横着淡入。逐帧量，全程右栏 |Δtop| ≤ 1
+  const starRead = `(() => { const s = document.querySelector('.yuujinchou-tabs-star'); const t = document.querySelector('.yuujinchou-tabs'); return s.getBoundingClientRect().left + s.offsetWidth / 2 - t.getBoundingClientRect().left; })()`;
+  const tabCenter = `(() => { const b = document.querySelector('.yuujinchou-tabs [role="tab"][aria-selected="true"]'); const cs = getComputedStyle(b); const pl = parseFloat(cs.paddingLeft); const pr = parseFloat(cs.paddingRight); return b.offsetLeft + pl + (b.offsetWidth - pl - pr) / 2; })()`;
+  const panelRead = `(() => { const p = document.querySelector('.yuujinchou-panel:not([hidden])'); return { enter: p?.dataset.enter ?? null, anims: p ? p.getAnimations().map((a) => a.animationName) : [] }; })()`;
+  await sleep(400);
+  assert.equal(await browser.evaluate(`document.querySelectorAll('.yuujinchou-tabs-star').length`), 1, "标签栏只能有一颗共享亮星");
+  const center1 = await browser.evaluate(tabCenter);
+  assert.ok(Math.abs((await browser.evaluate(starRead)) - center1) <= 1.5, "亮星应停在当前标签文字的中线上");
+  for (const [to, dir] of [[3, "next"], [1, "prev"]]) {
+    const frames = await sampleWhileClicking(browser, `.yuujinchou-tabs [role="tab"]:nth-child(${to})`, `({ x: ${starRead}, tops: ${dossierTops}, panel: ${panelRead} })`, 700);
+    const end = await browser.evaluate(tabCenter);
+    const start = frames[0].x;
+    assert.ok(Math.abs(frames.at(-1).x - end) <= 1.5, `切到第 ${to} 个标签后亮星应落在它的中线上: ${frames.at(-1).x} vs ${end}`);
+    const lo = Math.min(start, end) + 4;
+    const hi = Math.max(start, end) - 4;
+    assert.ok(frames.some((f) => f.x > lo && f.x < hi), `亮星要沿底线滑过去（中途帧应在两端之间）: ${JSON.stringify(frames.map((f) => Math.round(f.x)))}`);
+    assert.ok(frames.some((f) => f.panel.enter === dir && f.panel.anims.includes("yuujinchou-panel-in")), `新面板应带 data-enter="${dir}" 播放横移淡入`);
+    for (const f of frames) {
+      for (const [sel, top] of Object.entries(f.tops)) {
+        assert.ok(Math.abs(top - frames[0].tops[sel]) <= 1, `切标签过渡中 ${sel} 上下跳了 ${top - frames[0].tops[sel]}px`);
+      }
+    }
+  }
+  // 减少动态效果：亮星、拨盘游标不过渡，面板不横移，下一帧就到位
+  await browser.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  const calmFrames = await sampleWhileClicking(browser, '.yuujinchou-tabs [role="tab"]:nth-child(2)', `({ x: ${starRead}, panel: ${panelRead} })`, 300);
+  const center2 = await browser.evaluate(tabCenter);
+  assert.ok(calmFrames.slice(1).every((f) => Math.abs(f.x - center2) <= 1.5 && f.panel.anims.length === 0), `减少动态效果时亮星应瞬间到位、面板不播动画: ${JSON.stringify(calmFrames.slice(0, 4))}`);
+  await browser.send("Emulation.setEmulatedMedia", { features: [] });
+  await clickSelector(browser, '.yuujinchou-tabs [role="tab"]:nth-child(1)');
+  await sleep(400);
   // 记忆碎片两条带图，面板里放不下：下面还有内容时才渐隐，滚到底撤掉
   await clickSelector(browser, '.yuujinchou-tabs [role="tab"]:nth-child(2)');
   await sleep(150);
@@ -1059,7 +1128,33 @@ try {
     for (const hit of hits) {
       assert.ok(hit.width >= 44 && hit.height >= 44, `手机 ${w}: ${hit.sel} 可点范围不足 44px: ${JSON.stringify(hit)}`);
     }
+    // 手机表情栏：选中底片沿这一排滑到被按下的那颗按钮
+    await clickSelector(browser, ".yuujinchou-expr-group > button:nth-of-type(1)");
+    await sleep(500);
+    const glideLeft = `document.querySelector('.yuujinchou-expr-glide').getBoundingClientRect().left`;
+    const pillFrames = await sampleWhileClicking(browser, ".yuujinchou-expr-group > button:nth-of-type(5)", glideLeft, 600);
+    const pill = await browser.evaluate(`(() => { const p = document.querySelector('.yuujinchou-expr-group > button[aria-pressed="true"]').getBoundingClientRect(); const g = document.querySelector('.yuujinchou-expr-glide').getBoundingClientRect(); return { p: [p.left, p.width], g: [g.left, g.width], pressed: [...document.querySelectorAll('.yuujinchou-expr-group > button')].findIndex((b) => b.getAttribute('aria-pressed') === 'true') }; })()`);
+    assert.equal(pill.pressed, 4, `手机 ${w}: 第 5 档应被按下`);
+    assert.ok(Math.abs(pill.g[0] - pill.p[0]) <= 1 && Math.abs(pill.g[1] - pill.p[1]) <= 1, `手机 ${w}: 底片应停在被按下的按钮上: ${JSON.stringify(pill)}`);
+    assert.ok(pillFrames.some((x) => x > pillFrames[0] + 4 && x < pill.p[0] - 4), `手机 ${w}: 底片要滑过去（中途帧应在两端之间）: ${JSON.stringify(pillFrames.map(Math.round))}`);
     assert.ok(await browser.evaluate(`document.documentElement.scrollWidth - innerWidth <= 1`), `手机 ${w} 不得横向溢出`);
+
+    // 封印页（S3）在手机上：赤道仪在上、档案在下，小眼睛和启封箭头都是实打实的 44×44、并排不重叠、按得到，不横向溢出
+    await browser.goto(`${base}/yuujinchou/moon-sealed`, 2000);
+    const sealPhone = await browser.evaluate(`(() => {
+      const rect = (sel) => document.querySelector(sel).getBoundingClientRect();
+      const peek = rect('.yuujinchou-seal-peek');
+      const send = rect('.yuujinchou-seal-send');
+      const hit = (r, sel) => document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('button') === document.querySelector(sel);
+      return {
+        peek: [peek.width, peek.height], send: [send.width, send.height], gap: send.left - peek.right,
+        hits: hit(peek, '.yuujinchou-seal-peek') && hit(send, '.yuujinchou-seal-send'),
+        stacked: rect('.yuujinchou-seal-instrument').bottom <= rect('.yuujinchou-seal-dossier').top + 1,
+        overflow: document.documentElement.scrollWidth - innerWidth,
+      };
+    })()`);
+    assert.ok(sealPhone.peek[0] >= 44 && sealPhone.peek[1] >= 44 && sealPhone.send[0] >= 44 && sealPhone.send[1] >= 44, `手机 ${w}: 封印页按钮可点范围不足 44px: ${JSON.stringify(sealPhone)}`);
+    assert.ok(sealPhone.gap >= -0.5 && sealPhone.hits && sealPhone.stacked && sealPhone.overflow <= 1, `手机 ${w}: 封印页排版: ${JSON.stringify(sealPhone)}`);
   }
   await browser.setViewport(1440, 900);
 
@@ -1074,6 +1169,50 @@ try {
   await browser.goto(`${base}/yuujinchou/moon-sealed`, 2000);
   assert.equal(await browser.evaluate(`Boolean(document.querySelector('.yuujinchou-sealed'))`), true, "未解锁应渲染封印页");
   assert.ok(await browser.evaluate(`document.querySelector('.yuujinchou-seal-hint')?.textContent?.includes('旧车站的暗号')`), "封印页应展示 lockHint");
+  // S3 · 偏置天象仪：赤道仪替掉人形剪影，整页零图片、零友人帐媒体请求；标题、眉标只有匿名文案
+  const sealShape = await browser.evaluate(`({
+    armillary: Boolean(document.querySelector('.yuujinchou-sealed .yuujinchou-armillary')),
+    silhouette: Boolean(document.querySelector('.yuujinchou-silhouette')),
+    imgs: document.querySelectorAll('.yuujinchou-sealed img').length,
+    media: performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/yuujinchou/media/')).length,
+    ruler: document.querySelectorAll('.yuujinchou-seal-ruler span').length,
+    phase: document.querySelector('.yuujinchou-sealed').dataset.seal,
+    title: document.querySelector('.yuujinchou-seal-title')?.textContent,
+    width: document.querySelector('.yuujinchou-sealed').getBoundingClientRect().width,
+  })`);
+  assert.equal(sealShape.armillary, true, "封印页应画赤道仪");
+  assert.equal(sealShape.silhouette, false, "封印页不得再有人形剪影");
+  assert.equal(sealShape.imgs, 0, "封印页不得有任何 <img>");
+  assert.equal(sealShape.media, 0, "封印页不得请求任何友人帐媒体");
+  assert.equal(sealShape.ruler, 5, "启封标尺应有 0/8/16/24/32 五个刻度数");
+  assert.equal(sealShape.phase, "idle");
+  assert.equal(sealShape.title, "此页已由星印封存");
+  assert.ok(sealShape.width <= 896.5, `封印页整组应收在 56rem 版心内: ${sealShape.width}`);
+  // 显示口令的小眼睛：默认 password，点一下变 text（中文输入法能用），aria-pressed / aria-label 跟着换，光标回到输入框；再点切回去
+  const peekState = `(() => { const i = document.querySelector('.yuujinchou-seal-input'); const b = document.querySelector('.yuujinchou-seal-peek'); return [i.type, b.getAttribute('aria-pressed'), b.getAttribute('aria-label'), document.activeElement === i]; })()`;
+  assert.deepEqual((await browser.evaluate(peekState)).slice(0, 3), ["password", "false", "显示口令"]);
+  await clickSelector(browser, ".yuujinchou-seal-peek");
+  await sleep(150);
+  assert.deepEqual(await browser.evaluate(peekState), ["text", "true", "隐藏口令", true], "小眼睛点开后口令应以明文显示并聚焦输入框");
+  await clickSelector(browser, ".yuujinchou-seal-peek");
+  await sleep(150);
+  assert.deepEqual((await browser.evaluate(peekState)).slice(0, 3), ["password", "false", "显示口令"], "再点一次应切回 password");
+  const peekBox = await browser.evaluate(`[document.querySelector('.yuujinchou-seal-peek').offsetWidth, document.querySelector('.yuujinchou-seal-peek').offsetHeight]`);
+  assert.ok(peekBox[0] >= 44 && peekBox[1] >= 44, `小眼睛可点范围应 ≥ 44×44: ${peekBox}`);
+  // 启封标尺：打了几个字游标滑到第几格（32 格），清空回到 0
+  const typeInto = (value) => browser.evaluate(`(() => {
+    const input = document.querySelector('.yuujinchou-seal-input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  const cursorAt = `(() => { const c = document.querySelector('.yuujinchou-seal-cursor').getBoundingClientRect(); const r = document.querySelector('.yuujinchou-seal-ruler').getBoundingClientRect(); return { at: c.left + c.width / 2 - r.left, width: r.width }; })()`;
+  await typeInto("abcdefg");
+  await sleep(450);
+  const cursor7 = await browser.evaluate(cursorAt);
+  assert.ok(Math.abs(cursor7.at - (7 / 32) * cursor7.width) <= 1.5, `打 7 个字游标应在第 7 格: ${JSON.stringify(cursor7)}`);
+  await typeInto("");
+  await sleep(450);
+  assert.ok(Math.abs((await browser.evaluate(cursorAt)).at) <= 1.5, "清空后游标应回到 0");
 
   const submitPass = async (pwd) => {
     await browser.evaluate(`(() => {
@@ -1092,6 +1231,11 @@ try {
     await browser.evaluate(`Boolean(document.querySelector('.yuujinchou-seal-line[data-error]'))`),
     true,
     "输错口令后口令横线必须挂载 data-error 错码抖动标记",
+  );
+  assert.deepEqual(
+    await browser.evaluate(`[document.querySelector('.yuujinchou-sealed').dataset.seal, Boolean(document.querySelector('.yuujinchou-seal-field[data-error] .yuujinchou-seal-ruler')), document.querySelector('.yuujinchou-seal-input').value]`),
+    ["error", true, ""],
+    "输错后整页进入 error 态（星印泛红、刻度圈轻颤），标尺跟着横线一起晃、输入框清空",
   );
 
   // 输对口令 -> 写入 httpOnly Cookie 并重载显示完整角色
@@ -1137,6 +1281,11 @@ try {
   }
   await submitPass(LOCK_PASS_2);
   await waitForCondition(browser, `document.querySelector('.yuujinchou-seal-error')?.textContent?.includes('分钟')`, "超过 10 次失败后必须触发限流提示");
+  assert.deepEqual(
+    await browser.evaluate(`[document.querySelector('.yuujinchou-sealed').dataset.seal, document.querySelector('.yuujinchou-seal-input').disabled]`),
+    ["limited", false],
+    "限流时整页进入 limited 态（仪器变暗、横线变虚），输入框仍可再试（由服务端判定）",
+  );
 
   // === 10. Webhook /api/webhooks/yuujinchou：非法签名 401 + 合法签名 200 刷新缓存 ===
   const pushBody = JSON.stringify({ ref: "refs/heads/main" });
@@ -1163,7 +1312,7 @@ try {
   assert.ok(refreshedHtml.includes(updatedSummary), "Webhook 触发后应立即刷新并返回最新角色摘要");
 
   assert.equal(/upgrade recommendation|security vulnerability/i.test(getWebLogs()), false, "隔离 next dev 日志中不得出现 Next agentUpgrade 升级自杀提示");
-  console.log("PASS yuujinchou full-path E2E: 7 viewports, Live2D 42 WebP + fallback, companion hide/restore, R2 click/back/forward switch, keyboard scope, lightbox, isolated comment loop, locked seal/rate-limit/rotate-invalidate, webhook & Sweep R1 regressions (anchored dossier, overflow-only fade, new comment revealed, single poster handoff, /en dial i18n, 44px mobile hit areas, light title-date contrast)");
+  console.log("PASS yuujinchou full-path E2E: 7 viewports, Live2D 42 WebP + fallback, companion hide/restore, R2 click/back/forward switch, keyboard scope, lightbox, isolated comment loop, locked seal/rate-limit/rotate-invalidate, webhook & Sweep R1 regressions (anchored dossier, overflow-only fade, new comment revealed, single poster handoff, /en dial i18n, 44px mobile hit areas, light title-date contrast) & S3 seal + motion (armillary zero-img seal, password peek, unlock ruler, error/limited phases, gliding tab star with |Δtop|≤1, directional panel enter, arc-gliding dial cursor + ring nudge, mobile glide pill, reduced motion)");
 } catch (err) {
   if (getWebLogs()) console.error("--- yuujinchou web logs ---\n" + getWebLogs());
   throw err;

@@ -2,7 +2,7 @@
 
 import { Check, Glasses, Link2, ScanFace } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject, type AnimationEvent } from "react";
 import Markdown from "react-markdown";
 import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
@@ -61,6 +61,47 @@ function Prose({ text, lang, className }: { text: string; lang?: string; classNa
   );
 }
 
+// 滑行指示器：量出选中那一项的位置，写进容器的 CSS 变量（--glide-x 左边、--glide-w 宽、--glide-c 内容中线），不走 React state、不重渲染。
+// 第一次直接就位（data-glide="placed" 不带过渡，不会从最左边飞过来），下一帧才换成 "ready" 打开过渡；
+// 容器或任何一项变宽变窄（角标数字变了、换语言、字体加载完）由 ResizeObserver 重新校准。key 变了（选中项、角标）就重量一次
+function useGlide(host: RefObject<HTMLElement | null>, selected: string, key: string) {
+  useLayoutEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    let frame = 0;
+    const place = () => {
+      const on = el.querySelector<HTMLElement>(selected);
+      if (!on) {
+        el.removeAttribute("data-glide");
+        return;
+      }
+      const style = getComputedStyle(on);
+      const padLeft = parseFloat(style.paddingLeft) || 0;
+      const padRight = parseFloat(style.paddingRight) || 0;
+      el.style.setProperty("--glide-x", `${on.offsetLeft}px`);
+      el.style.setProperty("--glide-w", `${on.offsetWidth}px`);
+      el.style.setProperty("--glide-c", `${on.offsetLeft + padLeft + (on.offsetWidth - padLeft - padRight) / 2}px`);
+      // 还没 ready（第一次，或开发模式严格模式把这次 effect 清理掉过）：先就位，下一帧再打开过渡
+      if (el.getAttribute("data-glide") !== "ready") {
+        el.setAttribute("data-glide", "placed");
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => el.setAttribute("data-glide", "ready"));
+      }
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(el);
+    for (const child of el.children) observer.observe(child);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, [host, selected, key]);
+}
+
+// 表情拨盘沿观测环右半圈 -40° 到 +40° 排开：第 index 档在哪个角度（发光游标转到这个角度就落在那一档的刻位上）
+const dialAngle = (index: number, count: number) => (count > 1 ? -40 + (index * 80) / (count - 1) : 0);
+
 // B · 观星台：一次只认真看一个人。点地平线上的头像（或在头像排里按左右方向键）换人，地址栏跟着换成这位的直链，
 // 但不走 Next 的路由：pushState 带上原来的 history.state（Next 的 __NA 标记还在，它不当成路由更新，也就没有地址栏打字动画和多一次 /pageview），
 // 再 keepPage() 让整页过渡跳过这次内容变化；新一位的档案由 Server Action 现取（服务端只放行公开的），回应区是它带回来的服务端 <Comments>。
@@ -78,6 +119,10 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
   const [pending, setPending] = useState(false);
   const [arrived, setArrived] = useState(false);
   const [tab, setTab] = useState<Tab>("profile");
+  // 刚换到的那个标签从哪边进来：往右的标签从右边轻轻滑进，往左的从左边。第一次打开、换人重挂档案时没有，不播；播完就清掉
+  const [enter, setEnter] = useState<{ tab: Tab; dir: "next" | "prev"; slug: string } | null>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const exprRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
   // 表情、眼镜、镜头跟着当前这位走：换人后回到这位的默认值（slug 对不上就用默认）
   const [controlsState, setControls] = useState<Controls>(() => defaultsFor(initial.view));
@@ -296,14 +341,24 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
     ["memories", t.tabMemories, view.memories.length],
     ["replies", t.tabReplies, entry.commentsCount],
   ];
+  const tabIndex = (key: Tab) => tabs.findIndex(([item]) => item === key);
+  const selectTab = (next: Tab) => {
+    if (next === tab) return;
+    setEnter({ tab: next, dir: tabIndex(next) > tabIndex(tab) ? "next" : "prev", slug: view.slug });
+    setTab(next);
+  };
   const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    const index = tabs.findIndex(([key]) => key === tab);
+    const index = tabIndex(tab);
     const to = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }[event.key];
     if (to === undefined) return;
     event.preventDefault();
     const next = tabs[(to + tabs.length) % tabs.length][0];
-    setTab(next);
+    selectTab(next);
     document.getElementById(`${id}-tab-${next}`)?.focus();
+  };
+  const enterOf = (key: Tab) => (enter?.tab === key && enter.slug === view.slug ? enter.dir : undefined);
+  const entered = (event: AnimationEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget && event.animationName === "yuujinchou-panel-in") setEnter(null);
   };
 
   const zh = (field: YuujinchouFallbackField) => (view.fallbackFields.includes(field) ? "zh-CN" : undefined);
@@ -320,6 +375,9 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
     return { id: item.id, short: builtin?.short ?? item.short ?? item.label, label: builtin?.label ?? item.label, lang: locale === defaultLocale || translated ? undefined : "zh-CN" };
   });
   const setExpression = (expression: ExpressionId) => setControls({ ...controls, expression });
+  const pressedAt = expressions.findIndex((item) => item.id === controls.expression);
+  // 换表情时观测环按档位微偏几度（-5° 到 +5°），和换人时按位次的整格转角加在同一个 rotate 上、一起阻尼过去
+  const nudge = pressedAt >= 0 && expressions.length > 1 ? (pressedAt - (expressions.length - 1) / 2) * (10 / (expressions.length - 1)) : 0;
   const toggleGlasses = () => setControls({ ...controls, glasses: !controls.glasses });
   const toggleCamera = () => setControls({ ...controls, camera: controls.camera === "bust" ? "full" : "bust" });
   const showControls = stage.kind === "live2d" && loadState !== "fallback";
@@ -334,10 +392,13 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
     </>
   );
 
+  useGlide(tabsRef, '[role="tab"][aria-selected="true"]', `${view.slug}|${tab}|${view.memories.length}|${entry.commentsCount}`);
+  useGlide(exprRef, 'button[aria-pressed="true"]', `${view.slug}|${showControls}|${controls.expression}|${expressions.length}`);
+
   return (
     <div className="yuujinchou yuujinchou-observatory" data-pending={pending ? "" : undefined} data-controls={showControls ? "" : undefined}>
       <section className="yuujinchou-stage" aria-label={t.stageLabel(view.name)} aria-busy={pending}>
-        <ObservatoryRing turn={Math.max(0, at)} />
+        <ObservatoryRing turn={Math.max(0, at)} nudge={nudge} />
         <div className="yuujinchou-figure" key={view.slug} data-arrived={arrived ? "" : undefined}>
           {stage.kind === "live2d" ? (
             <>
@@ -367,14 +428,15 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
         ) : null}
         {showControls ? (
           <>
-            {/* 表情拨盘：沿观测环右半圈 -40° 到 +40° 排开，当前那档是一颗亮星 */}
+            {/* 表情拨盘：沿观测环右半圈 -40° 到 +40° 排开，每档一颗暗点；当前那档由一颗发光游标标出，换档时它绕观测环圆心转过去、沿圆弧滑到新刻位 */}
             <ol className="yuujinchou-dial" aria-label={t.expressionsLabel}>
               {expressions.map((item, index) => (
-                <li key={item.id} style={{ "--a": `${expressions.length > 1 ? -40 + (index * 80) / (expressions.length - 1) : 0}deg` } as CSSProperties}>
+                <li key={item.id} style={{ "--a": `${dialAngle(index, expressions.length)}deg` } as CSSProperties}>
                   <button type="button" aria-pressed={controls.expression === item.id} title={item.label} lang={item.lang} onClick={() => setExpression(item.id)}>{item.short}</button>
                 </li>
               ))}
             </ol>
+            {pressedAt >= 0 ? <span className="yuujinchou-dial-cursor" aria-hidden="true" style={{ "--dial-angle": `${dialAngle(pressedAt, expressions.length)}deg` } as CSSProperties} /> : null}
             <div className="yuujinchou-stage-tools">{tools}</div>
           </>
         ) : null}
@@ -383,7 +445,9 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
       {/* 手机：表情收成舞台下面一排互斥的按钮 */}
       {showControls ? (
         <div className="yuujinchou-expr-row">
-          <div className="yuujinchou-expr-group" role="group" aria-label={t.expressionsLabel}>
+          <div className="yuujinchou-expr-group" role="group" aria-label={t.expressionsLabel} ref={exprRef}>
+            {/* 选中那一档的底片：量好位置后沿这一排滑过去（useGlide） */}
+            <span className="yuujinchou-expr-glide" aria-hidden="true" />
             {expressions.map((item) => (
               <button key={item.id} type="button" aria-pressed={controls.expression === item.id} title={item.label} lang={item.lang} onClick={() => setExpression(item.id)}>{item.short}</button>
             ))}
@@ -450,16 +514,18 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
           </ol>
         ) : null}
 
-        <div className="yuujinchou-tabs" role="tablist" aria-label={view.name} onKeyDown={onTabKey}>
+        <div className="yuujinchou-tabs" role="tablist" aria-label={view.name} onKeyDown={onTabKey} ref={tabsRef}>
           {tabs.map(([key, label, count]) => (
-            <button key={key} type="button" role="tab" id={`${id}-tab-${key}`} aria-selected={tab === key} aria-controls={`${id}-panel-${key}`} tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)}>
+            <button key={key} type="button" role="tab" id={`${id}-tab-${key}`} aria-selected={tab === key} aria-controls={`${id}-panel-${key}`} tabIndex={tab === key ? 0 : -1} onClick={() => selectTab(key)}>
               {label}
               {count !== null ? <small>{count}</small> : null}
             </button>
           ))}
+          {/* 底线上唯一一颗亮星：量出选中标签文字的中线，沿星轨滑过去（useGlide）；放在最后，nth-child 还是对着三个标签 */}
+          <span className="yuujinchou-tabs-star" aria-hidden="true" />
         </div>
 
-        <div className="yuujinchou-panel" ref={watchPanel} role="tabpanel" id={`${id}-panel-profile`} aria-labelledby={`${id}-tab-profile`} hidden={tab !== "profile"}>
+        <div className="yuujinchou-panel" ref={watchPanel} role="tabpanel" id={`${id}-panel-profile`} aria-labelledby={`${id}-tab-profile`} hidden={tab !== "profile"} data-enter={enterOf("profile")} onAnimationEnd={entered}>
           <h2 className="yuujinchou-label">{t.firstMetHeading}</h2>
           <Prose className="yuujinchou-first" text={view.firstMet} lang={zh("firstMet")} />
           {view.quotes.length > 0 ? (
@@ -477,7 +543,7 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
           ) : null}
         </div>
 
-        <div className="yuujinchou-panel" ref={watchPanel} role="tabpanel" id={`${id}-panel-memories`} aria-labelledby={`${id}-tab-memories`} hidden={tab !== "memories"}>
+        <div className="yuujinchou-panel" ref={watchPanel} role="tabpanel" id={`${id}-panel-memories`} aria-labelledby={`${id}-tab-memories`} hidden={tab !== "memories"} data-enter={enterOf("memories")} onAnimationEnd={entered}>
           {memories.length > 0 ? (
             <ImageLightbox itemSelector=".yuujinchou-memory-zoom" groupSelector=".yuujinchou-memory">
               <ol className="yuujinchou-memories">
@@ -506,7 +572,7 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
           )}
         </div>
 
-        <div className="yuujinchou-panel yuujinchou-replies" ref={watchPanel} role="tabpanel" id={`${id}-panel-replies`} aria-labelledby={`${id}-tab-replies`} hidden={tab !== "replies"}>
+        <div className="yuujinchou-panel yuujinchou-replies" ref={watchPanel} role="tabpanel" id={`${id}-panel-replies`} aria-labelledby={`${id}-tab-replies`} hidden={tab !== "replies"} data-enter={enterOf("replies")} onAnimationEnd={entered}>
           <YuujinchouReplies key={view.slug} comments={entry.comments} onRefresh={refreshReplies} />
         </div>
       </article>

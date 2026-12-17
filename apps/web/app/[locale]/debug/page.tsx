@@ -416,11 +416,11 @@ export default function DebugPage() {
           </li>
           <li id="debug-yuujinchou-states" style={{ "--yuu-min-h": "0px" } as CSSProperties}>
             <h2>友人帐观星台全态</h2>
-            <p className="post-meta">b-sealed 封印页（yuujinchou-seal.tsx）：观测环里只有通用匿名剪影，右边匿名眉标、· · ·、信纸横线口令；第一份带站长写的提示（lockHint），可以真的输一次口令看横线变红轻晃（示例 slug 不存在，服务端按口令错处理）</p>
+            <p className="post-meta">b-sealed 封印页（yuujinchou-seal.tsx，S3 · 偏置天象仪）：左边一架赤道仪（不请求任何立绘），右边匿名眉标、No. · · ·、标题、信纸横线口令（带显示口令的小眼睛）和启封标尺；第一份带站长写的提示（lockHint），可以真的输一次口令看标尺游标滑动、横线变红轻晃（示例 slug 不存在，服务端按口令错处理）</p>
             <div data-testid="yuu-seal-hint"><YuujinchouSeal slug="debug-sealed" lockHint="我们第一次一起看星星的那座城市" /></div>
             <p className="post-meta">不带提示、刚输错一次（横线变红，提示口令不对）</p>
             <div data-testid="yuu-seal-wrong"><YuujinchouSeal slug="debug-sealed" initialState={{ ok: false, code: "wrong_password", attempt: 1 }} /></div>
-            <p className="post-meta">输错太多次被限流（15 分钟 10 次）</p>
+            <p className="post-meta">输错太多次被限流（15 分钟 10 次）：仪器暗下去不再转，横线变虚线，箭头换成沙漏</p>
             <div data-testid="yuu-seal-limited"><YuujinchouSeal slug="debug-sealed" initialState={{ ok: false, code: "rate_limited", retryAfterSeconds: 840, attempt: 1 }} /></div>
             <p className="post-meta">yuujinchou-states.tsx：没接友人帐仓库、仓库里没有公开的同行者、这次没读到（类名是 yuujinchou-state，不是站内 404 的 .empty-state）</p>
             <div data-testid="yuu-state-unconfigured"><YuujinchouState kind="unconfigured" /></div>

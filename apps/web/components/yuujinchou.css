@@ -19,9 +19,8 @@
   color: var(--foreground);
 }
 
-/* —— 观星台与封印页共用的两栏 —— */
-.yuujinchou-observatory,
-.yuujinchou-sealed {
+/* —— 观星台的两栏 —— */
+.yuujinchou-observatory {
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--yuu-dossier);
   grid-template-areas:
@@ -32,10 +31,6 @@
   /* 一屏高；/debug 里排好几份时由外层设 --yuu-min-h: 0 收起来 */
   min-height: var(--yuu-min-h, calc(100svh - var(--header-height)));
   padding-block: var(--space-4) var(--space-8);
-}
-
-.yuujinchou-sealed {
-  grid-template-areas: "stage dossier";
 }
 
 .yuujinchou-stage {
@@ -326,7 +321,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 三个标签：底下一条星座线，每个标签脚下一颗暗星，当前那颗亮起 */
+/* 三个标签：底下一条星座线，每个标签脚下一颗暗星；当前那颗由底线上唯一一颗亮星标出，换标签时它沿星轨滑过去（观星台脚本量出位置） */
 .yuujinchou-tabs {
   position: relative;
   display: flex;
@@ -394,7 +389,8 @@
   color: var(--foreground);
 }
 
-.yuujinchou-tabs button[aria-selected="true"]::after {
+/* 脚本还没量好位置时（没有 data-glide），当前标签脚下那颗暗星直接亮起，不会一颗亮星都没有 */
+.yuujinchou-tabs:not([data-glide]) button[aria-selected="true"]::after {
   bottom: calc(var(--space-2) - 2.5px);
   width: 6px;
   height: 6px;
@@ -402,6 +398,29 @@
   background: var(--foreground);
   opacity: 1;
   box-shadow: 0 0 8px 2px var(--star-glow);
+}
+
+.yuujinchou-tabs-star {
+  position: absolute;
+  left: 0;
+  bottom: calc(var(--space-2) - 2.5px);
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border-radius: var(--radius-full);
+  background: var(--foreground);
+  box-shadow: 0 0 8px 2px var(--star-glow);
+  opacity: 0;
+  translate: var(--glide-c, 0px) 0;
+  pointer-events: none;
+}
+
+.yuujinchou-tabs[data-glide] .yuujinchou-tabs-star {
+  opacity: 1;
+}
+
+.yuujinchou-tabs[data-glide="ready"] .yuujinchou-tabs-star {
+  transition: translate 320ms var(--ease-out);
 }
 
 .yuujinchou-tabs small {
@@ -427,6 +446,26 @@
   padding: 0 var(--space-2) var(--space-4) 0;
   scrollbar-color: var(--border-strong) transparent;
   scrollbar-width: thin;
+}
+
+/* 换标签：新面板从它所在的那一侧轻轻滑进来（横着 8px + 淡入），只动水平方向，右栏眉标、名字、标签栏不上下跳 */
+.yuujinchou-panel[data-enter] {
+  animation: yuujinchou-panel-in 240ms var(--ease-out);
+}
+
+.yuujinchou-panel[data-enter="next"] {
+  --yuu-enter-from: 8px;
+}
+
+.yuujinchou-panel[data-enter="prev"] {
+  --yuu-enter-from: -8px;
+}
+
+@keyframes yuujinchou-panel-in {
+  from {
+    opacity: 0;
+    translate: var(--yuu-enter-from, 0px) 0;
+  }
 }
 
 /* 下沿渐隐只在下面还有没看到的内容时出现（观星台脚本按溢出和滚动位置打标记），放得下或滚到底就撤掉 */
@@ -477,59 +516,277 @@
   font-size: var(--text-xs);
 }
 
-/* —— b-sealed：匿名剪影 + 胸口一枚星印；熄灯时剪影描一道月光边，开灯时是淡墨 —— */
-.yuujinchou-silhouette {
-  height: min(80cqh, 100cqw);
+/* —— b-sealed（S3 · 偏置天象仪）：左边一架赤道仪替掉人形剪影，右边档案收紧；整组只占正文那一栏宽（56rem），仪器和档案贴紧 ——
+   仪器的线条从前景色混出三档浓淡：开灯是纸上的墨线，熄灯是暗银线；唯一的颜色是月光色的星印 */
+.yuujinchou.yuujinchou-sealed {
+  --yuu-hair: color-mix(in srgb, var(--foreground) 14%, transparent);
+  --yuu-hair-strong: color-mix(in srgb, var(--foreground) 26%, transparent);
+  --yuu-hair-faint: color-mix(in srgb, var(--foreground) 7%, transparent);
+  display: grid;
+  grid-template-columns: minmax(0, 27rem) minmax(0, 22rem);
+  justify-content: center;
+  align-items: center;
+  column-gap: var(--space-16);
+  width: min(100% - var(--space-8), var(--article-max-width));
+  min-height: var(--yuu-min-h, calc(100svh - var(--header-height)));
+  padding-block: var(--space-4) var(--space-12);
 }
 
-.yuujinchou-silhouette-top {
-  stop-color: color-mix(in oklab, var(--foreground) 16%, var(--background));
+.yuujinchou-seal-instrument {
+  min-width: 0;
 }
 
-.yuujinchou-silhouette-bottom {
-  stop-color: color-mix(in oklab, var(--foreground) 5%, var(--background));
+.yuujinchou-armillary {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
 }
 
-.yuujinchou-silhouette-shape {
-  stroke: light-dark(color-mix(in srgb, var(--foreground) 14%, transparent), color-mix(in srgb, var(--moonlight) 40%, transparent));
+.yuujinchou-armillary :is(.yuujinchou-arm-stand, .yuujinchou-arm-horizon, .yuujinchou-arm-equator, .yuujinchou-arm-tropic) path,
+.yuujinchou-arm-ln,
+.yuujinchou-arm-axis,
+.yuujinchou-arm-colure,
+.yuujinchou-arm-ticks line {
+  fill: none;
+  stroke: var(--yuu-hair);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
 
-.yuujinchou-silhouette-seal {
-  fill: light-dark(var(--primary), var(--moonlight));
-  filter: drop-shadow(0 0 6px var(--star-glow));
+.yuujinchou-arm-ln.is-strong,
+.yuujinchou-arm-axis,
+.yuujinchou-arm-ticks .is-major,
+.yuujinchou-armillary :is(.yuujinchou-arm-horizon, .yuujinchou-arm-equator) path.is-front {
+  stroke: var(--yuu-hair-strong);
+}
+
+/* 椭圆的后半圈在球后面，更淡 */
+.yuujinchou-armillary path.is-back {
+  stroke: var(--yuu-hair-faint);
+}
+
+.yuujinchou-arm-tropic path.is-front {
+  stroke-dasharray: 2 4;
+}
+
+.yuujinchou-arm-nums text {
+  fill: var(--muted-foreground);
+  opacity: 0.7;
+  font-family: var(--yuu-oldstyle);
+  font-size: 9px;
+  font-style: italic;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+
+.yuujinchou-arm-knob {
+  fill: var(--background);
+  stroke: var(--yuu-hair-strong);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+/* 子午圈刻度随打字阻尼微转（每个字 2°），像在拨一档读数 */
+.yuujinchou-arm-scale {
+  rotate: calc(var(--typed, 0) * -2deg);
+  transform-box: view-box;
+  transform-origin: 0 0;
+  transition: rotate 520ms var(--ease-out);
+}
+
+/* 二分圈绕极轴转：圆在 x 方向按 cos 伸缩就是转动的样子，60 秒一圈，两道差 90° */
+.yuujinchou-arm-colure {
+  transform-box: view-box;
+  transform-origin: 0 0;
+  animation: yuujinchou-arm-turn 60s ease-in-out infinite;
+}
+
+.yuujinchou-arm-colure.is-late {
+  animation-delay: -15s;
+}
+
+@keyframes yuujinchou-arm-turn {
+  0%, 100% {
+    transform: scaleX(1);
+  }
+
+  50% {
+    transform: scaleX(-1);
+  }
+}
+
+/* 没点亮的星座：一串暗点和虚线（pathLength=1，虚线按路径比例算，所以这条不用 non-scaling-stroke） */
+.yuujinchou-arm-const-line {
+  fill: none;
+  stroke: var(--yuu-hair-strong);
+  stroke-width: 1;
+  stroke-dasharray: 0.006 0.014;
+  transition: stroke 600ms var(--ease-out), stroke-dasharray 700ms var(--ease-out);
+}
+
+.yuujinchou-arm-star path {
+  fill: var(--yuu-hair-strong);
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: fill 360ms var(--ease-out) calc(var(--i) * 60ms + 60ms), scale 360ms var(--ease-out) calc(var(--i) * 60ms + 60ms);
+}
+
+.yuujinchou-arm-star circle {
+  opacity: 0;
+  transition: opacity 420ms var(--ease-out) calc(var(--i) * 60ms + 60ms);
+}
+
+.yuujinchou-halo-in {
+  stop-color: var(--moonlight);
+  stop-opacity: 0.3;
+}
+
+.yuujinchou-halo-out {
+  stop-color: var(--moonlight);
+  stop-opacity: 0;
+}
+
+/* 正中的星印：月光色，慢慢呼吸 */
+.yuujinchou-arm-core path {
+  fill: var(--moonlight);
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: scale 600ms var(--ease-out);
+}
+
+.yuujinchou-arm-core {
   animation: yuujinchou-seal-breathe 4.8s ease-in-out infinite alternate;
 }
 
 @keyframes yuujinchou-seal-breathe {
   from {
-    opacity: 0.4;
+    opacity: 0.6;
   }
 
   to {
-    opacity: 0.85;
+    opacity: 1;
   }
 }
 
-.yuujinchou-seal-body {
+/* 输错：星印泛红、刻度圈轻颤一下（刻度圈和星印跟着这次输错换 key 重挂，每次都重播） */
+.yuujinchou-sealed[data-seal="error"] .yuujinchou-arm-core path {
+  fill: var(--danger);
+}
+
+.yuujinchou-sealed[data-seal="error"] .yuujinchou-arm-scale {
+  animation: yuujinchou-arm-wiggle 0.42s var(--ease-out);
+}
+
+@keyframes yuujinchou-arm-wiggle {
+  20% {
+    transform: rotate(-2.4deg);
+  }
+
+  45% {
+    transform: rotate(1.8deg);
+  }
+
+  70% {
+    transform: rotate(-0.9deg);
+  }
+}
+
+/* 限流：仪器暗下去、不再转，口令线变虚线 */
+.yuujinchou-sealed[data-seal="limited"] .yuujinchou-seal-instrument {
+  opacity: 0.45;
+  transition: opacity 400ms;
+}
+
+.yuujinchou-sealed[data-seal="limited"] :is(.yuujinchou-arm-colure, .yuujinchou-arm-core) {
+  animation-play-state: paused;
+}
+
+/* 启封：星座一颗颗点亮、连成实线，星印亮起——重新打开后同一个位置就是人物舞台 */
+.yuujinchou-sealed[data-seal="opened"] .yuujinchou-arm-star path {
+  fill: var(--moonlight);
+  scale: 1.4;
+}
+
+.yuujinchou-sealed[data-seal="opened"] .yuujinchou-arm-star circle {
+  opacity: 1;
+}
+
+.yuujinchou-sealed[data-seal="opened"] .yuujinchou-arm-const-line {
+  stroke: color-mix(in srgb, var(--moonlight) 60%, transparent);
+  stroke-dasharray: 1 0;
+}
+
+.yuujinchou-sealed[data-seal="opened"] .yuujinchou-arm-core {
+  animation: none;
+  opacity: 1;
+}
+
+.yuujinchou-sealed[data-seal="opened"] .yuujinchou-arm-core path {
+  scale: 1.4;
+}
+
+/* —— 右边收紧的匿名档案 —— */
+.yuujinchou-seal-dossier {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.yuujinchou-seal-kicker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   margin: 0;
   color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+
+.yuujinchou-seal-kicker:is(:lang(zh), :lang(ja)) {
+  letter-spacing: 0.28em;
+}
+
+.yuujinchou-seal-kicker svg {
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  fill: var(--moonlight);
+}
+
+/* 占位编号：和观星台眉标里的 No. 同一处，但只有三个点 */
+.yuujinchou-seal-no {
+  margin-left: auto;
+  font-family: var(--yuu-oldstyle);
+  font-size: 0.9375rem;
+  font-style: italic;
+  letter-spacing: 0.12em;
+}
+
+.yuujinchou-seal-title {
+  margin: var(--space-2) 0 0;
   font-family: var(--yuu-wenkai);
-  font-size: 1.0625rem;
-  line-height: 1.75;
+  font-size: var(--text-2xl);
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  line-height: var(--leading-tight);
+}
+
+.yuujinchou-seal-body {
+  margin: 0 0 var(--space-6);
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+  letter-spacing: 0.04em;
 }
 
 .yuujinchou-seal-form {
-  width: min(100%, 20rem);
-  margin-top: var(--space-4);
+  width: 100%;
 }
 
-/* 信纸横线（同加密手记 note-unlock）：写的时候线变成月光色，输错变成提醒色并左右轻晃一下 */
+/* 信纸横线（同加密手记 note-unlock）：写的时候线变成月光色，输错变成提醒色，连同标尺左右轻晃一下 */
 .yuujinchou-seal-line {
   display: flex;
   align-items: center;
-  border-bottom: 1px solid color-mix(in srgb, var(--foreground) 22%, transparent);
+  border-bottom: 1px solid var(--border-strong);
   transition: border-color var(--duration-base) var(--ease-out);
 }
 
@@ -539,6 +796,9 @@
 
 .yuujinchou-seal-line[data-error] {
   border-color: var(--danger);
+}
+
+.yuujinchou-seal-field[data-error] {
   animation: yuujinchou-seal-shake 0.32s var(--ease-out);
 }
 
@@ -556,10 +816,16 @@
   }
 }
 
+/* 限流：横线变虚、整条变淡，箭头换成沙漏 */
+.yuujinchou-sealed[data-seal="limited"] .yuujinchou-seal-line {
+  border-bottom-style: dashed;
+}
+
 .yuujinchou-seal-input {
   flex: 1;
+  width: 0;
   min-width: 0;
-  height: 2.5rem;
+  height: 2.75rem;
   padding: 0;
   border: 0;
   background: transparent;
@@ -575,19 +841,33 @@
   letter-spacing: 0.04em;
 }
 
+/* 显示口令的小眼睛和启封箭头：看起来是一枚图标，可点范围都是实打实的 44×44，两颗并排不重叠 */
+.yuujinchou-seal-peek,
 .yuujinchou-seal-send {
   display: grid;
   flex: none;
   place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  margin-right: calc(var(--space-2) * -1);
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-full);
   background: transparent;
   color: var(--muted-foreground);
   cursor: pointer;
-  transition: color var(--duration-fast), translate var(--duration-fast);
+  transition: color var(--duration-fast), background-color var(--duration-fast), translate var(--duration-fast);
+}
+
+.yuujinchou-seal-peek {
+  color: color-mix(in srgb, var(--muted-foreground) 80%, transparent);
+}
+
+.yuujinchou-seal-peek[aria-pressed="true"] {
+  color: var(--foreground);
+}
+
+.yuujinchou-seal-send {
+  margin-right: calc(var(--space-3) * -1);
 }
 
 .yuujinchou-seal-line:focus-within .yuujinchou-seal-send {
@@ -595,15 +875,24 @@
 }
 
 @media (hover: hover) {
-  .yuujinchou-seal-send:hover {
+  .yuujinchou-seal-peek:hover:not(:disabled) {
+    color: var(--foreground);
+  }
+
+  .yuujinchou-seal-send:hover:not(:disabled) {
     color: var(--moonlight);
     translate: 2px 0;
   }
 }
 
-.yuujinchou-seal-send:focus-visible {
+:is(.yuujinchou-seal-peek, .yuujinchou-seal-send):focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline-offset: -4px;
+}
+
+.yuujinchou-seal-peek:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .yuujinchou-seal-send:disabled {
@@ -620,18 +909,94 @@
   }
 }
 
-.yuujinchou-seal-hint {
-  margin: var(--space-2) 0 0;
-  color: var(--muted-foreground);
-  font-size: var(--text-sm);
+/* 启封标尺：口令线正下方 32 格刻度（每 8 格一道长的、一个旧式数字），游标跟着打了几个字滑过去 */
+.yuujinchou-seal-ruler {
+  position: relative;
+  height: 1.375rem;
+  background:
+    linear-gradient(to right, var(--yuu-hair-strong) 1px, transparent 1px) 0 0 / calc(25% - 0.25px) 0.5rem repeat-x,
+    linear-gradient(to right, var(--yuu-hair) 1px, transparent 1px) 0 0 / calc(100% / 32 - 0.03px) 0.25rem repeat-x;
 }
 
-/* 没出错时也占一行，提示出现时下面不跳 */
+.yuujinchou-seal-ruler::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 1px;
+  height: 0.5rem;
+  background: var(--yuu-hair-strong);
+}
+
+.yuujinchou-seal-ruler span {
+  position: absolute;
+  top: 0.5rem;
+  left: calc(var(--n) * 100% / 32);
+  translate: -50% 0;
+  color: var(--muted-foreground);
+  font-family: var(--yuu-oldstyle);
+  font-size: 0.8125rem;
+  font-style: italic;
+  line-height: 1;
+  opacity: 0.85;
+}
+
+.yuujinchou-seal-ruler span:first-of-type {
+  translate: 0 0;
+}
+
+.yuujinchou-seal-ruler span:last-of-type {
+  translate: -100% 0;
+}
+
+.yuujinchou-seal-cursor {
+  position: absolute;
+  top: -4px;
+  left: calc(min(var(--typed, 0), 32) * 100% / 32);
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+  background: var(--primary);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  transition: left 260ms var(--ease-out), background-color var(--duration-base);
+}
+
+.yuujinchou-seal-field[data-error] .yuujinchou-seal-cursor {
+  background: var(--danger);
+}
+
+.yuujinchou-sealed[data-seal="limited"] .yuujinchou-seal-cursor {
+  opacity: 0;
+}
+
+.yuujinchou-sealed[data-seal="opened"] .yuujinchou-seal-cursor {
+  left: 100%;
+  background: var(--moonlight);
+}
+
+.yuujinchou-seal-hint {
+  margin: var(--space-3) 0 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  letter-spacing: 0.04em;
+}
+
+.yuujinchou-seal-hint b {
+  color: var(--foreground);
+  font-weight: 400;
+}
+
+/* 没出错时也占一行，提示出现时下面不跳；口令对了这一行是月光色的“星印已松动” */
 .yuujinchou-seal-error {
   min-height: 1.25rem;
-  margin: var(--space-2) 0 0;
+  margin: var(--space-1) 0 0;
   color: var(--danger);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  letter-spacing: 0.04em;
+}
+
+.yuujinchou-seal-error[data-tone="ok"] {
+  color: var(--moonlight);
 }
 
 /* —— 没接仓库 / 没有公开的同行者 / 这次没读到：一圈空着的观测环 —— */
@@ -770,7 +1135,8 @@
   }
 }
 
-/* 表情拨盘：观测环右半圈的五个刻位（--a 是角度，CSS 三角函数摆位，不在脚本里算），当前那档是一颗亮星 */
+/* 表情拨盘：观测环右半圈的五个刻位（--a 是角度，CSS 三角函数摆位，不在脚本里算），每档一颗暗点；
+   当前那档由一颗发光游标标出：游标挂在观测环圆心上、转到 --dial-angle，所以换档时它是沿圆弧滑过去的 */
 .yuujinchou-dial {
   --r: calc(min(92cqw, 86cqh) / 2);
   position: absolute;
@@ -807,8 +1173,9 @@
   white-space: nowrap;
   cursor: pointer;
   pointer-events: auto;
-  translate: -5px -1rem;
-  transition: color var(--duration-fast);
+  /* 暗点（5px）的中心正好落在刻位上，游标停下来时和它重合 */
+  translate: -2.5px -1rem;
+  transition: color 340ms var(--ease-out), font-weight 340ms var(--ease-out), text-shadow 340ms var(--ease-out);
 }
 
 .yuujinchou-dial button::before {
@@ -836,13 +1203,33 @@
 
 .yuujinchou-dial button[aria-pressed="true"] {
   color: var(--foreground);
+  font-weight: 500;
+  text-shadow: 0 0 12px var(--star-glow);
 }
 
-.yuujinchou-dial button[aria-pressed="true"]::before {
-  opacity: 1;
-  scale: 1.8;
+.yuujinchou-dial-cursor {
+  --r: calc(min(92cqw, 86cqh) / 2);
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 0;
+  height: 0;
+  rotate: var(--dial-angle, 0deg);
+  transition: rotate 340ms var(--ease-out);
+  pointer-events: none;
+}
+
+.yuujinchou-dial-cursor::before {
+  content: "";
+  position: absolute;
+  left: var(--r);
+  top: 0;
+  width: 9px;
+  height: 9px;
+  margin: -4.5px 0 0 -4.5px;
+  border-radius: var(--radius-full);
   background: var(--foreground);
-  box-shadow: 0 0 8px 2px var(--star-glow);
+  box-shadow: 0 0 10px 3px var(--star-glow);
 }
 
 /* 眼镜、半身/全身：舞台右上角两颗小按钮 */
@@ -1056,8 +1443,7 @@
     --yuu-stage-h: clamp(22rem, 58svh, 34rem);
   }
 
-  .yuujinchou-observatory,
-  .yuujinchou-sealed {
+  .yuujinchou-observatory {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
       "stage"
@@ -1067,10 +1453,29 @@
     min-height: 0;
   }
 
-  .yuujinchou-sealed {
-    grid-template-areas:
-      "stage"
-      "dossier";
+  /* 封印页：赤道仪在上、档案在下，整组在一屏里居中 */
+  .yuujinchou.yuujinchou-sealed {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    align-content: center;
+    row-gap: var(--space-4);
+    padding-block: var(--space-4) var(--space-8);
+  }
+
+  .yuujinchou-seal-instrument {
+    width: min(15.5rem, 70vw);
+  }
+
+  .yuujinchou-seal-dossier {
+    width: min(100%, 22rem);
+  }
+
+  .yuujinchou-seal-title {
+    font-size: var(--text-xl);
+  }
+
+  .yuujinchou-seal-body {
+    margin-bottom: var(--space-4);
   }
 
   .yuujinchou-dossier {
@@ -1125,6 +1530,34 @@
     gap: var(--space-2);
   }
 
+  .yuujinchou-expr-group {
+    position: relative;
+  }
+
+  /* 选中那一档的底片：量好位置后沿这一排滑过去；按钮自己只换字色 */
+  .yuujinchou-expr-glide {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: var(--glide-w, 0px);
+    height: 2rem;
+    margin-top: -1rem;
+    border-radius: var(--radius-full);
+    background: var(--primary-soft);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 55%, transparent);
+    opacity: 0;
+    translate: var(--glide-x, 0px) 0;
+    pointer-events: none;
+  }
+
+  .yuujinchou-expr-group[data-glide] .yuujinchou-expr-glide {
+    opacity: 1;
+  }
+
+  .yuujinchou-expr-group[data-glide="ready"] .yuujinchou-expr-glide {
+    transition: translate 300ms var(--ease-out), width 300ms var(--ease-out);
+  }
+
   .yuujinchou-expr-tools {
     gap: var(--space-3);
   }
@@ -1166,9 +1599,14 @@
   }
 
   .yuujinchou-expr-group > button[aria-pressed="true"] {
+    border-color: transparent;
+    color: var(--foreground);
+  }
+
+  /* 脚本还没量好位置时，选中那颗按钮自己带底片 */
+  .yuujinchou-expr-group:not([data-glide]) > button[aria-pressed="true"] {
     border-color: color-mix(in srgb, var(--primary) 55%, transparent);
     background: var(--primary-soft);
-    color: var(--foreground);
   }
 
   .yuujinchou-expr-group > button:focus-visible {
@@ -1202,17 +1640,25 @@
     transition: none;
   }
 
-  .yuujinchou-silhouette-seal,
-  .yuujinchou-seal-line[data-error],
+  .yuujinchou-arm-colure,
+  .yuujinchou-arm-core,
+  .yuujinchou-sealed[data-seal] .yuujinchou-arm-scale,
+  .yuujinchou-seal-field[data-error],
   .yuujinchou-state[data-kind="error"] .yuujinchou-state-star,
   .yuujinchou-stage-badge::before,
   .yuujinchou-figure[data-arrived],
-  .yuujinchou-dossier[data-arrived] {
+  .yuujinchou-dossier[data-arrived],
+  .yuujinchou-panel[data-enter] {
     animation: none;
   }
 
   .yuujinchou-observatory :is(.yuujinchou-figure, .yuujinchou-dossier),
-  .yuujinchou-dial button::before {
+  .yuujinchou-dial button,
+  .yuujinchou-dial button::before,
+  .yuujinchou-dial-cursor,
+  .yuujinchou-tabs[data-glide] .yuujinchou-tabs-star,
+  .yuujinchou-expr-group[data-glide] .yuujinchou-expr-glide,
+  .yuujinchou-sealed :is(.yuujinchou-arm-scale, .yuujinchou-arm-star path, .yuujinchou-arm-star circle, .yuujinchou-arm-const-line, .yuujinchou-arm-core path, .yuujinchou-seal-cursor) {
     transition: none;
   }
 }
