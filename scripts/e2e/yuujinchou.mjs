@@ -23,6 +23,19 @@ const COOKIE_SECRET = process.env.YUUJINCHOU_COOKIE_SECRET || "yuu-e2e-cookie-se
 const INTERNAL_KEY = "yuu-e2e-internal-key-0123456789abcdef";
 const LOCK_PASS_1 = "night-pass-2026";
 const LOCK_PASS_2 = "rotated-pass-2026";
+const EN_MESSAGES = {
+  "yuujinchou.tabProfile": "Profile",
+  "yuujinchou.tabMemories": "Memories",
+  "yuujinchou.tabReplies": "Replies",
+  "yuujinchou.expressions.calm_truth.short": "Calm",
+  "yuujinchou.expressions.calm_truth.label": "Calm, seeking truth",
+  "yuujinchou.expressions.curious.short": "Curious",
+  "yuujinchou.expressions.curious.label": "Curious, asking on",
+  "yuujinchou.expressions.focused.short": "Focused",
+  "yuujinchou.expressions.focused.label": "Focused",
+  "yuujinchou.expressions.startled.short": "Startled",
+  "yuujinchou.expressions.startled.label": "Startled",
+};
 
 const AGENT_ENV_KEYS = [
   "AI_AGENT",
@@ -256,6 +269,9 @@ function startMockCore(webUrl) {
       });
     }
     if (method === "GET" && pathname === "/i18n/languages") return send({ enabled: false, languages: [] });
+    // 后台 AI i18n：开着英文，五档内置表情只给四档译文（困倦 sleepy 故意缺，测外文页面回落中文 + lang="zh-CN"）
+    if (method === "GET" && pathname === "/ai/i18n") return send({ enabled: true, languages: ["en"] });
+    if (method === "GET" && pathname === "/ai/i18n/en") return send({ messages: EN_MESSAGES, site: {}, projects: {} });
     if (method === "GET" && pathname.startsWith("/i18n/bundle/")) return send({ messages: {}, site: {}, projects: {} });
     if (method === "GET" && pathname === "/auth/providers") return send({ data: [] });
     if (method === "GET" && pathname === "/auth/session") return send({ user: null });
@@ -474,6 +490,11 @@ try {
     } catch (err) {
       throw new Error(`${err.message}\nweb logs:\n${launched.getLogs()}`);
     }
+    // 只起隔离环境（夹具仓 + 内存 Mock Core + next dev），不跑断言，留给人工在浏览器里看；Ctrl-C 收拾干净
+    if (process.env.YUUJINCHOU_E2E_HOLD === "1") {
+      console.log(`HOLD ${base} (fixture ${fixtureDir}, mock core ${mockCore.url}); Ctrl-C to stop`);
+      await new Promise(() => {});
+    }
   }
 
   // === 1. HTTP 路由、Sitemap、OG 与未解锁隐私零泄露基线 ===
@@ -552,18 +573,27 @@ try {
   await browser.goto(`${base}/`, 2000);
   await waitForCondition(
     browser,
-    `Boolean([...document.querySelectorAll('.navigation-List .navigation-Trigger')].find((t) => t.textContent?.trim().startsWith('更多')))`,
-    "等待顶部导航渲染出「更多」触发器",
+    // 要等水合完：页头水合后会多出语言菜单等按钮，「更多」会往右挪，先量的坐标就悬停不到
+    `Object.keys([...document.querySelectorAll('.navigation-List .navigation-Trigger')].find((t) => t.textContent?.trim().startsWith('更多')) ?? {}).some((k) => k.startsWith('__reactProps'))`,
+    "等待顶部导航渲染出「更多」触发器并完成水合",
   );
-  const [mx, my] = await browser.evaluate(`(() => {
-    const trigger = [...document.querySelectorAll('.navigation-List .navigation-Trigger')].find((t) => t.textContent?.trim().startsWith('更多'));
-    const r = trigger.getBoundingClientRect();
-    return [r.x + r.width / 2, r.y + r.height / 2];
-  })()`);
-  await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: mx, y: my + 80 });
-  await sleep(300);
-  await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: mx, y: my });
-  await waitForCondition(browser, `Boolean(document.querySelector('.navigation-Popup .nav-panel.is-more .nav-category'))`, "展开更多面板看到友人帐入口");
+  // 水合后语言菜单等按钮还会再挂上来、把「更多」往右推：每次现量坐标再悬停，最多试三次
+  for (let attempt = 1; ; attempt++) {
+    const [mx, my] = await browser.evaluate(`(() => {
+      const trigger = [...document.querySelectorAll('.navigation-List .navigation-Trigger')].find((t) => t.textContent?.trim().startsWith('更多'));
+      const r = trigger.getBoundingClientRect();
+      return [r.x + r.width / 2, r.y + r.height / 2];
+    })()`);
+    await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: mx, y: my + 80 });
+    await sleep(300);
+    await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: mx, y: my });
+    try {
+      await waitForCondition(browser, `Boolean(document.querySelector('.navigation-Popup .nav-panel.is-more .nav-category'))`, "展开更多面板看到友人帐入口", 4000);
+      break;
+    } catch (err) {
+      if (attempt === 3) throw err;
+    }
+  }
   const firstMoreHref = await browser.evaluate(`document.querySelector('.navigation-Popup .nav-panel.is-more .nav-category')?.getAttribute('href')`);
   assert.equal(firstMoreHref, "/yuujinchou", "导航「更多」首位必须是 /yuujinchou");
   const [yx, yy] = await browser.evaluate(`(() => {
@@ -591,10 +621,18 @@ try {
       "返回首页后状态伴侣必须恢复",
     );
   }
-  for (const type of ["keyDown", "keyUp"]) {
-    await browser.send("Input.dispatchKeyEvent", { type, modifiers: 4, key: "k", code: "KeyK", windowsVirtualKeyCode: 75 });
+  // 快捷键要等页头水合后才接得住：没打开就再按，最多三次
+  for (let attempt = 1; ; attempt++) {
+    for (const type of ["keyDown", "keyUp"]) {
+      await browser.send("Input.dispatchKeyEvent", { type, modifiers: 4, key: "k", code: "KeyK", windowsVirtualKeyCode: 75 });
+    }
+    try {
+      await waitForCondition(browser, `Boolean(document.querySelector('.search-dialog .search-item[href="/yuujinchou"]'))`, "⌘K 去处显示友人帐", 5000);
+      break;
+    } catch (err) {
+      if (attempt === 3) throw err;
+    }
   }
-  await waitForCondition(browser, `Boolean(document.querySelector('.search-dialog .search-item[href="/yuujinchou"]'))`, "⌘K 去处显示友人帐");
   await browser.evaluate(`document.querySelector('.search-dialog .search-item[href="/yuujinchou"]').click()`);
   await waitForCondition(browser, `location.pathname === '/yuujinchou' && Boolean(document.querySelector('.yuujinchou-observatory'))`, "通过 ⌘K 进入观星台");
 
@@ -641,6 +679,21 @@ try {
   assert.equal(live2dStats.externalCount, 0, "严禁任何外部 Live2D 请求");
   assert.ok(live2dStats.nonZeroAlpha > 500, `Live2D canvas 像素非空 (${live2dStats.nonZeroAlpha})`);
   assert.equal(live2dStats.rosterSlugs.some((h) => h?.includes("moon-sealed") || h?.includes("hidden-draft")), false, "星座排严禁出现 locked 或 draft 角色");
+
+  // Sweep R1 BUG-03：整个舞台只有一张立绘；就绪后立绘等画布淡入完（320ms）才撤，中间帧不会两层半透明叠出重影
+  const posterCheck = await browser.evaluate(`(() => {
+    const imgs = [...document.querySelectorAll('.yuujinchou-figure img')];
+    const style = imgs[0] && getComputedStyle(imgs[0]);
+    return { count: imgs.length, inStage: document.querySelectorAll('[data-yuujinchou-stage] img').length, opacity: style?.opacity, delay: style?.transitionDelay };
+  })()`);
+  assert.equal(posterCheck.count, 1, `舞台 DOM 只能有 1 张 poster，实际 ${posterCheck.count}`);
+  assert.equal(posterCheck.inStage, 0, "Live2D 舞台组件内不得再渲染自己的 poster");
+  assert.equal(posterCheck.opacity, "0", "Live2D 就绪后 poster 应撤下");
+  assert.equal(posterCheck.delay, "0.32s", "poster 要等画布淡入完 320ms 才撤（立即撤或交叉淡化会露出半透明/重影）");
+
+  // Sweep R1 BUG-04：中文页面拨盘是词典里的中文，不额外标 lang
+  const zhDial = await browser.evaluate(`[...document.querySelectorAll('.yuujinchou-dial button')].map((b) => [b.textContent, b.getAttribute('lang')])`);
+  assert.deepEqual(zhDial, [["沉静", null], ["好奇", null], ["专注", null], ["微愣", null], ["困倦", null]], `中文拨盘: ${JSON.stringify(zhDial)}`);
 
   // 5 档表情拨盘全档位校验 + 眼镜/镜头切换 + 三标签切换，验证 aria-pressed 真实切换且 canvas 节点全程未重建
   const dialCount = await browser.evaluate(`document.querySelectorAll('.yuujinchou-dial li button').length`);
@@ -783,6 +836,81 @@ try {
   assert.deepEqual(popCheck.transitionAnims, [], "前进后退不得触发 page-leave/page-enter 整页过渡");
   await browser.evaluate(`clearInterval(window.__animWatcher)`);
 
+  // === 5d. Sweep R1 BUG-01 / BUG-02 / BUG-06：右栏锚定、面板按溢出渐隐、浅色日期对比度（1440×900，星野巡与久遠真） ===
+  const dossierTops = `(() => Object.fromEntries(['.yuujinchou-kicker', '.yuujinchou-name', '.yuujinchou-tabs'].map((sel) => [sel, document.querySelector(sel).getBoundingClientRect().top + scrollY])))()`;
+  const topsByTab = [];
+  for (const i of [1, 2, 3, 1]) {
+    await clickSelector(browser, `.yuujinchou-tabs [role="tab"]:nth-child(${i})`);
+    await sleep(120);
+    topsByTab.push(await browser.evaluate(dossierTops));
+  }
+  for (const tops of topsByTab.slice(1)) {
+    for (const [sel, top] of Object.entries(tops)) {
+      assert.ok(Math.abs(top - topsByTab[0][sel]) <= 1, `切标签时 ${sel} 上下跳了 ${top - topsByTab[0][sel]}px`);
+    }
+  }
+  // 记忆碎片两条带图，面板里放不下：下面还有内容时才渐隐，滚到底撤掉
+  await clickSelector(browser, '.yuujinchou-tabs [role="tab"]:nth-child(2)');
+  await sleep(150);
+  const memFade = await browser.evaluate(`(async () => {
+    const panel = document.querySelector('.yuujinchou-panel:not([hidden])');
+    const overflowing = panel.scrollHeight > panel.clientHeight + 1;
+    const before = panel.hasAttribute('data-overflow-bottom');
+    const maskBefore = getComputedStyle(panel).maskImage;
+    panel.scrollTop = panel.scrollHeight;
+    await new Promise((r) => setTimeout(r, 120));
+    const after = panel.hasAttribute('data-overflow-bottom');
+    const maskAfter = getComputedStyle(panel).maskImage;
+    panel.scrollTop = 0;
+    return { overflowing, before, maskBefore, after, maskAfter };
+  })()`);
+  assert.equal(memFade.before, memFade.overflowing, `记忆面板渐隐标记应与是否溢出一致: ${JSON.stringify(memFade)}`);
+  if (memFade.overflowing) assert.notEqual(memFade.maskBefore, "none", "溢出且没滚到底时下沿应渐隐");
+  assert.equal(memFade.after, false, "滚到底后渐隐标记应撤掉");
+  assert.equal(memFade.maskAfter, "none", "滚到底后不得再有遮罩");
+
+  // 浅色黄昏：称号日期完整用 --muted-foreground，对比度达 WCAG AA
+  await browser.evaluate(`document.documentElement.dataset.theme = 'light'`);
+  await sleep(200);
+  const timeContrast = await browser.evaluate(`(() => {
+    const probe = document.createElement('canvas').getContext('2d');
+    const rgba = (css) => { probe.clearRect(0, 0, 1, 1); probe.fillStyle = css; probe.fillRect(0, 0, 1, 1); return [...probe.getImageData(0, 0, 1, 1).data]; };
+    const lum = ([r, g, b]) => [r, g, b].map((c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+    const bg = rgba(getComputedStyle(document.body).backgroundColor);
+    const fg = rgba(getComputedStyle(document.querySelector('.yuujinchou-titles time')).color);
+    const a = fg[3] / 255;
+    const mixed = fg.slice(0, 3).map((c, i) => c * a + bg[i] * (1 - a));
+    const [l1, l2] = [lum(mixed), lum(bg)].sort((x, y) => y - x);
+    return { ratio: (l1 + 0.05) / (l2 + 0.05), alpha: fg[3] };
+  })()`);
+  assert.equal(timeContrast.alpha, 255, "称号日期颜色不得再混透明");
+  assert.ok(timeContrast.ratio >= 4.5, `浅色主题称号日期对比度 ${timeContrast.ratio.toFixed(2)} < 4.5`);
+
+  // 久遠真「档案」：内容放得下，没有遮罩，留声最后一条出处完整在面板里
+  await clickSelector(browser, '.yuujinchou-roster a[href="/yuujinchou/kuon-shin"]');
+  await waitForCondition(browser, `document.querySelector('.yuujinchou-name')?.textContent?.includes('久遠')`, "切回久遠真看档案底部");
+  await sleep(400);
+  const kuonTops = await browser.evaluate(dossierTops);
+  for (const [sel, top] of Object.entries(kuonTops)) {
+    if (sel !== '.yuujinchou-tabs') assert.ok(Math.abs(top - topsByTab[0][sel]) <= 1, `换人时 ${sel} 上下跳了 ${top - topsByTab[0][sel]}px`);
+  }
+  await clickSelector(browser, '.yuujinchou-tabs [role="tab"]:nth-child(1)');
+  await sleep(150);
+  const quoteTail = await browser.evaluate(`(() => {
+    const panel = document.querySelector('.yuujinchou-panel:not([hidden])');
+    const small = [...panel.querySelectorAll('.yuujinchou-quotes small')].at(-1);
+    const p = panel.getBoundingClientRect();
+    const r = small?.getBoundingClientRect();
+    return { faded: panel.hasAttribute('data-overflow-bottom'), mask: getComputedStyle(panel).maskImage, inside: Boolean(r && r.bottom <= p.bottom && r.top >= p.top), text: small?.textContent };
+  })()`);
+  assert.equal(quoteTail.faded, false, `久遠真档案放得下时不得渐隐: ${JSON.stringify(quoteTail)}`);
+  assert.equal(quoteTail.mask, "none");
+  assert.equal(quoteTail.inside, true, `留声最后一条出处应完整在面板里: ${JSON.stringify(quoteTail)}`);
+  await browser.evaluate(`document.documentElement.dataset.theme = 'dark'`);
+  await clickSelector(browser, '.yuujinchou-roster a[href="/yuujinchou/star-friend"]');
+  await waitForCondition(browser, `document.querySelector('.yuujinchou-name')?.textContent?.includes('星野巡')`, "回到星野巡继续三标签检查");
+  await sleep(300);
+
   // === 6. 三标签（档案安全 Markdown + 记忆灯箱 + 回应发评刷新）与复制直链 ===
   // 6a) 档案标签：确认原始 <b> 不变成粗体元素、安全链接有 target=_blank
   await clickSelector(browser, '.yuujinchou-tabs [role="tab"]:nth-child(1)');
@@ -840,6 +968,18 @@ try {
     assert.equal(mockCore.commentPosts.length, 1);
     assert.equal(mockCore.commentPosts[0].refType, "Yuujinchou");
     assert.equal(mockCore.commentPosts[0].refId, starChar.commentRefId);
+    // Sweep R1 BUG-02：新评论（作者和正文）滚进面板里看得见，不被裁切或淡掉
+    await sleep(900);
+    const fresh = await browser.evaluate(`(() => {
+      const panel = document.querySelector('.yuujinchou-replies');
+      const comment = [...panel.querySelectorAll('.comment')].find((node) => node.textContent.includes(${JSON.stringify(commentText)}));
+      const p = panel.getBoundingClientRect();
+      const r = comment?.getBoundingClientRect();
+      const fade = panel.hasAttribute('data-overflow-bottom') ? 32 : 0;
+      return { found: Boolean(comment), top: r && r.top - p.top, bottom: r && p.bottom - fade - r.bottom };
+    })()`);
+    assert.equal(fresh.found, true);
+    assert.ok(fresh.top >= 0 && fresh.bottom >= 0, `新评论应完整露在面板可见区（不在渐隐里）: ${JSON.stringify(fresh)}`);
   }
 
   // === 7. 禁用 WebGL2 平滑降级测试 ===
@@ -864,14 +1004,64 @@ try {
     const img = document.querySelector('.yuujinchou-figure img');
     return {
       posterOk: Boolean(img && img.complete && img.naturalWidth > 0),
+      posterCount: document.querySelectorAll('.yuujinchou-figure img').length,
+      posterOpacity: img && getComputedStyle(img).opacity,
       hasDial: Boolean(document.querySelector('.yuujinchou-dial')),
     };
   })()`);
   assert.equal(fallbackCheck.posterOk, true, "降级时必须展示静态 poster");
+  assert.equal(fallbackCheck.posterCount, 1, "降级时舞台也只能有 1 张 poster");
+  assert.equal(fallbackCheck.posterOpacity, "1", "降级时 poster 完整不透明");
   assert.equal(fallbackCheck.hasDial, false, "降级时必须隐藏表情拨盘");
   assert.deepEqual(noGlBrowser.errors, [], `禁用 WebGL2 降级不得有控制台错误: ${noGlBrowser.errors.join(" | ")}`);
   await noGlBrowser.close();
   noGlBrowser = null;
+
+  // === 7b. Sweep R1 BUG-04：/en 拨盘走界面词典；缺译文的那档显示中文并标 lang="zh-CN"（中日文字距跟着生效） ===
+  await browser.setViewport(1440, 900);
+  await browser.goto(`${base}/en/yuujinchou/kuon-shin`, 2500);
+  await waitForCondition(browser, `document.querySelectorAll('.yuujinchou-dial button').length === 5`, "英文页面表情拨盘渲染");
+  const enDial = await browser.evaluate(`[...document.querySelectorAll('.yuujinchou-dial button')].map((b) => ({ text: b.textContent, lang: b.getAttribute('lang'), title: b.title, spacing: (parseFloat(getComputedStyle(b).letterSpacing) || 0) / parseFloat(getComputedStyle(b).fontSize) }))`);
+  assert.deepEqual(enDial.map((b) => [b.text, b.lang]), [["Calm", null], ["Curious", null], ["Focused", null], ["Startled", null], ["困倦", "zh-CN"]], `英文拨盘: ${JSON.stringify(enDial)}`);
+  assert.equal(enDial[0].title, "Calm, seeking truth", "拨盘 title 用词典 label 的译文");
+  assert.ok(enDial[0].spacing < 0.05, `英文表情不拉中日文字距: ${enDial[0].spacing}em`);
+  assert.ok(Math.abs(enDial[4].spacing - 0.12) < 0.005, `回落中文的表情要有 0.12em 的中日文字距: ${enDial[4].spacing}em`);
+
+  // === 7c. Sweep R1 BUG-05：手机上复制、表情、眼镜/镜头按钮的可点范围 ≥ 44px（看起来仍是 28/32px） ===
+  for (const [w, h] of [[390, 844], [360, 780]]) {
+    await browser.setViewport(w, h);
+    await browser.goto(`${base}/yuujinchou/kuon-shin`, 2500);
+    await waitForCondition(browser, `Boolean(document.querySelector('.yuujinchou-expr-group button'))`, `手机 ${w} 表情按钮`);
+    const hits = await browser.evaluate(`(async () => {
+      const results = [];
+      for (const sel of ['.yuujinchou-copy', '.yuujinchou-expr-group > button', '.yuujinchou-expr-tools button']) {
+        for (const button of document.querySelectorAll(sel)) {
+          button.scrollIntoView({ block: 'center' });
+          await new Promise((r) => requestAnimationFrame(() => r()));
+          const r = button.getBoundingClientRect();
+          const cx = r.left + r.width / 2;
+          const cy = r.top + r.height / 2;
+          const reach = (dx, dy) => document.elementFromPoint(cx + dx, cy + dy)?.closest('button') === button;
+          // 页面视图过渡播放时命中测试落在根元素上：等中心按得到再量
+          for (let i = 0; i < 40 && !reach(0, 0); i++) await new Promise((done) => setTimeout(done, 50));
+          // 以中心为准，左右、上下各 ±40px 逐点数还按得到它的点数，就是可点范围的宽和高
+          let width = 0;
+          let height = 0;
+          for (let d = -40; d <= 40; d++) {
+            if (reach(d, 0)) width++;
+            if (reach(0, d)) height++;
+          }
+          results.push({ sel, visual: Math.round(r.width) + 'x' + Math.round(r.height), width, height });
+        }
+      }
+      return results;
+    })()`);
+    for (const hit of hits) {
+      assert.ok(hit.width >= 44 && hit.height >= 44, `手机 ${w}: ${hit.sel} 可点范围不足 44px: ${JSON.stringify(hit)}`);
+    }
+    assert.ok(await browser.evaluate(`document.documentElement.scrollWidth - innerWidth <= 1`), `手机 ${w} 不得横向溢出`);
+  }
+  await browser.setViewport(1440, 900);
 
   // === 8. /debug 友人帐全态展示无报错 ===
   browser.errors.length = 0;
@@ -973,7 +1163,7 @@ try {
   assert.ok(refreshedHtml.includes(updatedSummary), "Webhook 触发后应立即刷新并返回最新角色摘要");
 
   assert.equal(/upgrade recommendation|security vulnerability/i.test(getWebLogs()), false, "隔离 next dev 日志中不得出现 Next agentUpgrade 升级自杀提示");
-  console.log("PASS yuujinchou full-path E2E: 7 viewports, Live2D 42 WebP + fallback, companion hide/restore, R2 click/back/forward switch, keyboard scope, lightbox, isolated comment loop, locked seal/rate-limit/rotate-invalidate & webhook");
+  console.log("PASS yuujinchou full-path E2E: 7 viewports, Live2D 42 WebP + fallback, companion hide/restore, R2 click/back/forward switch, keyboard scope, lightbox, isolated comment loop, locked seal/rate-limit/rotate-invalidate, webhook & Sweep R1 regressions (anchored dossier, overflow-only fade, new comment revealed, single poster handoff, /en dial i18n, 44px mobile hit areas, light title-date contrast)");
 } catch (err) {
   if (getWebLogs()) console.error("--- yuujinchou web logs ---\n" + getWebLogs());
   throw err;

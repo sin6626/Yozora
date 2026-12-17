@@ -7,7 +7,8 @@ import Markdown from "react-markdown";
 import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
 import { realHref } from "../lib/address-typing";
-import { htmlLang, localizeHref, splitLocale } from "../lib/i18n/config";
+import { defaultLocale, htmlLang, localizeHref, splitLocale } from "../lib/i18n/config";
+import { zh as source } from "../lib/i18n/messages";
 import { rich } from "../lib/i18n/rich";
 import { useIsland } from "../lib/island-store";
 import type { YuujinchouCharacterView, YuujinchouFallbackField, YuujinchouRosterEntry } from "../lib/yuujinchou";
@@ -101,6 +102,46 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
   });
   const seq = useRef(0);
   const titleSuffix = useRef<string | null>(null);
+
+  // 宽屏的标签内容在定高面板里滚：只有下面还有没看到的内容时，下沿才渐隐（data-overflow-bottom）。
+  // 发完评论刷新回来，新的那条在表单下面看不到时，把它滚进面板里（reveal 记着刷新前已有的评论）
+  const reveal = useRef<{ before: Set<string>; until: number } | null>(null);
+  const watchPanel = useCallback((panel: HTMLDivElement | null) => {
+    if (!panel) return;
+    const update = () => {
+      panel.toggleAttribute("data-overflow-bottom", panel.scrollHeight - panel.scrollTop - panel.clientHeight > 1);
+      const pending = reveal.current;
+      if (!pending || !panel.classList.contains("yuujinchou-replies")) return;
+      if (performance.now() > pending.until) {
+        reveal.current = null;
+        return;
+      }
+      const added = [...panel.querySelectorAll<HTMLElement>(".comment-list .comment")].find((node) => !pending.before.has(node.id));
+      if (!added) return;
+      reveal.current = null;
+      const top = added.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop;
+      // 整条放得下就露出到它的末尾（多留 40px，让开下沿 32px 的渐隐），太长就从它的开头读起
+      const to = Math.min(top - 16, top + added.offsetHeight + 40 - panel.clientHeight);
+      if (to > panel.scrollTop) panel.scrollTo({ top: to, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    };
+    const resize = new ResizeObserver(update);
+    const watch = () => {
+      resize.observe(panel);
+      for (const child of panel.children) resize.observe(child);
+    };
+    const mutation = new MutationObserver(() => {
+      watch();
+      update();
+    });
+    watch();
+    mutation.observe(panel, { childList: true });
+    panel.addEventListener("scroll", update, { passive: true });
+    return () => {
+      resize.disconnect();
+      mutation.disconnect();
+      panel.removeEventListener("scroll", update);
+    };
+  }, []);
 
   const hrefOf = useCallback((slug: string) => localizeHref(`/yuujinchou/${encodeURIComponent(slug)}`, locale), [locale]);
   // 地址 → 这一页看的是谁：/yuujinchou 是名册第一位，/yuujinchou/<slug> 是那一位；别的地址不归观星台管（undefined）
@@ -231,10 +272,12 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
       window.location.reload();
       return;
     }
+    const before = new Set([...(document.getElementById(`${id}-panel-replies`)?.querySelectorAll(".comment-list .comment") ?? [])].map((node) => node.id));
     const result = await loadPublicYuujinchouCharacterAction(current.slug, locale).catch(() => null);
     if (!result?.ok) return;
+    reveal.current = { before, until: performance.now() + 8000 };
     setEntries((all) => ({ ...all, [current.slug]: { view: result.view, commentsCount: result.commentsCount, comments: result.commentsNode } }));
-  }, [locale]);
+  }, [id, locale]);
 
   const copyLink = async () => {
     const url = new URL(hrefOf(view.slug), window.location.origin).href;
@@ -269,7 +312,13 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
   const origin = { owner: t.createdByOwner, friend: t.createdByFriend, "co-created": t.createdByCo }[view.origin];
   const memories = [...view.memories].sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
   const stage = view.stage;
-  const expressions = stage.kind === "live2d" ? stage.expressions : [];
+  // 五档内置表情走界面词典（外文页面有 Core 的译文）；自定义的、或外文页面还没有译文时显示中文原文并标 zh-CN
+  const expressions = (stage.kind === "live2d" ? stage.expressions : []).map((item) => {
+    const key = item.id as keyof typeof t.expressions;
+    const builtin = Object.hasOwn(t.expressions, key) ? t.expressions[key] : undefined;
+    const translated = builtin !== undefined && locale !== defaultLocale && builtin.short !== source.yuujinchou.expressions[key].short;
+    return { id: item.id, short: builtin?.short ?? item.short ?? item.label, label: builtin?.label ?? item.label, lang: locale === defaultLocale || translated ? undefined : "zh-CN" };
+  });
   const setExpression = (expression: ExpressionId) => setControls({ ...controls, expression });
   const toggleGlasses = () => setControls({ ...controls, glasses: !controls.glasses });
   const toggleCamera = () => setControls({ ...controls, camera: controls.camera === "bust" ? "full" : "bust" });
@@ -300,6 +349,7 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
                   assetBaseUrl={stage.assetBaseUrl}
                   posterUrl={stage.poster.url}
                   posterAlt={stage.poster.alt ?? view.name}
+                  showPoster={false}
                   ariaLabel={t.stageLabel(view.name)}
                   expression={controls.expression}
                   glasses={controls.glasses}
@@ -321,7 +371,7 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
             <ol className="yuujinchou-dial" aria-label={t.expressionsLabel}>
               {expressions.map((item, index) => (
                 <li key={item.id} style={{ "--a": `${expressions.length > 1 ? -40 + (index * 80) / (expressions.length - 1) : 0}deg` } as CSSProperties}>
-                  <button type="button" aria-pressed={controls.expression === item.id} title={item.label} onClick={() => setExpression(item.id)}>{item.short ?? item.label}</button>
+                  <button type="button" aria-pressed={controls.expression === item.id} title={item.label} lang={item.lang} onClick={() => setExpression(item.id)}>{item.short}</button>
                 </li>
               ))}
             </ol>
@@ -335,7 +385,7 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
         <div className="yuujinchou-expr-row">
           <div className="yuujinchou-expr-group" role="group" aria-label={t.expressionsLabel}>
             {expressions.map((item) => (
-              <button key={item.id} type="button" aria-pressed={controls.expression === item.id} title={item.label} onClick={() => setExpression(item.id)}>{item.short ?? item.label}</button>
+              <button key={item.id} type="button" aria-pressed={controls.expression === item.id} title={item.label} lang={item.lang} onClick={() => setExpression(item.id)}>{item.short}</button>
             ))}
           </div>
           <div className="yuujinchou-expr-tools">{tools}</div>
@@ -409,7 +459,7 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
           ))}
         </div>
 
-        <div className="yuujinchou-panel" role="tabpanel" id={`${id}-panel-profile`} aria-labelledby={`${id}-tab-profile`} hidden={tab !== "profile"}>
+        <div className="yuujinchou-panel" ref={watchPanel} role="tabpanel" id={`${id}-panel-profile`} aria-labelledby={`${id}-tab-profile`} hidden={tab !== "profile"}>
           <h2 className="yuujinchou-label">{t.firstMetHeading}</h2>
           <Prose className="yuujinchou-first" text={view.firstMet} lang={zh("firstMet")} />
           {view.quotes.length > 0 ? (
@@ -427,7 +477,7 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
           ) : null}
         </div>
 
-        <div className="yuujinchou-panel" role="tabpanel" id={`${id}-panel-memories`} aria-labelledby={`${id}-tab-memories`} hidden={tab !== "memories"}>
+        <div className="yuujinchou-panel" ref={watchPanel} role="tabpanel" id={`${id}-panel-memories`} aria-labelledby={`${id}-tab-memories`} hidden={tab !== "memories"}>
           {memories.length > 0 ? (
             <ImageLightbox itemSelector=".yuujinchou-memory-zoom" groupSelector=".yuujinchou-memory">
               <ol className="yuujinchou-memories">
@@ -456,7 +506,7 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
           )}
         </div>
 
-        <div className="yuujinchou-panel yuujinchou-replies" role="tabpanel" id={`${id}-panel-replies`} aria-labelledby={`${id}-tab-replies`} hidden={tab !== "replies"}>
+        <div className="yuujinchou-panel yuujinchou-replies" ref={watchPanel} role="tabpanel" id={`${id}-panel-replies`} aria-labelledby={`${id}-tab-replies`} hidden={tab !== "replies"}>
           <YuujinchouReplies key={view.slug} comments={entry.comments} onRefresh={refreshReplies} />
         </div>
       </article>
