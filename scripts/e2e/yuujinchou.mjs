@@ -389,6 +389,61 @@ async function sampleWhileClicking(browser, clickSel, readExpr, ms = 700) {
   })()`);
 }
 
+// 选中头像的光晕不能被裁出方框：星座排 ol 是 overflow-x: auto，overflow-y 跟着变成 auto，
+// 光晕（box-shadow）会被它的边界一刀切平（2026-12-17 线上实拍顶边切平）。
+// 光晕外扩按 偏移 + spread + 1.25×blur 算（Chrome 实测 16px blur + 2px spread 在 ~20px 处才淡到 0），
+// 每个会裁切的祖先：竖直看可见区，水平看滚动内容的两头；顺带量地平线是否仍穿过头像圆心。
+// solo：把其他人藏起来，模拟只有一个人时居中的样子。
+async function rosterGlowRoom(browser, label, { solo = false } = {}) {
+  // 刚换人时头像还在放大、光晕还在亮起（400ms 过渡），等它停稳再量
+  await waitForCondition(
+    browser,
+    `(() => { const f = document.querySelector('.yuujinchou-roster a[aria-current] .yuujinchou-face'); return Boolean(f) && f.getAnimations().length === 0 && getComputedStyle(f).scale === '1'; })()`,
+    `${label}: 选中头像过渡停稳`,
+  );
+  const room = await browser.evaluate(`(() => {
+    const face = document.querySelector('.yuujinchou-roster a[aria-current] .yuujinchou-face');
+    if (!face) return { error: 'no current face' };
+    const current = face.closest('li');
+    const hidden = ${solo} ? [...current.parentElement.children].filter((li) => li !== current) : [];
+    for (const li of hidden) li.style.display = 'none';
+    const f = face.getBoundingClientRect();
+    const scale = f.width / face.offsetWidth;
+    let reach = 0;
+    for (const part of getComputedStyle(face).boxShadow.split(/,(?![^(]*\\))/)) {
+      const [x = 0, y = 0, blur = 0, spread = 0] = (part.match(/-?[\\d.]+px/g) ?? []).map(parseFloat);
+      reach = Math.max(reach, Math.max(Math.abs(x), Math.abs(y)) + spread + blur * 1.25);
+    }
+    const clips = [];
+    for (let el = face.parentElement; el && el !== document.documentElement; el = el.parentElement) {
+      const s = getComputedStyle(el);
+      if (s.overflowX === 'visible' && s.overflowY === 'visible' && s.maskImage === 'none') continue;
+      const r = el.getBoundingClientRect();
+      const top = r.top + el.clientTop;
+      const left = r.left + el.clientLeft - el.scrollLeft;
+      clips.push({
+        el: el.tagName.toLowerCase() + (el.className ? '.' + String(el.className).split(' ')[0] : ''),
+        top: f.top - top,
+        bottom: top + el.clientHeight - f.bottom,
+        left: f.left - left,
+        right: left + el.scrollWidth - f.right,
+      });
+    }
+    const roster = document.querySelector('.yuujinchou-roster');
+    const line = roster.getBoundingClientRect().top + parseFloat(getComputedStyle(roster, '::before').top) + 0.5;
+    const horizon = line - (f.top + f.height / 2);
+    for (const li of hidden) li.style.display = '';
+    return { reach: reach * scale, clips, horizon };
+  })()`);
+  assert.ok(!room.error && room.reach > 10, `${label}: 读不到选中头像的光晕 ${JSON.stringify(room)}`);
+  for (const clip of room.clips) {
+    for (const side of ["top", "bottom", "left", "right"]) {
+      assert.ok(clip[side] >= room.reach, `${label}: 选中头像光晕在 ${clip.el} 的${side}边只有 ${clip[side].toFixed(1)}px，需要 ≥ ${room.reach.toFixed(1)}px，会被裁出方框`);
+    }
+  }
+  assert.ok(Math.abs(room.horizon) <= 1, `${label}: 地平线没穿过选中头像圆心，偏了 ${room.horizon.toFixed(1)}px`);
+}
+
 async function pressKey(browser, key, code = key) {
   await browser.send("Input.dispatchKeyEvent", { type: "keyDown", key, code });
   await browser.send("Input.dispatchKeyEvent", { type: "keyUp", key, code });
@@ -791,6 +846,8 @@ try {
     assert.ok(vp.overflow <= 1, `视口 ${w}x${h} 出现横向溢出: ${vp.overflow}`);
     assert.equal(vp.stageOk && vp.dossierOk && vp.rosterOk, true, `视口 ${w}x${h} 核心元素不可见: ${JSON.stringify(vp)}`);
     assert.equal(vp.overlapStageDossier, false, `视口 ${w}x${h} 舞台与档案重叠`);
+    await rosterGlowRoom(browser, `视口 ${w}x${h} 多人首位选中`);
+    await rosterGlowRoom(browser, `视口 ${w}x${h} 单人居中`, { solo: true });
   }
   assert.deepEqual(browser.errors, [], `7 档视口巡检出现控制台错误: ${browser.errors.join(" | ")}`);
   await browser.setViewport(1440, 900);
@@ -954,27 +1011,56 @@ try {
   })()`);
   assert.equal(timeContrast.alpha, 255, "称号日期颜色不得再混透明");
   assert.ok(timeContrast.ratio >= 4.5, `浅色主题称号日期对比度 ${timeContrast.ratio.toFixed(2)} < 4.5`);
+  await rosterGlowRoom(browser, "浅色 多人末位选中");
 
-  // 久遠真「档案」：内容放得下，没有遮罩，留声最后一条出处完整在面板里
+  // 「档案」面板：先量没滚时的渐隐标记、遮罩和最后一条留声出处是否完整可见，再滚到底重量一遍，最后滚回顶
+  const profileFade = `(async () => {
+    const panel = document.querySelector('.yuujinchou-panel:not([hidden])');
+    const read = () => {
+      const small = [...panel.querySelectorAll('.yuujinchou-quotes small')].at(-1);
+      const p = panel.getBoundingClientRect();
+      const r = small?.getBoundingClientRect();
+      return { faded: panel.hasAttribute('data-overflow-bottom'), mask: getComputedStyle(panel).maskImage, tailInside: Boolean(r && r.bottom <= p.bottom && r.top >= p.top), tail: small?.textContent };
+    };
+    const overflowing = panel.scrollHeight > panel.clientHeight + 1;
+    const before = read();
+    panel.scrollTop = panel.scrollHeight;
+    for (let i = 0; i < 20 && panel.hasAttribute('data-overflow-bottom'); i++) await new Promise((r) => setTimeout(r, 50));
+    const after = read();
+    panel.scrollTop = 0;
+    return { overflowing, before, after };
+  })()`;
+  const settlePanel = `(() => { const p = document.querySelector('.yuujinchou-panel:not([hidden])'); return Boolean(p) && p.getAnimations().length === 0; })()`;
+
+  // 星野巡（短文案）「档案」：内容放得下，不渐隐、没有遮罩，留声最后一条出处不用滚就完整在面板里
+  await clickSelector(browser, '.yuujinchou-tabs [role="tab"]:nth-child(1)');
+  await waitForCondition(browser, settlePanel, "星野巡档案面板入场停稳");
+  const starProfile = await browser.evaluate(profileFade);
+  assert.equal(starProfile.overflowing, false, `星野巡短档案在 1440×900 面板里应放得下: ${JSON.stringify(starProfile)}`);
+  assert.equal(starProfile.before.faded, false, `档案放得下时不得渐隐: ${JSON.stringify(starProfile)}`);
+  assert.equal(starProfile.before.mask, "none", "档案放得下时不得有遮罩");
+  assert.equal(starProfile.before.tailInside, true, `放得下时留声最后一条出处应不用滚就完整在面板里: ${JSON.stringify(starProfile)}`);
+
+  // 久遠真（第一人称定稿长文案）「档案」：放不下时下沿渐隐，滚到底撤掉渐隐，最后一条留声出处完整露出来
   await clickSelector(browser, '.yuujinchou-roster a[href="/yuujinchou/kuon-shin"]');
   await waitForCondition(browser, `document.querySelector('.yuujinchou-name')?.textContent?.includes('久遠')`, "切回久遠真看档案底部");
   await sleep(400);
+  await rosterGlowRoom(browser, "浅色 多人首位选中");
+  await rosterGlowRoom(browser, "浅色 单人居中", { solo: true });
   const kuonTops = await browser.evaluate(dossierTops);
   for (const [sel, top] of Object.entries(kuonTops)) {
     if (sel !== '.yuujinchou-tabs') assert.ok(Math.abs(top - topsByTab[0][sel]) <= 1, `换人时 ${sel} 上下跳了 ${top - topsByTab[0][sel]}px`);
   }
   await clickSelector(browser, '.yuujinchou-tabs [role="tab"]:nth-child(1)');
-  await sleep(150);
-  const quoteTail = await browser.evaluate(`(() => {
-    const panel = document.querySelector('.yuujinchou-panel:not([hidden])');
-    const small = [...panel.querySelectorAll('.yuujinchou-quotes small')].at(-1);
-    const p = panel.getBoundingClientRect();
-    const r = small?.getBoundingClientRect();
-    return { faded: panel.hasAttribute('data-overflow-bottom'), mask: getComputedStyle(panel).maskImage, inside: Boolean(r && r.bottom <= p.bottom && r.top >= p.top), text: small?.textContent };
-  })()`);
-  assert.equal(quoteTail.faded, false, `久遠真档案放得下时不得渐隐: ${JSON.stringify(quoteTail)}`);
-  assert.equal(quoteTail.mask, "none");
-  assert.equal(quoteTail.inside, true, `留声最后一条出处应完整在面板里: ${JSON.stringify(quoteTail)}`);
+  await waitForCondition(browser, settlePanel, "久遠真档案面板入场停稳");
+  const kuonProfile = await browser.evaluate(profileFade);
+  assert.equal(kuonProfile.before.faded, kuonProfile.overflowing, `久遠真档案渐隐标记应与是否溢出一致: ${JSON.stringify(kuonProfile)}`);
+  if (kuonProfile.overflowing) assert.notEqual(kuonProfile.before.mask, "none", "久遠真档案溢出且没滚到底时下沿应渐隐");
+  assert.equal(kuonProfile.after.faded, false, `久遠真档案滚到底后渐隐标记应撤掉: ${JSON.stringify(kuonProfile)}`);
+  assert.equal(kuonProfile.after.mask, "none", "久遠真档案滚到底后不得再有遮罩");
+  assert.equal(kuonProfile.after.tailInside, true, `滚到底后留声最后一条出处应完整在面板里: ${JSON.stringify(kuonProfile)}`);
+  // 渐隐那条路径不能两处都空过：记忆碎片或久遠真档案至少有一处真的放不下
+  assert.ok(memFade.overflowing || kuonProfile.overflowing, `记忆碎片与久遠真档案都没溢出，渐隐路径没被测到: ${JSON.stringify({ mem: memFade.overflowing, kuon: kuonProfile.overflowing })}`);
   await browser.evaluate(`document.documentElement.dataset.theme = 'dark'`);
   await clickSelector(browser, '.yuujinchou-roster a[href="/yuujinchou/star-friend"]');
   await waitForCondition(browser, `document.querySelector('.yuujinchou-name')?.textContent?.includes('星野巡')`, "回到星野巡继续三标签检查");

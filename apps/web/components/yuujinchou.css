@@ -109,20 +109,27 @@
   background: linear-gradient(to right, transparent, var(--border-strong) 15% 85%, transparent);
 }
 
+/* overflow-x: auto 会让 overflow-y 也变成 auto，选中头像的光晕会被顶边切平：上面多留一段给光晕，
+   再用等量的负外边距挪回去，头像和地平线的位置不变；多出来的这段不接鼠标，不挡上面的拨盘和表情按钮。
+   左右两头淡出：人多横着滚时，滚到边上的头像和光晕不会被竖着切出一道硬边 */
 .yuujinchou-roster ol {
   position: relative;
   display: flex;
   justify-content: safe center;
-  margin: 0;
-  padding: 0;
+  margin: calc(var(--space-6) * -1) 0 0;
+  padding: var(--space-6) 0 0;
   list-style: none;
   overflow-x: auto;
   scrollbar-width: none;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to right, transparent, var(--foreground) var(--space-6) calc(100% - var(--space-6)), transparent);
+  mask-image: linear-gradient(to right, transparent, var(--foreground) var(--space-6) calc(100% - var(--space-6)), transparent);
 }
 
 .yuujinchou-roster li {
   flex: none;
   width: 6rem;
+  pointer-events: auto;
 }
 
 .yuujinchou-roster a {
