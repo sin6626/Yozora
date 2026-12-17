@@ -29,6 +29,8 @@ import { useDataTableFetch } from '~/hooks/use-table'
 import { useLayout } from '~/layouts/content'
 import { router } from '~/router'
 
+import { formatBrowser, formatOs } from './format-ua'
+
 export const AnalyzeDataTable = defineComponent({
   setup() {
     const route = useRoute()
@@ -182,21 +184,19 @@ export const AnalyzeDataTable = defineComponent({
         },
       },
       {
-        key: 'ua',
+        key: 'browser',
         title: '浏览器',
         minWidth: 120,
         maxWidth: 300,
         resizable: true,
         render({ ua }) {
-          const browserInfo = ua.browser
-            ? Object.values(ua.browser).filter(Boolean).join(' ')
-            : null
+          const browserInfo = formatBrowser(ua?.browser)
           return (
             <div class="flex items-center gap-2">
               <BrowserIcon class="size-4 shrink-0 text-neutral-400" />
               <NEllipsis class="max-w-[140px]">
                 <span class="text-neutral-700 dark:text-neutral-200">
-                  {browserInfo || 'N/A'}
+                  {browserInfo}
                 </span>
               </NEllipsis>
             </div>
@@ -204,21 +204,19 @@ export const AnalyzeDataTable = defineComponent({
         },
       },
       {
-        key: 'ua',
+        key: 'os',
         title: '操作系统',
         minWidth: 100,
         maxWidth: 250,
         resizable: true,
         render({ ua }) {
-          const osInfo = ua.os
-            ? Object.values(ua.os).filter(Boolean).join(' ')
-            : null
+          const osInfo = formatOs(ua?.os)
           return (
             <div class="flex items-center gap-2">
               <MonitorIcon class="size-4 shrink-0 text-neutral-400" />
               <NEllipsis class="max-w-[110px]">
                 <span class="text-neutral-700 dark:text-neutral-200">
-                  {osInfo || 'N/A'}
+                  {osInfo}
                 </span>
               </NEllipsis>
             </div>
@@ -238,14 +236,14 @@ export const AnalyzeDataTable = defineComponent({
                 default() {
                   return (
                     <span class="text-xs text-neutral-500 dark:text-neutral-400">
-                      {ua.ua ?? ''}
+                      {ua?.ua ?? ''}
                     </span>
                   )
                 },
                 tooltip() {
                   return (
                     <div class="max-w-[500px] break-all text-xs">
-                      {ua.ua ?? ''}
+                      {ua?.ua ?? ''}
                     </div>
                   )
                 },

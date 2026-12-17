@@ -116,4 +116,107 @@ describe('GET /pageview', async () => {
     expect(write).toHaveBeenCalled()
     expect(await apiCalls()).toBe(before + 3)
   })
+
+  it('does not leak the previous visitor UA when user-agent header is empty', async () => {
+    await visit(
+      'path=%2Fposts%2Ftech%2Ffirst',
+      browser('203.0.113.40', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'),
+    )
+    // Note: Fastify app.inject defaults an omitted user-agent to "lightMyRequest" (filtered by isbot);
+    // an empty header reaches AnalyzeInterceptor directly, and missing-key isolation is also covered in analyze-ua.spec.ts.
+    const resEmpty = await visit('path=%2Fposts%2Ftech%2Fempty-ua', {
+      'x-forwarded-for': '203.0.113.42',
+      'user-agent': '',
+    })
+    expect(resEmpty.statusCode).toBe(204)
+    await settle()
+
+    const emptyRow = await analyzes.findOne({ ip: '203.0.113.42' }).lean()
+    expect(emptyRow).not.toBeNull()
+    expect(emptyRow?.ua?.ua).toBe('')
+    expect(emptyRow?.ua?.browser?.name).toBeUndefined()
+    expect(emptyRow?.ua?.os?.name).toBeUndefined()
+  })
+
+  it('merges Client Hints from headers and query fallback while ignoring malformed values', async () => {
+    const winFrozenUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36'
+    const macFrozenUa = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36'
+    const androidFrozenUa = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36'
+    const safariUa = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15'
+
+    const win11Query = new URLSearchParams({
+      path: '/posts/win11',
+      chPlatform: 'Windows',
+      chPlatformVersion: '15.0.0',
+      chFullVersionList: 'Chromium;v=135.0.7049.84,Google Chrome;v=135.0.7049.84',
+    })
+    await visit(win11Query.toString(), browser('203.0.113.50', winFrozenUa))
+
+    // Native sec-ch-ua-* headers take precedence over query fallback
+    const win10Query = new URLSearchParams({
+      path: '/posts/win10',
+      chPlatform: 'Windows',
+      chPlatformVersion: '15.0.0',
+    })
+    await visit(win10Query.toString(), {
+      ...browser('203.0.113.51', winFrozenUa),
+      'sec-ch-ua-platform': '"Windows"',
+      'sec-ch-ua-platform-version': '"10.0.0"',
+    })
+
+    const macQuery = new URLSearchParams({
+      path: '/posts/macos',
+      chPlatform: 'macOS',
+      chPlatformVersion: '15.4.0',
+    })
+    await visit(macQuery.toString(), browser('203.0.113.52', macFrozenUa))
+
+    const androidQuery = new URLSearchParams({
+      path: '/posts/android',
+      chPlatform: 'Android',
+      chPlatformVersion: '15.0.0',
+      chModel: 'Pixel 9',
+    })
+    await visit(androidQuery.toString(), {
+      ...browser('203.0.113.53', androidFrozenUa),
+      'sec-ch-ua-mobile': '?1',
+    })
+
+    await visit('path=%2Fposts%2Fsafari', browser('203.0.113.54', safariUa))
+
+    const badQuery = new URLSearchParams({
+      path: '/posts/sanitized',
+      chPlatform: 'Windows"\r\nX-Inject:1',
+      chPlatformVersion: '15.0.0;drop',
+      chModel: '<script>alert(1)</script>',
+      chFullVersionList: `Evil";v="1.0",${'A'.repeat(300)};v=1.0`,
+    })
+    const badRes = await visit(badQuery.toString(), browser('203.0.113.55', winFrozenUa))
+    expect(badRes.statusCode).toBe(204)
+
+    await settle()
+
+    const win11 = await analyzes.findOne({ ip: '203.0.113.50' }).lean()
+    expect(win11?.ua?.os).toMatchObject({ name: 'Windows', version: '11' })
+    expect(win11?.ua?.browser).toMatchObject({ name: 'Chrome', version: '135.0.7049.84', major: '135' })
+
+    const win10 = await analyzes.findOne({ ip: '203.0.113.51' }).lean()
+    expect(win10?.ua?.os).toMatchObject({ name: 'Windows', version: '10' })
+
+    const mac = await analyzes.findOne({ ip: '203.0.113.52' }).lean()
+    expect(mac?.ua?.os).toMatchObject({ name: 'macOS', version: '15.4.0' })
+
+    const android = await analyzes.findOne({ ip: '203.0.113.53' }).lean()
+    expect(android?.ua?.os).toMatchObject({ name: 'Android', version: '15.0.0' })
+    expect(android?.ua?.device?.model).toBe('Pixel 9')
+
+    const safari = await analyzes.findOne({ ip: '203.0.113.54' }).lean()
+    expect(safari?.ua?.browser).toMatchObject({ name: 'Safari', version: '18.4' })
+    expect(safari?.ua?.os).toMatchObject({ name: 'macOS', version: '10.15.7' })
+
+    const sanitized = await analyzes.findOne({ ip: '203.0.113.55' }).lean()
+    expect(sanitized?.ua?.os).toMatchObject({ name: 'Windows', version: '10' })
+    expect(sanitized?.ua?.browser).toMatchObject({ name: 'Chrome', version: '135.0.0.0' })
+    expect(sanitized?.ua?.device?.model).toBeUndefined()
+  })
 })

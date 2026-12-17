@@ -1,18 +1,19 @@
 export declare namespace UA {
   export interface Browser {
-    name: string
-    version: string
-    major: string
+    name?: string
+    version?: string
+    major?: string
+    type?: string
   }
 
   export interface Engine {
-    name: string
-    version: string
+    name?: string
+    version?: string
   }
 
   export interface Os {
-    name: string
-    version: string
+    name?: string
+    version?: string
   }
 
   export interface Ua {

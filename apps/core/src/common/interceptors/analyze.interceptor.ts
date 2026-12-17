@@ -20,11 +20,10 @@ import { getRedisKey } from '~/utils/redis.util'
 import { scheduleManager } from '~/utils/schedule.util'
 import { isbot } from 'isbot'
 import { Observable } from 'rxjs'
-import { UAParser } from 'ua-parser-js'
+import { parseRequestUA } from './analyze-ua.util'
 
 @Injectable()
 export class AnalyzeInterceptor implements NestInterceptor {
-  private readonly parser = new UAParser()
   private readonly queue: TaskQueuePool<any>
 
   constructor(
@@ -112,11 +111,7 @@ export class AnalyzeInterceptor implements NestInterceptor {
 
     scheduleManager.schedule(async () => {
       try {
-        if (request.headers['user-agent']) {
-          this.parser.setUA(request.headers['user-agent'])
-        }
-
-        const ua = this.parser.getResult()
+        const ua = await parseRequestUA(request.headers, parsed.searchParams)
 
         this.queue.push({
           ip,

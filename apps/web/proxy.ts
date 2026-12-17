@@ -40,6 +40,12 @@ async function enabledLocales() {
   return locales;
 }
 
+const acceptChHeader = "Sec-CH-UA-Platform-Version, Sec-CH-UA-Model, Sec-CH-UA-Full-Version-List";
+const withClientHints = (response: NextResponse) => {
+  response.headers.set("Accept-CH", acceptChHeader);
+  return response;
+};
+
 const withVary = (response: NextResponse) => {
   response.headers.set("Vary", "Accept-Language, Cookie");
   return response;
@@ -63,13 +69,13 @@ export async function proxy(request: NextRequest) {
         const { checkNotebookProxyRequest } = await import("./lib/notebook-data");
         const verdict = await checkNotebookProxyRequest(request.nextUrl.searchParams);
         if (verdict.notFound) {
-          return NextResponse.rewrite(new URL(`/${locale}/notebook/__not-found`, request.url), { request: { headers: requestHeaders } });
+          return withClientHints(NextResponse.rewrite(new URL(`/${locale}/notebook/__not-found`, request.url), { request: { headers: requestHeaders } }));
         }
         if (verdict.failureToken) requestHeaders.set(notebookFailureHeader, verdict.failureToken);
       }
-      return NextResponse.next({ request: { headers: requestHeaders } });
+      return withClientHints(NextResponse.next({ request: { headers: requestHeaders } }));
     }
-    return NextResponse.next();
+    return withClientHints(NextResponse.next());
   }
   // 关掉的语言的旧链接：去掉前缀（临时跳转，语言可能再开）。页面只有一级，所以两段以上的地址不会是页面
   const [, first, ...rest] = pathname.split("/");
@@ -97,12 +103,12 @@ export async function proxy(request: NextRequest) {
       const { checkNotebookProxyRequest } = await import("./lib/notebook-data");
       const verdict = await checkNotebookProxyRequest(request.nextUrl.searchParams);
       if (verdict.notFound) {
-        return withVary(NextResponse.rewrite(new URL(`/${defaultLocale}/notebook/__not-found`, request.url), { request: { headers: requestHeaders } }));
+        return withClientHints(withVary(NextResponse.rewrite(new URL(`/${defaultLocale}/notebook/__not-found`, request.url), { request: { headers: requestHeaders } })));
       }
       if (verdict.failureToken) requestHeaders.set(notebookFailureHeader, verdict.failureToken);
     }
   }
-  return withVary(NextResponse.rewrite(new URL(`/${defaultLocale}${pathname === "/" ? "" : pathname}${search}`, request.url), { request: { headers: requestHeaders } }));
+  return withClientHints(withVary(NextResponse.rewrite(new URL(`/${defaultLocale}${pathname === "/" ? "" : pathname}${search}`, request.url), { request: { headers: requestHeaders } })));
 }
 
 // 接口和 Next 自己的资源不经过这里
