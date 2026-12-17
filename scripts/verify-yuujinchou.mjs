@@ -579,6 +579,7 @@ const yuujinchouAuth = loadTs("../apps/web/lib/yuujinchou-auth.ts", {
   const origCookieSecret = process.env.YUUJINCHOU_COOKIE_SECRET;
   const origInternalKey = process.env.YOZORA_INTERNAL_KEY;
   let scryptCalls = 0;
+  let lookupMode = "normal";
   let currentHeaders = new Headers({ "x-real-ip": "203.0.113.42" });
 
   const wrappedAuth = {
@@ -599,10 +600,13 @@ const yuujinchouAuth = loadTs("../apps/web/lib/yuujinchou-auth.ts", {
     "../lib/yuujinchou": yuujinchou,
     "../lib/yuujinchou-auth": wrappedAuth,
     "../lib/yuujinchou-data": {
-      lookupYuujinchouLockedForUnlock: async (slug) =>
-        slug === "locked-friend"
+      lookupYuujinchouLockedForUnlock: async (slug) => {
+        if (lookupMode === "error") return { status: "error", code: "network_error" };
+        if (lookupMode === "unconfigured") return { status: "error", code: "source_unconfigured" };
+        return slug === "locked-friend"
           ? { status: "locked", slug: "locked-friend", passwordHash: LOCK_HASH }
-          : { status: "not_found" },
+          : { status: "not_found" };
+      },
     },
   });
 
@@ -659,6 +663,69 @@ const yuujinchouAuth = loadTs("../apps/web/lib/yuujinchou-auth.ts", {
       yuujinchouAuth.verifyUnlockCookie(setCalls[0].value, "locked-friend", LOCK_HASH),
       true,
     );
+
+    // B1-1: 并发 50 次错口令严防 TOCTOU 绕过 — 最多 10 次进入 scrypt 返回 wrong_password，其余 40 次立即 rate_limited
+    yuujinchouAuth.resetYuujinchouAuthForTests();
+    scryptCalls = 0;
+    currentHeaders = new Headers({ "x-real-ip": "203.0.113.77" });
+    const burst50 = await Promise.all(
+      Array.from({ length: 50 }, (_, i) =>
+        unlockAction.unlockYuujinchouAction("locked-friend", `wrong-concurrent-${i}`),
+      ),
+    );
+    const wrongCount = burst50.filter((r) => !r.ok && r.code === "wrong_password").length;
+    const limitedCount = burst50.filter((r) => !r.ok && r.code === "rate_limited").length;
+    assert.equal(wrongCount, 10, `并发 50 次错口令最多 10 次应为 wrong_password，实际 ${wrongCount}`);
+    assert.equal(limitedCount, 40, `并发 50 次错口令其余 40 次必须被 rate_limited 拦截，实际 ${limitedCount}`);
+    assert.equal(scryptCalls, 10, `并发 50 次错口令最多 10 次允许进入 scrypt，实际 ${scryptCalls}`);
+    assert.ok(yuujinchouAuth.getYuujinchouAuthStatsForTests().peakConcurrentScrypt <= 2);
+
+    // B1-2: 顺序 9 次错 + 第 10 次对，仍可成功解锁并清空失败记录
+    yuujinchouAuth.resetYuujinchouAuthForTests();
+    scryptCalls = 0;
+    for (let i = 0; i < 9; i++) {
+      const r = await unlockAction.unlockYuujinchouAction("locked-friend", `wrong-seq-${i}`);
+      assert.deepEqual(plain(r), { ok: false, code: "wrong_password" });
+    }
+    const tenthOk = await unlockAction.unlockYuujinchouAction("locked-friend", LOCK_PASSWORD);
+    assert.deepEqual(plain(tenthOk), { ok: true }, "9 次错后第 10 次正确口令必须成功解锁");
+    assert.equal(yuujinchouAuth.checkUnlockRateLimit("203.0.113.77", "locked-friend").allowed, true);
+
+    // B1-3: 数据源 error / source_unconfigured 必须退还预占名额，不锁正常访客
+    yuujinchouAuth.resetYuujinchouAuthForTests();
+    lookupMode = "error";
+    for (let i = 0; i < 12; i++) {
+      const errRes = await unlockAction.unlockYuujinchouAction("locked-friend", "any-pass");
+      assert.deepEqual(plain(errRes), { ok: false, code: "error" });
+    }
+    lookupMode = "unconfigured";
+    for (let i = 0; i < 5; i++) {
+      const uncfgRes = await unlockAction.unlockYuujinchouAction("locked-friend", "any-pass");
+      assert.deepEqual(plain(uncfgRes), { ok: false, code: "error" });
+    }
+    lookupMode = "normal";
+    const afterErrorsOk = await unlockAction.unlockYuujinchouAction("locked-friend", LOCK_PASSWORD);
+    assert.deepEqual(plain(afterErrorsOk), { ok: true }, "数据源抖动错误不得消耗正常访客的 10 次限流额度");
+
+    // B1-4: 跨不同 slug 并发超过 MAX_CONCURRENT_SCRYPT(2) + MAX_SCRYPT_QUEUE(16) = 18 时立即拒绝并退还限流占位
+    yuujinchouAuth.resetYuujinchouAuthForTests();
+    scryptCalls = 0;
+    const crossSlugSlugs = Array.from({ length: 30 }, (_, i) => `flood-slug-${i}`);
+    const crossSlugBurst = await Promise.all(
+      crossSlugSlugs.map((s) => unlockAction.unlockYuujinchouAction(s, "flood-pass")),
+    );
+    const busyCount = crossSlugBurst.filter((r) => !r.ok && r.code === "unlock_unavailable").length;
+    const computedCount = crossSlugBurst.filter((r) => !r.ok && r.code === "wrong_password").length;
+    assert.ok(busyCount >= 12, `30 路跨 slug 并发至少 12 路应因队列满立刻返回 unlock_unavailable，实际 ${busyCount}`);
+    assert.ok(computedCount <= 18, `最多 2(并发)+16(队列)=18 路允许进入 scrypt，实际 ${computedCount}`);
+    assert.equal(busyCount + computedCount, 30);
+    // 被队列满拒绝的 slug 必须全部退还限流占位（rateLimitSize 严格等于实际进入计算的 computedCount）
+    assert.equal(
+      yuujinchouAuth.getYuujinchouAuthStatsForTests().rateLimitSize,
+      computedCount,
+      "队列满退回后被拒绝的 slug 不得残留限流占位",
+    );
+
     console.log("PASS yuujinchou Y04a: schema, cross-slug isolation, 5-state data layer, async scrypt semaphore, 4096 rate-limit cap, prod secret gate, unlock action, character action & CommentRefreshContext");
   } finally {
     if (origNodeEnv === undefined) delete process.env.NODE_ENV;

@@ -8,7 +8,15 @@ const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const RATE_LIMIT_MAX_FAILURES = 10;
 const RATE_LIMIT_MAX_ENTRIES = 4096;
 const MAX_CONCURRENT_SCRYPT = 2;
+export const MAX_SCRYPT_QUEUE = 16;
 const AUTH_STORE_KEY = Symbol.for("yozora.yuujinchou.auth");
+
+export class ScryptQueueFullError extends Error {
+  constructor() {
+    super("scrypt verification queue is full");
+    this.name = "ScryptQueueFullError";
+  }
+}
 const HASH_FP_RE = /^[a-f0-9]{8}$/;
 const EXPIRES_RE = /^\d{1,12}$/;
 const HMAC_HEX_RE = /^[a-f0-9]{64}$/;
@@ -81,6 +89,9 @@ async function withScryptSlot<T>(task: () => Promise<T>): Promise<T> {
       store.peakConcurrentScrypt = store.activeScrypt;
     }
   } else {
+    if (store.scryptQueue.length >= MAX_SCRYPT_QUEUE) {
+      throw new ScryptQueueFullError();
+    }
     // Direct Handoff：排队者被唤醒时直接继承前任移交的槽位，不再递增 activeScrypt
     await new Promise<void>((resolve) => {
       store.scryptQueue.push(resolve);
@@ -227,6 +238,52 @@ export function recordUnlockFailure(ip: string, slug: string, now = Date.now()):
   }
   store.rateLimitMap.delete(key);
   store.rateLimitMap.set(key, active);
+}
+
+export function reserveUnlockAttempt(
+  ip: string,
+  slug: string,
+  now = Date.now(),
+): { allowed: true; token: number } | { allowed: false; retryAfterSeconds: number } {
+  const store = getAuthStore();
+  const key = rateLimitKey(ip, slug);
+  const existing = store.rateLimitMap.get(key);
+  const active = existing ? pruneWindow(existing, now) : [];
+
+  if (active.length >= RATE_LIMIT_MAX_FAILURES) {
+    if (existing && active.length !== existing.length) {
+      store.rateLimitMap.set(key, active);
+    }
+    const oldest = active[0];
+    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000));
+    return { allowed: false, retryAfterSeconds };
+  }
+
+  active.push(now);
+  if (!store.rateLimitMap.has(key) && store.rateLimitMap.size >= RATE_LIMIT_MAX_ENTRIES) {
+    pruneExpiredKeys(store.rateLimitMap, now);
+    while (store.rateLimitMap.size >= RATE_LIMIT_MAX_ENTRIES) {
+      const oldestKey = store.rateLimitMap.keys().next().value;
+      if (oldestKey === undefined) break;
+      store.rateLimitMap.delete(oldestKey);
+    }
+  }
+  store.rateLimitMap.delete(key);
+  store.rateLimitMap.set(key, active);
+  return { allowed: true, token: now };
+}
+
+export function releaseUnlockAttempt(ip: string, slug: string, token: number): void {
+  const store = getAuthStore();
+  const key = rateLimitKey(ip, slug);
+  const existing = store.rateLimitMap.get(key);
+  if (!existing) return;
+  const idx = existing.lastIndexOf(token);
+  if (idx < 0) return;
+  existing.splice(idx, 1);
+  if (existing.length === 0) {
+    store.rateLimitMap.delete(key);
+  }
 }
 
 export function clearUnlockFailures(ip: string, slug: string): void {

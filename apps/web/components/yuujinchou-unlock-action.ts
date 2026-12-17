@@ -4,10 +4,11 @@ import { isIP } from "node:net";
 import { cookies, headers } from "next/headers";
 import { SLUG_RE } from "../lib/yuujinchou";
 import {
-  checkUnlockRateLimit,
   clearUnlockFailures,
-  recordUnlockFailure,
+  releaseUnlockAttempt,
+  reserveUnlockAttempt,
   resolveCookieSecret,
+  ScryptQueueFullError,
   signUnlockCookie,
   verifyScryptPassword,
   YUUJINCHOU_COOKIE_MAX_AGE_SECONDS,
@@ -57,31 +58,54 @@ export async function unlockYuujinchouAction(
   const reqHeaders = await headers();
   const ip = extractClientIp(reqHeaders);
 
-  // 先查限流再计算口令哈希，防止刷口令击穿 CPU/内存
-  const rate = checkUnlockRateLimit(ip, slug);
-  if (!rate.allowed) {
-    return { ok: false, code: "rate_limited", retryAfterSeconds: rate.retryAfterSeconds };
+  // 同步原子预占本次限流名额（在任何后续 await 之前完成），消除并发 TOCTOU 绕过
+  const reservation = reserveUnlockAttempt(ip, slug);
+  if (!reservation.allowed) {
+    return { ok: false, code: "rate_limited", retryAfterSeconds: reservation.retryAfterSeconds };
   }
 
-  const target = await lookupYuujinchouLockedForUnlock(slug);
+  let target: Awaited<ReturnType<typeof lookupYuujinchouLockedForUnlock>>;
+  try {
+    target = await lookupYuujinchouLockedForUnlock(slug);
+  } catch {
+    releaseUnlockAttempt(ip, slug, reservation.token);
+    return { ok: false, code: "error" };
+  }
   if (target.status === "error") {
+    releaseUnlockAttempt(ip, slug, reservation.token);
     return { ok: false, code: "error" };
   }
   if (target.status === "not_found") {
-    // 防枚举：不存在或非 locked 角色同样执行一次 dummy scrypt 并返回与口令错误完全一致的错误码
-    await verifyScryptPassword(password, DUMMY_SCRYPT_HASH);
-    recordUnlockFailure(ip, slug);
+    // 防枚举：不存在或非 locked 角色同样执行一次 dummy scrypt 并返回与口令错误完全一致的错误码（保留已预占名额，不重复记次）
+    try {
+      await verifyScryptPassword(password, DUMMY_SCRYPT_HASH);
+    } catch (err) {
+      releaseUnlockAttempt(ip, slug, reservation.token);
+      if (err instanceof ScryptQueueFullError) {
+        return { ok: false, code: "unlock_unavailable" };
+      }
+      throw err;
+    }
     return { ok: false, code: "wrong_password" };
   }
 
-  const matched = await verifyScryptPassword(password, target.passwordHash);
+  let matched: boolean;
+  try {
+    matched = await verifyScryptPassword(password, target.passwordHash);
+  } catch (err) {
+    releaseUnlockAttempt(ip, slug, reservation.token);
+    if (err instanceof ScryptQueueFullError) {
+      return { ok: false, code: "unlock_unavailable" };
+    }
+    throw err;
+  }
   if (!matched) {
-    recordUnlockFailure(ip, slug);
     return { ok: false, code: "wrong_password" };
   }
 
   const signed = signUnlockCookie(target.slug, target.passwordHash);
   if (!signed) {
+    releaseUnlockAttempt(ip, slug, reservation.token);
     return { ok: false, code: "unlock_unavailable" };
   }
 
