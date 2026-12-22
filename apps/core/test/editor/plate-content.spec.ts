@@ -20,6 +20,7 @@ import {
 } from '~/utils/content.util'
 import {
   canonicalizePlateContentForHash,
+  hasBlobUrl,
   projectPlateContent,
   sanitizePlateDocForGuest,
   sanitizePlatePublicText,
@@ -283,18 +284,23 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
       expect(projected.content).toContain('PRIVATE_TODO_XYZ')
     })
 
-    it('restamps legacy 0.1.0 fingerprint fnv1a64:d20854bfc9b6f1ca to current fingerprint', () => {
+    it('restamps legacy fingerprints (0.1.0 and pre-aiDialogue) to current fingerprint', () => {
       const current = envelopeOf([paragraph({ text: 'upgraded' })])
-      const legacy = JSON.parse(current)
-      legacy.schema.fingerprint = 'fnv1a64:d20854bfc9b6f1ca'
-      const projected = projectPlateContent(JSON.stringify(legacy))
-      expect(JSON.parse(projected.content).schema.fingerprint).toBe(
-        getSchemaIdentity().fingerprint,
-      )
-      expect(JSON.parse(projected.content).schema.fingerprint).toBe(
+      for (const oldFingerprint of [
+        'fnv1a64:d20854bfc9b6f1ca',
         'fnv1a64:75d7419e75152a18',
-      )
-      expect(projected.text).toBe('upgraded')
+      ]) {
+        const legacy = JSON.parse(current)
+        legacy.schema.fingerprint = oldFingerprint
+        const projected = projectPlateContent(JSON.stringify(legacy))
+        expect(JSON.parse(projected.content).schema.fingerprint).toBe(
+          getSchemaIdentity().fingerprint,
+        )
+        expect(JSON.parse(projected.content).schema.fingerprint).toBe(
+          'fnv1a64:1773c30bd0e7acb8',
+        )
+        expect(projected.text).toBe('upgraded')
+      }
     })
 
     it('rejects unknown nodes, unsafe links, bare documents and broken JSON with 400', () => {
@@ -714,7 +720,7 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
         ContentFormat.Plate,
       )
       expect(JSON.parse(restampedGuest!).schema.fingerprint).toBe(
-        'fnv1a64:75d7419e75152a18',
+        'fnv1a64:1773c30bd0e7acb8',
       )
 
       // Tagless legacy codeblock spoiler in doc.text is masked by re-projecting from content
@@ -767,6 +773,135 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
       expect(sanitizePlatePublicText(legacyText, undefined, undefined)).toBe(
         cleanedNoContent,
       )
+    })
+
+    it('guards aiDialogue avatar URLs, collects media refs, projects clean text, and survives guest sanitization', () => {
+      const userAvatar = 'https://img.example/avatars/owner.webp'
+      const assistantAvatar = 'https://img.example/avatars/assistant.webp'
+      const turnAvatar = 'https://img.example/avatars/turn-claude.webp'
+      const nestedAvatar = 'https://img.example/avatars/nested.webp'
+
+      // 1) hasBlobUrl must catch avatar / userAvatar / assistantAvatar keys (previously missed by regex)
+      for (const key of ['avatar', 'userAvatar', 'assistantAvatar']) {
+        expect(hasBlobUrl({ [key]: 'blob:https://admin.example/tmp-avatar' })).toBe(true)
+        expect(hasBlobUrl({ [key]: 'https://img.example/ok.webp' })).toBe(false)
+      }
+
+      const dialogueNode = {
+        type: 'aiDialogue',
+        provider: 'anthropic',
+        model: 'Claude Opus',
+        speakerId: 'site-helper',
+        userLabel: '站长',
+        userAvatar,
+        assistantName: '小助手',
+        assistantAvatar,
+        autoplay: true,
+        messages: [
+          { id: 'turn-1', role: 'user', content: '解释一下 `FNV-1a` 哈希。' },
+          {
+            id: 'turn-2',
+            role: 'assistant',
+            provider: 'anthropic',
+            name: '小助手',
+            avatar: turnAvatar,
+            thinking: '先说明非加密哈希定位，再给复杂度。',
+            thinkingDuration: '2s',
+            content: 'FNV-1a 是**轻量非加密哈希**，适合指纹校验。',
+          },
+        ],
+        children: [{ text: '' }],
+      }
+
+      // 2) Publish rejects blob: (via hasBlobUrl) and data: (via collectMedia) on all 3 avatar fields, while drafts keep them
+      const blobUserDoc = envelopeOf([{ ...dialogueNode, userAvatar: 'blob:https://admin.example/u' }])
+      const blobAssistantDoc = envelopeOf([{ ...dialogueNode, assistantAvatar: 'blob:https://admin.example/a' }])
+      const blobTurnDoc = envelopeOf([
+        {
+          ...dialogueNode,
+          messages: [
+            dialogueNode.messages[0],
+            { ...dialogueNode.messages[1], avatar: 'blob:https://admin.example/t' },
+          ],
+        },
+      ])
+      for (const badBlob of [blobUserDoc, blobAssistantDoc, blobTurnDoc]) {
+        expect(() => projectPlateContent(badBlob)).toThrow(/blob URLs cannot be published/)
+        expect(service.populateDraftText({ contentFormat: ContentFormat.Plate, content: badBlob })).toBe(true)
+      }
+
+      const dataPng = 'data:image/png;base64,iVBORw0KGgo='
+      for (const badData of [
+        envelopeOf([{ ...dialogueNode, userAvatar: dataPng }]),
+        envelopeOf([{ ...dialogueNode, assistantAvatar: dataPng }]),
+        envelopeOf([
+          {
+            ...dialogueNode,
+            messages: [dialogueNode.messages[0], { ...dialogueNode.messages[1], avatar: dataPng }],
+          },
+        ]),
+      ]) {
+        expect(() => projectPlateContent(badData)).toThrow(/media needs a persistent URL/)
+        expect(service.populateDraftText({ contentFormat: ContentFormat.Plate, content: badData })).toBe(true)
+      }
+
+      // 3) Valid aiDialogue + sibling authorNote & spoiler: clean Markdown text projection, media extraction (incl. nested), guest sanitization
+      const fullContent = envelopeOf([
+        paragraph(
+          { text: '导语 ' },
+          { type: 'authorNote', content: 'AI_DLG_PRIVATE_NOTE', children: [{ text: '' }] },
+          { text: '隐藏彩蛋', spoiler: true },
+        ),
+        dialogueNode,
+        {
+          type: 'callout',
+          variant: 'note',
+          icon: '💡',
+          children: [
+            {
+              ...dialogueNode,
+              userAvatar: userAvatar, // duplicate URL should be deduplicated
+              assistantAvatar: nestedAvatar,
+              messages: [{ id: 'turn-1', role: 'user', content: '嵌套提问' }],
+            },
+          ],
+        },
+      ])
+
+      const projected = projectPlateContent(fullContent)
+      expect(projected.text).toContain('站长')
+      expect(projected.text).toContain('小助手')
+      expect(projected.text).toContain('Thought for 2s')
+      expect(projected.text).toContain('先说明非加密哈希定位')
+      expect(projected.text).toContain('轻量非加密哈希')
+      expect(projected.text).toContain('■■■')
+      expect(projected.text).not.toContain('AI_DLG_PRIVATE_NOTE')
+      expect(projected.text).not.toContain('隐藏彩蛋')
+
+      expect(
+        extractImagesFromContent({
+          contentFormat: ContentFormat.Plate,
+          content: fullContent,
+          text: projected.text,
+        }),
+      ).toEqual([userAvatar, assistantAvatar, turnAvatar, nestedAvatar])
+
+      const guestDoc = sanitizePlateDocForGuest(
+        {
+          contentFormat: ContentFormat.Plate,
+          content: fullContent,
+          text: projected.text,
+        },
+        false,
+      )
+      expect(guestDoc.content).not.toContain('AI_DLG_PRIVATE_NOTE')
+      expect(guestDoc.content).toContain('"aiDialogue"')
+      expect(guestDoc.content).toContain('"speakerId":"site-helper"')
+      expect(guestDoc.content).toContain(turnAvatar)
+      expect(validateDocument(guestDoc.content!, { requireEnvelope: true }).ok).toBe(true)
+      expect(guestDoc.text).toContain('轻量非加密哈希')
+      expect(guestDoc.text).not.toContain('AI_DLG_PRIVATE_NOTE')
+      expect(guestDoc.text).not.toContain('隐藏彩蛋')
     })
   })
 })

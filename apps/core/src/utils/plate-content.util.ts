@@ -63,11 +63,11 @@ export function isPlateEnvelope(content: string | undefined): boolean {
 }
 
 // Links and other URL properties can live outside the media nodes collected by Suzuri.
-function hasBlobUrl(value: unknown): boolean {
+export function hasBlobUrl(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false
   return Object.entries(value).some(([key, child]) =>
     typeof child === 'string'
-      ? /(?:url|src|href|poster|favicon|image)$/i.test(key) &&
+      ? /(?:url|src|href|poster|favicon|image|avatar)$/i.test(key) &&
         /^blob:/i.test(child.trimStart())
       : hasBlobUrl(child),
   )

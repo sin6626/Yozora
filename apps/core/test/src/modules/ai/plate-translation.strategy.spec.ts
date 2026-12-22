@@ -136,4 +136,44 @@ describe('PlateTranslationStrategy', () => {
     ])
     expect(result.title).toBe('EN·入门')
   })
+
+  it('skips aiDialogue blocks while translating surrounding prose', async () => {
+    const { strategy, calls } = setup()
+    const withDialogue = JSON.stringify(
+      createEnvelope({
+        children: [
+          { type: 'paragraph', children: [{ text: '对话前的正文' }] },
+          {
+            type: 'aiDialogue',
+            provider: 'openai',
+            autoplay: true,
+            messages: [
+              { id: 'turn-1', role: 'user', content: '保持原文的问题' },
+              {
+                id: 'turn-2',
+                role: 'assistant',
+                thinking: '保持原文的思考',
+                content: '保持原文的回答',
+              },
+            ],
+            children: [{ text: '' }],
+          },
+          { type: 'paragraph', children: [{ text: '对话后的正文' }] },
+        ],
+      } as any),
+    )
+    const result = await translate(strategy, { ...article, content: withDialogue })
+    const sent = Object.values(calls[0])
+    expect(sent).toContain('对话前的正文')
+    expect(sent).toContain('对话后的正文')
+    expect(sent.join('\n')).not.toContain('保持原文')
+
+    const doc = JSON.parse(result.content!).document
+    expect(doc.children[0].children[0].text).toBe('EN·对话前的正文')
+    expect(doc.children[1].type).toBe('aiDialogue')
+    expect(doc.children[1].messages[0].content).toBe('保持原文的问题')
+    expect(doc.children[1].messages[1].content).toBe('保持原文的回答')
+    expect(doc.children[2].children[0].text).toBe('EN·对话后的正文')
+    expect(validateDocument(result.content!, { requireEnvelope: true }).ok).toBe(true)
+  })
 })

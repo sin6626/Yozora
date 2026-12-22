@@ -26,14 +26,16 @@ for (const file of ['components/', 'lib/', 'app/'].flatMap(files)) {
 }
 assert.ok(renderers.length >= 4, `应当找到文章、RSS、评论、碎碎念四处 Markdown，只找到：${renderers.join('、')}`)
 
-const load = (file, jsx) => {
+const load = (file, jsx, mocks = {}) => {
   const code = ts.transpileModule(readFileSync(new URL(file, web), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true, ...(jsx ? { jsx: ts.JsxEmit.ReactJSX } : {}) } }).outputText
   const module = { exports: {} }
-  vm.runInNewContext(code, { module, exports: module.exports, require, URL })
+  vm.runInNewContext(code, { module, exports: module.exports, require: (id) => (id in mocks ? mocks[id] : require(id)), URL })
   return module.exports
 }
 const { default: CommentMarkdown } = load('components/comment-markdown.tsx', true)
-const { markdownToFeedHtml } = load('lib/feed.ts')
+const { markdownToFeedHtml } = load('lib/feed.ts', false, {
+  '../../../shared/ai-dialogue-participants': { DEFAULT_AI_DIALOGUE_PARTICIPANTS: { user: { label: '站长' } } },
+})
 
 const samples = [
   ['直接拉升到了**“Chromium 渲染引擎”**之上。', '<strong>“Chromium 渲染引擎”</strong>'],

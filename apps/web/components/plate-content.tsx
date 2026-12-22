@@ -1,8 +1,10 @@
-import { validateDocument } from "@suzuri/editor/schema";
+import { createHash } from "node:crypto";
+import { validateDocument, type SuzuriAiDialogueParticipants } from "@suzuri/editor/schema";
 import { SuzuriContent } from "@suzuri/editor/static";
 import "@suzuri/editor/style.css";
 import "katex/dist/katex.min.css";
 import type { ReactNode } from "react";
+import { getAiDialogueParticipants, serializeAiDialogueParticipants } from "../lib/ai-dialogue";
 import { getT } from "../lib/i18n/server";
 import { PlateCodeBlock, canHighlight, highlight } from "./code-frame";
 import { PlateEmbed } from "./plate-embed";
@@ -59,24 +61,34 @@ async function highlightCodeBlocks(nodes: PlateNode[]) {
 export default async function PlateContent({
   content,
   variant = "article",
+  aiDialogueParticipants,
   children,
 }: {
   content: string;
   variant?: "article" | "note";
+  aiDialogueParticipants?: SuzuriAiDialogueParticipants;
   children: ReactNode;
 }) {
   const checked = validateDocument(content, { requireEnvelope: true, fingerprintPolicy: "restamp" });
   if (!checked.ok) return children;
-  const [t, highlighted] = await Promise.all([
+  const [t, highlighted, participants] = await Promise.all([
     getT().then((all) => all.lightbox),
     highlightCodeBlocks(checked.envelope.document.children as PlateNode[]),
+    aiDialogueParticipants ? Promise.resolve(aiDialogueParticipants) : getAiDialogueParticipants(),
   ]);
+  const aiDialogueKey = createHash("sha256")
+    .update(content)
+    .update("\u0000")
+    .update(serializeAiDialogueParticipants(participants))
+    .digest("base64url")
+    .slice(0, 16);
   return (
     <RenderFallback fallback={children}>
-      <PlateInteractions variant={variant}>
+      <PlateInteractions variant={variant} aiDialogueKey={aiDialogueKey}>
         <SuzuriContent
           document={checked.envelope}
           font={variant === "note" ? "serif" : "sans"}
+          aiDialogueParticipants={participants}
           renderCodeBlock={({ code, language }) => {
             const lang = language?.trim().toLowerCase();
             if (lang === "mermaid") {

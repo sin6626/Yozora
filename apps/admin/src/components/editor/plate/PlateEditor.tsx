@@ -11,7 +11,11 @@ import type {
   SuzuriUploadHandler,
   SuzuriVideoUploadHandler,
 } from '@suzuri/editor/react'
-import type { SuzuriDocumentInput, SuzuriEnvelope } from '@suzuri/editor/schema'
+import type {
+  SuzuriAiDialogueParticipants,
+  SuzuriDocumentInput,
+  SuzuriEnvelope,
+} from '@suzuri/editor/schema'
 import type { PropType } from 'vue'
 import type { Root } from 'react-dom/client'
 
@@ -24,6 +28,7 @@ import { defineComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { PlateInitialValue } from './initial-value'
 
 import { prepareInitialValue } from './initial-value'
+import { DEFAULT_AI_DIALOGUE_PARTICIPANTS } from '../../../../../../shared/ai-dialogue-participants'
 import { hasMarkdownContent } from '~/utils/rich-content'
 
 import '@fontsource-variable/noto-serif-sc'
@@ -85,6 +90,7 @@ export const PlateEditor = defineComponent({
     documentKey: { type: String, default: 'default' },
     placeholder: String,
     placeholders: Object as PropType<SuzuriPlaceholders>,
+    aiDialogueParticipants: Object as PropType<SuzuriAiDialogueParticipants>,
     variant: {
       type: String as PropType<'article' | 'note'>,
       default: 'article',
@@ -140,6 +146,8 @@ export const PlateEditor = defineComponent({
           documentKey: props.documentKey,
           placeholder: props.placeholder ?? resolvedPlaceholders.paragraph,
           placeholders: resolvedPlaceholders,
+          aiDialogueParticipants:
+            props.aiDialogueParticipants ?? DEFAULT_AI_DIALOGUE_PARTICIPANTS,
           font: props.variant === 'note' ? 'serif' : 'sans',
           variant: 'default',
           surface: props.surface,
@@ -176,6 +184,7 @@ export const PlateEditor = defineComponent({
           props.documentKey,
           props.placeholder,
           props.placeholders,
+          props.aiDialogueParticipants,
           props.variant,
           props.surface,
           props.stickyToolbar,

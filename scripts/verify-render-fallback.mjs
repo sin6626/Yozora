@@ -37,6 +37,10 @@ const LivePhoto = ({ videoUrl }) => {
 const plate = (codeBlock) => load('plate-content.tsx', {
   '@suzuri/editor/schema': schema,
   '@suzuri/editor/static': staticEntry,
+  '../lib/ai-dialogue': {
+    getAiDialogueParticipants: async () => ({ user: { label: '站长' } }),
+    serializeAiDialogueParticipants: () => '',
+  },
   '../lib/i18n/server': i18nServer(ts),
   './code-frame': { default: codeBlock, PlateCodeBlock: codeBlock, canHighlight: () => false, highlight: async () => '' },
   './plate-embed': { PlateEmbed: ({ url }) => h('a', { href: url }, url) },

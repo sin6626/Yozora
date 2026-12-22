@@ -15,6 +15,29 @@
   max-width: 100%;
 }
 
+/* AI 对话气泡：贴合 Yozora 亮/暗夜空与多配色主题（克制、高对比度），不动其余中性正文令牌与标题字体 */
+:root .article-plate .suzuri-root {
+  --suzuri-ai-user-bubble: light-dark(
+    color-mix(in srgb, var(--primary) 12%, var(--background)),
+    color-mix(in srgb, var(--primary) 18%, var(--background))
+  );
+  --suzuri-ai-user-bubble-text: var(--foreground);
+  --suzuri-ai-user-bubble-code: light-dark(
+    color-mix(in srgb, var(--foreground) 8%, transparent),
+    color-mix(in srgb, var(--foreground) 14%, transparent)
+  );
+}
+
+/* 顶部参与者胶囊和叠放头像描边融入夜空页底，避免透明正文上出现一块异色贴片 */
+.article-plate .suzuri-root .suzuri-ai-dialogue-header {
+  background: var(--background);
+}
+
+.article-plate .suzuri-root .suzuri-ai-stack .suzuri-ai-avatar {
+  background: linear-gradient(var(--suzuri-ai-avatar-bg) 0 0), var(--background);
+  outline-color: var(--background);
+}
+
 /* Keep heading and footnote anchor jumps clear of the floating site header */
 .article-plate :is(.suzuri-fn-def, .suzuri-fn-ref-sup, h1, h2, h3, h4) {
   scroll-margin-top: calc(var(--header-height, 4.25rem) + 1rem);

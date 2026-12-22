@@ -12,6 +12,16 @@ const dist = new URL('../apps/web/node_modules/@suzuri/editor/dist/', import.met
 const suzuriSchema = await import(new URL('schema/index.js', dist))
 const suzuriStatic = await import(new URL('static/index.js', dist))
 
+const sharedParticipantsMod = (() => {
+  const mod = { exports: {} }
+  const src = ts.transpileModule(
+    readFileSync(new URL('../shared/ai-dialogue-participants.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
+  ).outputText
+  vm.runInNewContext(src, { module: mod, exports: mod.exports, require, URL })
+  return mod.exports
+})()
+
 const code = ts.transpileModule(readFileSync(new URL('../apps/web/lib/feed.ts', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
@@ -19,6 +29,7 @@ const module = { exports: {} }
 const dynamicModules = {
   '@suzuri/editor/schema': suzuriSchema,
   '@suzuri/editor/static': suzuriStatic,
+  '../../../shared/ai-dialogue-participants': sharedParticipantsMod,
 }
 const vmRequire = (id) => (id in dynamicModules ? dynamicModules[id] : require(id))
 vm.runInNewContext(code, { module, exports: module.exports, require: vmRequire, URL })
@@ -92,6 +103,71 @@ assert.ok(plateHtml.includes('href="https://example.test/media/live.mp4"'), 'Pla
 assert.ok(plateHtml.includes('href="https://example.test/notes/42?a=1&amp;b=2"'), `Plate RSS 相对链接补全且 query 仅转义一次：${plateHtml}`)
 assert.equal(plateHtml.includes('&amp;amp;'), false, `Plate RSS 不得二次转义 &amp;：${plateHtml}`)
 assert.ok(!/<script|<iframe/i.test(plateHtml), 'Plate RSS 不得输出 script/iframe')
+
+// Plate RSS 的 aiDialogue 输出：朴素「名字 + 正文」引用块，无 <button> / <details> / data-ai-copy-source，支持实时角色预设与已删预设回退，相对链接补全
+const aiDialogueFeedEnvelope = createEnvelope({
+  children: [
+    {
+      type: 'aiDialogue',
+      provider: 'anthropic',
+      model: 'Claude Opus',
+      speakerId: 'yozora-helper',
+      assistantName: '旧预设快照',
+      assistantAvatar: '/avatars/old.webp',
+      autoplay: true,
+      messages: [
+        { id: 'turn-1', role: 'user', content: '请介绍 [手记](/notes/9) 里的要点。' },
+        {
+          id: 'turn-2',
+          role: 'assistant',
+          thinkingDuration: '3s',
+          thinking: '内部思考链不应污染 RSS 正文',
+          content: '要点是**轻量稳定**，详见 [文档](/posts/tech/guide?x=1&y=2)。',
+        },
+        {
+          id: 'turn-3',
+          role: 'assistant',
+          speakerId: 'retired-preset',
+          provider: 'openai',
+          name: '归档助手',
+          content: '已删除预设自动使用快照名称。',
+        },
+      ],
+      children: [{ text: '' }],
+    },
+  ],
+})
+const feedParticipants = sharedParticipantsMod.buildSiteAiDialogueParticipants({
+  ownerName: 'Yozora 站长',
+  ownerAvatar: '/avatars/owner.webp',
+  speakers: [
+    {
+      id: 'yozora-helper',
+      name: '夜空助手',
+      avatar: '/avatars/helper.webp',
+      provider: 'anthropic',
+      model: 'Claude Opus',
+    },
+  ],
+})
+const aiFeedHtml = await feedItemToHtml(
+  { contentFormat: 'plate', content: JSON.stringify(aiDialogueFeedEnvelope), text: 'fallback' },
+  link,
+  feedParticipants,
+)
+assert.ok(aiFeedHtml.includes('<blockquote>'), `aiDialogue RSS 应输出引用块：${aiFeedHtml}`)
+assert.ok(aiFeedHtml.includes('<strong>Yozora 站长</strong>'), 'aiDialogue RSS 应显示站长名')
+assert.ok(aiFeedHtml.includes('<strong>夜空助手</strong>'), 'aiDialogue RSS 应使用实时 speakerId 预设名')
+assert.equal(aiFeedHtml.includes('旧预设快照'), false, 'aiDialogue RSS 中被实时预设覆盖的旧快照名不应出现')
+assert.ok(aiFeedHtml.includes('<strong>归档助手</strong>'), 'aiDialogue RSS 已删预设应回退快照名')
+assert.ok(aiFeedHtml.includes('轻量稳定') && aiFeedHtml.includes('已删除预设自动使用快照名称。'), 'aiDialogue RSS 应保留正文内容')
+assert.ok(aiFeedHtml.includes('href="https://example.test/notes/9"'), 'aiDialogue RSS 内相对链接应补全为绝对地址')
+assert.ok(aiFeedHtml.includes('href="https://example.test/posts/tech/guide?x=1&amp;y=2"'), 'aiDialogue RSS 内 query 仅转义一次')
+assert.equal(aiFeedHtml.includes('&amp;amp;'), false)
+assert.doesNotMatch(aiFeedHtml, /<button\b/i, `aiDialogue RSS 不得包含隐藏按钮：${aiFeedHtml}`)
+assert.doesNotMatch(aiFeedHtml, /<details\b/i, `aiDialogue RSS 不得包含 <details> 折叠块：${aiFeedHtml}`)
+assert.equal(aiFeedHtml.includes('data-ai-copy-source'), false, 'aiDialogue RSS 不得包含重复的 data-ai-copy-source')
+assert.equal(aiFeedHtml.includes('内部思考链不应污染 RSS 正文'), false, 'aiDialogue RSS 不应混入折叠思考文本')
 
 // 损坏或缺失的 Plate 信封失败关闭为原文链接，绝不回退渲染未受信任的 item.text（哪怕伪装在代码块里也不泄露 authorNote / spoiler）
 const untrustedPlateText = [

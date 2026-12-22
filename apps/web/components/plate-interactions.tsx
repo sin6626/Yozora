@@ -1,5 +1,6 @@
 "use client";
 
+import { bindAiDialogue } from "@suzuri/editor/ai-dialogue";
 import type { SuzuriStaticGalleryContext } from "@suzuri/editor/static";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
@@ -14,6 +15,7 @@ import {
 } from "react";
 import ImageLightbox from "./image-lightbox";
 import { useT } from "./locale-provider";
+import { useResolvedTheme } from "./use-resolved-theme";
 
 function placeholderBgStyle(placeholderUrl: string | undefined): CSSProperties | undefined {
   if (!placeholderUrl) return undefined;
@@ -186,15 +188,35 @@ export function PlateGallery({
 // 1) Wires single images & galleries (.plate-zoom) into Yozora's ImageLightbox;
 // 2) Toggles inline [data-spoiler="true"] on click/keyboard while preserving links once revealed;
 // 3) Handles in-article #anchor navigation (TOC & suzuri--fn-* footnotes), opening closed ancestor
-//    <details> before scrolling and updating hash via history.replaceState without ViewTransition jitter.
+//    <details> before scrolling and updating hash via history.replaceState without ViewTransition jitter;
+// 4) Binds @suzuri/editor/ai-dialogue streaming player on mount, skips on rebind (document/participants/theme
+//    changes) to prevent replaying, and disposes cleanly on unmount.
 export default function PlateInteractions({
   children,
   variant,
+  aiDialogueKey,
 }: {
   children: ReactNode;
   variant: "article" | "note";
+  aiDialogueKey?: string;
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const aiDialogueBoundRef = useRef<readonly unknown[] | null>(null);
+  const theme = useResolvedTheme();
+
+  useEffect(() => {
+    const container = rootRef.current;
+    if (!container) return;
+    const controller = bindAiDialogue(container);
+    const bound = aiDialogueBoundRef.current;
+    // StrictMode re-runs the effect with the same inputs; only changed inputs count as a rebind.
+    const inputs = [aiDialogueKey, theme];
+    if (bound && inputs.some((input, index) => input !== bound[index])) {
+      controller.skip();
+    }
+    aiDialogueBoundRef.current = inputs;
+    return () => controller.dispose();
+  }, [aiDialogueKey, theme]);
 
   const handleClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
     const container = rootRef.current;

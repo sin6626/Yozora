@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import vm from 'node:vm'
+import { verifyAdminPlateDraftRecovery } from './lib/verify-admin-plate-recovery.mjs'
 
 const admin = new URL('../apps/admin/', import.meta.url)
 const require = createRequire(new URL('../apps/web/package.json', import.meta.url))
@@ -522,27 +523,8 @@ assert.equal(formatChangeNotice({ contentFormat: 'plate' }, { contentFormat: 'pl
   }
 }
 
-// 任务 B：草稿恢复跨格式防回归保护（覆盖 posts / notes / pages 全部 useWriteDraft 入口 + DraftRecoveryModal 历史版本）
+// 任务 B：草稿恢复跨格式防回归保护（拆入 scripts/lib/verify-admin-plate-recovery.mjs，保持单文件 <= 1000 行）
 {
-  assert.equal(isLegacyLexicalRecoveryBlocked({ contentFormat: 'plate' }, { contentFormat: 'lexical' }), true)
-  assert.equal(isLegacyLexicalRecoveryBlocked({ contentFormat: 'plate' }, { contentFormat: 'plate' }), false)
-  assert.equal(isLegacyLexicalRecoveryBlocked({ contentFormat: 'plate' }, { contentFormat: 'markdown' }), false)
-  assert.equal(isLegacyLexicalRecoveryBlocked({ contentFormat: 'markdown' }, { contentFormat: 'lexical' }), true, '拆除 Haklex 后，Markdown 文章也不得恢复旧版 Lexical 草稿')
-  assert.equal(isLegacyLexicalRecoveryBlocked({ contentFormat: 'lexical' }, { contentFormat: 'lexical' }), true, '任何旧版 Lexical 候选一律不可恢复')
-  assert.equal(isLegacyLexicalRecoveryBlocked({ contentFormat: 'markdown' }, { contentFormat: 'plate' }), false)
-  assert.equal(shouldPromptDraftRecovery({ contentFormat: 'plate' }, { contentFormat: 'lexical' }), false)
-  assert.equal(shouldPromptDraftRecovery({ contentFormat: 'plate' }, { contentFormat: 'plate' }), true)
-  assert.equal(shouldPromptDraftRecovery({ contentFormat: 'markdown' }, { contentFormat: 'markdown' }), true)
-  assert.equal(shouldPromptDraftRecovery({ contentFormat: 'markdown' }, { contentFormat: 'plate' }), true)
-  assert.equal(shouldPromptDraftRecovery({ contentFormat: 'markdown' }, { contentFormat: 'lexical' }), false, 'Markdown 文章遇到旧版 Lexical 关联草稿时跳过恢复弹窗')
-  assert.equal(shouldPromptDraftRecovery({ contentFormat: 'plate' }, null), false)
-
-  for (const page of ['manage-posts', 'manage-notes', 'manage-pages']) {
-    const source = readFileSync(new URL(`src/views/${page}/write.tsx`, admin), 'utf8')
-    assert.ok(source.includes('useWriteDraft(') && source.includes('<DraftRecoveryModal'), `${page} 必须走共享的 useWriteDraft + DraftRecoveryModal`)
-  }
-
-  // 直接运行真实 useWriteDraft：覆盖场景 1 / 场景 2 / 场景 3 与历史版本恢复拦截
   const plateTextExports = {
     diffTextOf,
     lexicalPlainText,
@@ -552,362 +534,15 @@ assert.equal(formatChangeNotice({ contentFormat: 'plate' }, { contentFormat: 'pl
     shouldPromptDraftRecovery,
     formatChangeNotice,
   }
-  const createUseWriteDraftHarness = ({
-    query = {},
-    publishedDoc = { title: 'Published', text: 'pub', contentFormat: 'plate', content: words },
-    relatedDraft = null,
-    draftById = null,
-    newDrafts = [],
-  }) => {
-    const events = []
-    const state = {
-      title: '',
-      text: '',
-      contentFormat: 'markdown',
-      content: '',
-    }
-    const fakeRouter = {
-      replace: (to) => events.push(['router.replace', to]),
-    }
-    const fakeServerDraft = {
-      draftId: vue.ref(undefined),
-      refId: vue.ref(query.id),
-      isSaving: vue.ref(false),
-      lastSavedTime: vue.ref(null),
-      lastSavedVersion: vue.ref(0),
-      hasUnsavedChanges: vue.ref(false),
-      loadDraftById: async (id) => {
-        events.push(['loadDraftById', id])
-        return draftById
-      },
-      loadDraftByRef: async (refType, id) => {
-        events.push(['loadDraftByRef', refType, id])
-        return relatedDraft
-      },
-      getNewDrafts: async (refType) => {
-        events.push(['getNewDrafts', refType])
-        return newDrafts
-      },
-      syncMemory: () => events.push(['syncMemory']),
-      startAutoSave: () => events.push(['startAutoSave']),
-    }
-    const { useWriteDraft } = load('hooks/use-write-draft.ts', {
-      vue,
-      'vue-router': {
-        useRoute: () => ({ query }),
-        useRouter: () => fakeRouter,
-      },
-      './use-server-draft': {
-        useServerDraft: () => fakeServerDraft,
-      },
-      '~/utils/plate-text': plateTextExports,
-    })
-    const applied = []
-    const hook = useWriteDraft(state, {
-      refType: 'post',
-      getData: () => ({
-        title: state.title,
-        text: state.text,
-        contentFormat: state.contentFormat,
-        content: state.content,
-        typeSpecificData: {},
-      }),
-      applyDraft: (draft, target, isPartial) => {
-        applied.push({ id: draft.id, version: draft.version, contentFormat: draft.contentFormat, isPartial })
-        target.title = draft.title
-        target.text = draft.text
-        target.contentFormat = draft.contentFormat || 'markdown'
-        target.content = draft.content || ''
-      },
-      loadPublished: async () => {
-        state.title = publishedDoc.title
-        state.text = publishedDoc.text
-        state.contentFormat = publishedDoc.contentFormat
-        state.content = publishedDoc.content
-      },
-    })
-    return { hook, state, events, applied }
-  }
-
-  // 场景 2：已发布 plate + 旧 lexical 关联草稿 → 跳过恢复弹窗，直接同步并开启自动保存
-  {
-    const staleLexicalDraft = {
-      id: 'draft-stale-lex',
-      version: 3,
-      title: '旧草稿',
-      text: 'old lexical',
-      contentFormat: 'lexical',
-      content: '{"root":{"type":"root","children":[]}}',
-      updated: '2026-11-01T00:00:00Z',
-    }
-    const { hook, state, events, applied } = createUseWriteDraftHarness({
-      query: { id: 'post-plate-1' },
-      publishedDoc: { title: '正式 Suzuri', text: '你好', contentFormat: 'plate', content: words },
-      relatedDraft: staleLexicalDraft,
-    })
-    await hook.initialize()
-    assert.equal(hook.recoveryModal.show.value, false, '已发布 plate + 旧 lexical 草稿不得弹出恢复弹窗')
-    assert.equal(hook.recoveryModal.draft.value, null)
-    assert.equal(applied.length, 0, '不得把旧 lexical 草稿应用到已发布 plate 文档')
-    assert.equal(state.contentFormat, 'plate', '编辑器保持 Suzuri (plate)')
-    assert.ok(events.some((e) => e[0] === 'syncMemory') && events.some((e) => e[0] === 'startAutoSave'), '跳过弹窗后必须正常 syncMemory + startAutoSave')
-  }
-
-  // 场景 2：已发布 plate + plate 关联草稿 → 正常弹窗；恢复 plate 允许，恢复 history 里的 lexical 被拦截
-  {
-    const plateDraft = {
-      id: 'draft-plate-2',
-      version: 4,
-      title: '新草稿',
-      text: '新内容',
-      contentFormat: 'plate',
-      content: words,
-      updated: '2026-12-01T00:00:00Z',
-    }
-    const lexicalHistory = {
-      id: 'draft-plate-2',
-      version: 1,
-      title: '更早的旧版',
-      text: 'legacy',
-      contentFormat: 'lexical',
-      content: '{"root":{"type":"root","children":[]}}',
-      updated: '2026-10-01T00:00:00Z',
-    }
-    const { hook, state, applied } = createUseWriteDraftHarness({
-      query: { id: 'post-plate-2' },
-      publishedDoc: { title: '正式 Suzuri', text: '旧内容', contentFormat: 'plate', content: words },
-      relatedDraft: plateDraft,
-    })
-    await hook.initialize()
-    assert.equal(hook.recoveryModal.show.value, true, '已发布 plate + plate 草稿应正常弹出恢复弹窗')
-    assert.equal(hook.recoveryModal.draft.value?.id, 'draft-plate-2')
-
-    hook.recoveryModal.onRecover(1, lexicalHistory)
-    assert.equal(applied.length, 0, '从 history 选择旧 lexical 版本必须被 handleRecoveryModalRecover 拦截')
-    assert.equal(state.contentFormat, 'plate', '拦截后文档格式保持 plate 不变')
-
-    hook.recoveryModal.onRecover(4, plateDraft)
-    assert.equal(applied.length, 1, '恢复 plate 版本应正常应用')
-    assert.equal(state.title, '新草稿')
-    assert.equal(state.contentFormat, 'plate')
-  }
-
-  // 场景 2：已发布 markdown + markdown / plate 关联草稿 → 保持原行为正常弹窗
-  for (const draftFormat of ['markdown', 'plate']) {
-    const { hook } = createUseWriteDraftHarness({
-      query: { id: `post-md-${draftFormat}` },
-      publishedDoc: { title: 'MD 文章', text: '# Hello', contentFormat: 'markdown', content: '' },
-      relatedDraft: {
-        id: `draft-${draftFormat}`,
-        version: 2,
-        title: 'MD 草稿',
-        text: '# Draft',
-        contentFormat: draftFormat,
-        content: draftFormat === 'plate' ? words : '',
-        updated: '2026-12-01T00:00:00Z',
-      },
-    })
-    await hook.initialize()
-    assert.equal(hook.recoveryModal.show.value, true, `已发布 markdown + ${draftFormat} 草稿应保持原行为弹出恢复弹窗`)
-  }
-
-  // 场景 1：?draftId= 显式打开旧 lexical 草稿 → 正常保留，不误伤
-  {
-    const explicitLexical = {
-      id: 'draft-explicit-lex',
-      version: 2,
-      title: '显式打开旧草稿',
-      text: 'legacy',
-      contentFormat: 'lexical',
-      content: '{"root":{"type":"root","children":[]}}',
-      updated: '2026-11-01T00:00:00Z',
-    }
-    const { hook, state, applied } = createUseWriteDraftHarness({
-      query: { draftId: 'draft-explicit-lex' },
-      draftById: explicitLexical,
-    })
-    await hook.initialize()
-    assert.equal(applied.length, 1, '场景 1 显式 ?draftId= 打开 lexical 草稿不得被误伤')
-    assert.equal(state.contentFormat, 'lexical')
-    assert.equal(hook.recoveryModal.show.value, false)
-  }
-
-  // 场景 3：新建入口未发布草稿列表 → 正常保留，不误伤独立草稿
-  {
-    const { hook } = createUseWriteDraftHarness({
-      query: {},
-      newDrafts: [
-        { id: 'new-lex', version: 1, title: '独立旧草稿', text: 'x', contentFormat: 'lexical', content: '{}', updated: '2026-11-01T00:00:00Z' },
-        { id: 'new-plate', version: 1, title: '独立新草稿', text: 'y', contentFormat: 'plate', content: words, updated: '2026-12-01T00:00:00Z' },
-      ],
-    })
-    await hook.initialize()
-    assert.equal(hook.listModal.show.value, true, '场景 3 新建草稿列表不得被误伤')
-    assert.equal(hook.listModal.drafts.value.length, 2)
-  }
-
-  // DraftRecoveryModal 组件行为测试：主草稿是 plate 但 history 中有 lexical 版本时，选中该历史版本必须禁用恢复并阻止 onRecover
-  {
-    const historyList = vue.ref([
-      { version: 1, title: '旧 Lexical 快照', savedAt: '2026-10-01T00:00:00Z', isFullSnapshot: true },
-    ])
-    const historyVersionCalls = []
-    const fakeDraftsApi = {
-      getHistory: async () => historyList.value,
-      getHistoryVersion: async (id, version) => {
-        historyVersionCalls.push([id, version])
-        if (version === 1) {
-          return {
-            id,
-            version: 1,
-            title: '旧 Lexical 快照',
-            text: 'legacy text',
-            contentFormat: 'lexical',
-            content: '{"root":{"type":"root","children":[]}}',
-          }
-        }
-        throw new Error(`unexpected history version ${version}`)
-      },
-    }
-    const stubComp = (name) => vue.defineComponent({ name, inheritAttrs: false, setup(_, { slots, attrs }) { return () => vue.h(name, attrs, slots.default?.()) } })
-    const modalSource = readFileSync(new URL('src/components/draft/draft-recovery-modal.tsx', admin), 'utf8')
-    const modalCode = ts.transpileModule(modalSource, {
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        target: ts.ScriptTarget.ES2022,
-        jsx: ts.JsxEmit.React,
-        jsxFactory: '__h',
-        jsxFragmentFactory: '__Frag',
-      },
-    }).outputText
-    const modalMod = { exports: {} }
-    const modalMocks = {
-      vue: { ...vue, onBeforeUnmount: () => {} },
-      'lucide-vue-next': { GitCompare: stubComp('GitCompare'), X: stubComp('X') },
-      'naive-ui': {
-        NButton: stubComp('NButton'),
-        NModal: stubComp('NModal'),
-        NScrollbar: stubComp('NScrollbar'),
-        NSpin: stubComp('NSpin'),
-      },
-      '@tanstack/vue-query': {
-        useQuery: () => ({ data: historyList, isLoading: vue.ref(false) }),
-      },
-      '~/api/drafts': { draftsApi: fakeDraftsApi },
-      '~/components/layout': { SplitPanel: stubComp('SplitPanel') },
-      './diff-preview': { DiffPreview: stubComp('DiffPreview') },
-      './version-list-item': { VersionListItem: stubComp('VersionListItem') },
-      '~/utils/plate-text': plateTextExports,
-    }
-    vm.runInNewContext(modalCode, {
-      module: modalMod,
-      exports: modalMod.exports,
-      require: (id) => modalMocks[id] ?? require(id),
-      __h: vue.h,
-      __Frag: vue.Fragment,
-      requestAnimationFrame: () => 0,
-      cancelAnimationFrame: () => {},
-      performance: { now: () => 0 },
-      console,
-    })
-    const { DraftRecoveryModal } = modalMod.exports
-    const recovered = []
-    let closed = 0
-    const currentPlateDraft = {
-      id: 'draft-mixed-1',
-      version: 2,
-      title: '当前 Suzuri 草稿',
-      text: '你好',
-      contentFormat: 'plate',
-      content: words,
-      updated: '2026-12-02T00:00:00Z',
-    }
-    const publishedPlate = {
-      title: '已发布 Suzuri',
-      text: '旧',
-      contentFormat: 'plate',
-      content: words,
-      updated: '2026-12-01T00:00:00Z',
-    }
-    const renderModal = DraftRecoveryModal.setup(
-      {
-        show: true,
-        draft: currentPlateDraft,
-        publishedContent: publishedPlate,
-        onClose: () => { closed++ },
-        onRecover: (v, d) => recovered.push([v, d]),
-      },
-      { slots: {}, attrs: {}, emit: () => {}, expose: () => {} },
-    )
-    const walkVNodes = (node, visitor) => {
-      if (!node) return
-      if (Array.isArray(node)) {
-        for (const item of node) walkVNodes(item, visitor)
-        return
-      }
-      if (typeof node === 'object') {
-        visitor(node)
-        if (Array.isArray(node.children)) walkVNodes(node.children, visitor)
-        else if (node.children && typeof node.children === 'object' && typeof node.children.default === 'function') {
-          walkVNodes(node.children.default(), visitor)
-        }
-      }
-    }
-    const findConfirmButton = (tree) => {
-      let btn = null
-      walkVNodes(tree, (n) => {
-        if (n.props?.['data-testid'] === 'draft-recovery-confirm') btn = n
-      })
-      return btn
-    }
-    const findVersionItem = (tree, version) => {
-      let item = null
-      walkVNodes(tree, (n) => {
-        if (n.type?.name === 'VersionListItem' && n.props?.version === version) item = n
-      })
-      return item
-    }
-    const findFormatNotice = (tree) => {
-      let notice = null
-      walkVNodes(tree, (n) => {
-        if (n.props?.['data-testid'] === 'draft-format-notice') notice = n
-      })
-      return notice
-    }
-
-    // 初始选中当前 plate 草稿：恢复按钮可用
-    const initialTree = renderModal()
-    const initialBtn = findConfirmButton(initialTree)
-    assert.ok(initialBtn, '应渲染恢复确认按钮')
-    assert.equal(initialBtn.props.disabled, false, '选中当前 plate 草稿时恢复按钮必须可用')
-
-    // 切换到历史版本 v1（lexical）：必须禁用恢复按钮、提示 Suzuri/Lexical、且点击不得触发 onRecover
-    const v1Item = findVersionItem(initialTree, 1)
-    assert.ok(v1Item, '版本列表应包含历史版本 v1')
-    await v1Item.props.onClick()
-    const legacyTree = renderModal()
-    const legacyBtn = findConfirmButton(legacyTree)
-    assert.equal(legacyBtn.props.disabled, true, '选中旧版 lexical 历史版本时恢复按钮必须禁用')
-    const noticeNode = findFormatNotice(legacyTree)
-    assert.ok(noticeNode && /Suzuri 格式/.test(String(noticeNode.children)) && !/plate/i.test(String(noticeNode.children)), '选中旧版 lexical 历史版本时应显示不含 plate 的 Suzuri 禁止提示')
-    await legacyBtn.props.onClick()
-    assert.equal(recovered.length, 0, '旧版 lexical 历史版本绝不得触发 onRecover')
-    assert.equal(closed, 0, '拦截时不得关闭弹窗')
-
-    // 切回当前 plate 草稿：按钮恢复可用，且恢复当前草稿直接使用 props.draft 不再误请求 history/2
-    const currentItem = findVersionItem(legacyTree, 'current')
-    await currentItem.props.onClick()
-    const plateTree = renderModal()
-    const plateBtn = findConfirmButton(plateTree)
-    assert.equal(plateBtn.props.disabled, false, '切回当前 plate 草稿后恢复按钮应重新可用')
-    const beforeCalls = historyVersionCalls.length
-    await plateBtn.props.onClick()
-    assert.equal(historyVersionCalls.length, beforeCalls, '恢复当前草稿不应再请求 getHistoryVersion(current)')
-    assert.equal(recovered.length, 1)
-    assert.equal(recovered[0][0], 2)
-    assert.equal(recovered[0][1].contentFormat, 'plate')
-    assert.equal(closed, 1)
-  }
+  await verifyAdminPlateDraftRecovery({
+    admin,
+    load,
+    plateTextExports,
+    require,
+    ts,
+    vue,
+    words,
+  })
 
   // 任务 C：空正文在 Markdown ↔ Suzuri（Plate）之间可自由双向切换（含零宽空格/纯空白残留与已生成 draftId），非空正文保持隐藏切换按钮，三处撰写页统一拦截空正文发布
   {
@@ -1069,6 +704,50 @@ assert.equal(formatChangeNotice({ contentFormat: 'plate' }, { contentFormat: 'pl
     assert.ok(plateEditorSrc.includes('resolveSuzuriPlaceholders('), 'PlateEditor 必须通过 resolveSuzuriPlaceholders 统一注入中文占位文案')
     assert.ok(plateEditorSrc.includes('props.placeholders'), 'PlateEditor 必须透传并监听 placeholders')
 
+    const sharedParticipantsMod = (() => {
+      const mod = { exports: {} }
+      const code = ts.transpileModule(
+        readFileSync(new URL('../shared/ai-dialogue-participants.ts', import.meta.url), 'utf8'),
+        { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
+      ).outputText
+      vm.runInNewContext(code, { module: mod, exports: mod.exports, require, URL })
+      return mod.exports
+    })()
+
+    // 共享 aiDialogueParticipants 校验：默认兜底「站长」、严格校验 id 正则与头像安全、拒绝临时/危险 URL
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(sharedParticipantsMod.DEFAULT_AI_DIALOGUE_PARTICIPANTS)),
+      { user: { label: '站长' } },
+    )
+    assert.equal(
+      sharedParticipantsMod.buildSiteAiDialogueParticipants(),
+      sharedParticipantsMod.DEFAULT_AI_DIALOGUE_PARTICIPANTS,
+      '无自定义参数时必须返回稳定单例引用',
+    )
+    const builtParticipants = sharedParticipantsMod.buildSiteAiDialogueParticipants({
+      ownerName: '  Yozora 站长  ',
+      ownerAvatar: 'https://img.example/owner.webp',
+      speakers: [
+        { id: 'helper_01', name: '夜空助手', avatar: '/avatars/helper.webp', provider: 'anthropic', model: 'Claude Opus' },
+        { id: 'bad id with space', name: '非法 ID' },
+        { id: 'helper_01', name: '重复 ID 应忽略' },
+        { id: 'unsafe-avatar', name: '安全名字', avatar: 'javascript:alert(1)', provider: 'openai' },
+      ],
+    })
+    assert.equal(builtParticipants.user.label, 'Yozora 站长')
+    assert.equal(builtParticipants.user.avatar, 'https://img.example/owner.webp')
+    assert.equal(builtParticipants.speakers.length, 2)
+    assert.equal(builtParticipants.speakers[0].id, 'helper_01')
+    assert.equal(builtParticipants.speakers[1].id, 'unsafe-avatar')
+    assert.equal(builtParticipants.speakers[1].avatar, undefined, 'javascript: 头像必须被剥离')
+    assert.equal(
+      sharedParticipantsMod.parseThemeAiDialogueSpeakers({
+        aiDialogue: { speakers: [{ id: 's1', name: '角色一', avatar: 'blob:https://x/1' }] },
+      })[0].avatar,
+      undefined,
+      'blob: 头像不得进入持久化站点角色预设',
+    )
+
     const renderedSuzuriElements = []
     let mountedPlateHook = null
     const {
@@ -1095,6 +774,7 @@ assert.equal(formatChangeNotice({ contentFormat: 'plate' }, { contentFormat: 'pl
         onBeforeUnmount: () => {},
       },
       './initial-value': { prepareInitialValue },
+      '../../../../../../shared/ai-dialogue-participants': sharedParticipantsMod,
       '~/utils/rich-content': richHelpers,
       '@fontsource-variable/noto-serif-sc': {},
       './plate-editor.css': {},
@@ -1123,12 +803,16 @@ assert.equal(formatChangeNotice({ contentFormat: 'plate' }, { contentFormat: 'pl
     assert.ok(imageWithCaptionHtml.includes('添加图片说明…'), 'SuzuriEditor 渲染图注时应使用中文 placeholder')
     assert.equal(imageWithCaptionHtml.includes('Write a caption...'), false, 'SuzuriEditor 不应残留英文默认图注占位')
 
-    // 4) PlateWriteEditor -> PlateEditor -> SuzuriEditor 透传链路：不得硬编码 placeholder 覆盖自定义 placeholders.paragraph（空文档与非空文档均一致生效）
+    // 4) PlateWriteEditor -> PlateEditor -> SuzuriEditor 透传链路：不得硬编码 placeholder 覆盖自定义 placeholders.paragraph，并稳定透传 aiDialogueParticipants
+    const siteParticipantsRef = vue.shallowRef(builtParticipants)
     const { PlateWriteEditor } = loadTsx('components/editor/write-editor/PlateWriteEditor.tsx', {
       vue,
       '~/hooks/use-save-confirm': { useSaveConfirm: () => {} },
       '~/utils/rich-content': richHelpers,
       '../plate/PlateEditor': { PlateEditor },
+      '../plate/use-ai-dialogue-participants': {
+        useAiDialogueParticipants: () => siteParticipantsRef,
+      },
       '../plate/uploads': {
         usePlateUploads: () => ({
           pending: vue.ref(0),
@@ -1191,6 +875,36 @@ assert.equal(formatChangeNotice({ contentFormat: 'plate' }, { contentFormat: 'pl
     assert.equal(customEmpty.suzuriEl.props.placeholders.paragraph, '记下此刻的想法…')
     assert.ok(customEmpty.html.includes('记下此刻的想法…'), '空文档真实渲染 HTML 必须展示自定义 placeholders.paragraph')
     assert.equal(customEmpty.html.includes('输入 / 打开命令菜单…'), false, '自定义 placeholders.paragraph 不得被硬编码默认文案覆盖')
+    assert.equal(
+      customEmpty.suzuriEl.props.aiDialogueParticipants,
+      builtParticipants,
+      'PlateWriteEditor 必须把稳定引用的 aiDialogueParticipants 透传给 SuzuriEditor',
+    )
+
+    // 5) aiDialogue 节点：hasRichContent 判为非空、prepareInitialValue 原样放行、SuzuriEditor 携带 aiDialogueParticipants 正常渲染实时角色名与站长名
+    const aiDialogueDoc = schema.createEnvelope({
+      children: [
+        {
+          type: 'aiDialogue',
+          provider: 'anthropic',
+          speakerId: 'helper_01',
+          assistantName: '旧快照名',
+          autoplay: true,
+          messages: [
+            { id: 'turn-1', role: 'user', content: '你好，检查编辑态渲染。' },
+            { id: 'turn-2', role: 'assistant', content: '收到，实时角色预设已生效。' },
+          ],
+          children: [{ text: '' }],
+        },
+      ],
+    })
+    assert.equal(hasRichContent(aiDialogueDoc), true, '仅含 aiDialogue 的信封必须判为有内容')
+    assert.equal(prepareInitialValue(aiDialogueDoc).status, 'ok', '合法 aiDialogue 信封应原样放行')
+    const renderedDialogue = renderPlateWriteToSuzuri({ richContent: aiDialogueDoc })
+    assert.equal(renderedDialogue.suzuriEl.props.aiDialogueParticipants, builtParticipants)
+    assert.ok(renderedDialogue.html.includes('夜空助手'), '后台编辑器渲染 aiDialogue 时应使用实时角色预设名')
+    assert.ok(renderedDialogue.html.includes('Yozora 站长'), '后台编辑器渲染 aiDialogue 时应使用站长默认名')
+    assert.ok(renderedDialogue.html.includes('收到，实时角色预设已生效。'))
   }
 }
 

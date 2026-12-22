@@ -1,5 +1,5 @@
-/* Suzuri 的变量接到站点变量上，深浅主题跟着 <html data-theme> 的 light-dark() 走。 */
-.debug-suzuri .suzuri-root {
+/* 仅作用于阶段 0 试水区块（.article-body），不干扰上方真实 .article-plate 的生产样式。 */
+.debug-suzuri .article-body .suzuri-root {
   --suzuri-background: var(--background);
   --suzuri-foreground: var(--foreground);
   --suzuri-card: var(--surface);

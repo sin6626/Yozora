@@ -1,5 +1,8 @@
 import type { SuzuriPlaceholders } from '@suzuri/editor/react'
-import type { SuzuriEnvelope } from '@suzuri/editor/schema'
+import type {
+  SuzuriAiDialogueParticipants,
+  SuzuriEnvelope,
+} from '@suzuri/editor/schema'
 import type { ContentFormat } from '~/shared/types/base'
 import type { PropType, VNode } from 'vue'
 import type { WriteEditorVariant } from './types'
@@ -11,6 +14,7 @@ import { hasRichContent } from '~/utils/rich-content'
 
 import { PlateEditor } from '../plate/PlateEditor'
 import { usePlateUploads } from '../plate/uploads'
+import { useAiDialogueParticipants } from '../plate/use-ai-dialogue-participants'
 import { WriteEditorBase } from './WriteEditorBase'
 
 // Plate（Suzuri）写作区：图片与实况图都先传到 Core（图床 / 附件），正文里只存持久地址。
@@ -50,9 +54,11 @@ export const PlateWriteEditor = defineComponent({
       default: 'post',
     },
     placeholders: Object as PropType<SuzuriPlaceholders>,
+    aiDialogueParticipants: Object as PropType<SuzuriAiDialogueParticipants>,
   },
   setup(props) {
     const editorRef = ref<{ focus: () => void }>()
+    const siteParticipants = useAiDialogueParticipants()
     const {
       pending: pendingUploads,
       uploadImage,
@@ -108,6 +114,9 @@ export const PlateWriteEditor = defineComponent({
           documentKey={String(documentKey.value)}
           initialValue={props.richContent}
           placeholders={props.placeholders}
+          aiDialogueParticipants={
+            props.aiDialogueParticipants ?? siteParticipants.value
+          }
           variant={props.variant === 'note' ? 'note' : 'article'}
           surface="transparent"
           toolbarVariant="card"

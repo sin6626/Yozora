@@ -2,6 +2,10 @@ import { createElement } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
+import {
+  DEFAULT_AI_DIALOGUE_PARTICIPANTS,
+  type AiDialogueParticipants,
+} from "../../../shared/ai-dialogue-participants";
 
 // RSS 全文：把文章/手记的正文转成 HTML 放进 content:encoded。
 // Markdown 走 react-markdown（不开 rehype-raw，并剥离残余 authorNote/遮罩 spoiler）；
@@ -158,6 +162,28 @@ function sanitizePlateNodesForFeed(nodes: unknown[], base: string): PlateNode[] 
         .filter((item): item is PlateNode & { url: string } => item !== null);
     }
 
+    if (copy.type === "aiDialogue") {
+      for (const avatarKey of ["userAvatar", "assistantAvatar"] as const) {
+        if (typeof copy[avatarKey] === "string") {
+          const resolved = resolveFeedUrl(copy[avatarKey], base);
+          if (resolved) copy[avatarKey] = resolved;
+          else delete copy[avatarKey];
+        }
+      }
+      if (Array.isArray(copy.messages)) {
+        copy.messages = copy.messages
+          .filter((msg): msg is PlateNode => Boolean(msg && typeof msg === "object"))
+          .map((msg) => {
+            if (typeof msg.avatar !== "string") return msg;
+            const resolved = resolveFeedUrl(msg.avatar, base);
+            const nextMsg: PlateNode = { ...msg };
+            if (resolved) nextMsg.avatar = resolved;
+            else delete nextMsg.avatar;
+            return nextMsg;
+          });
+      }
+    }
+
     if (Array.isArray(node.children)) {
       const cleaned = sanitizePlateNodesForFeed(node.children, base);
       copy.children = cleaned.length > 0 ? cleaned : [{ text: "" }];
@@ -200,11 +226,15 @@ function plateFailClosedHtml(link: string): string {
   return href ? `<p><a href="${escapeXml(href)}">${escapeXml(href)}</a></p>` : "";
 }
 
-export async function plateToFeedHtml(content: string | undefined, link: string) {
+export async function plateToFeedHtml(
+  content: string | undefined,
+  link: string,
+  aiDialogueParticipants: AiDialogueParticipants = DEFAULT_AI_DIALOGUE_PARTICIPANTS,
+) {
   if (typeof content !== "string" || !content.trim()) {
     return plateFailClosedHtml(link);
   }
-  const [{ validateDocument }, { renderSuzuriHtml }] = await Promise.all([
+  const [{ resolveAssistantIdentity, resolveUserIdentity, validateDocument }, { renderSuzuriHtml }] = await Promise.all([
     import("@suzuri/editor/schema"),
     import("@suzuri/editor/static"),
   ]);
@@ -224,6 +254,24 @@ export async function plateToFeedHtml(content: string | undefined, link: string)
   };
 
   const html = await renderSuzuriHtml(sanitizedEnvelope as unknown as Parameters<typeof renderSuzuriHtml>[0], {
+    aiDialogueParticipants,
+    renderAiDialogue: (ctx) =>
+      createElement(
+        "div",
+        null,
+        ctx.messages.map((message) => {
+          const speaker =
+            message.role === "user"
+              ? resolveUserIdentity(ctx, message, ctx.participants).label
+              : resolveAssistantIdentity(ctx, message, ctx.participants).displayName;
+          return createElement(
+            "blockquote",
+            { key: message.id },
+            createElement("p", null, createElement("strong", null, speaker)),
+            ctx.renderedBodies[message.id] ?? null,
+          );
+        }),
+      ),
     renderCodeBlock: ({ code, language }) =>
       createElement("pre", null, createElement("code", language ? { className: `language-${language}` } : null, code)),
     renderMermaid: ({ code }) =>
@@ -265,9 +313,10 @@ export async function plateToFeedHtml(content: string | undefined, link: string)
 export async function feedItemToHtml(
   item: { text: string; contentFormat?: string; content?: string },
   link: string,
+  aiDialogueParticipants?: AiDialogueParticipants,
 ) {
   if (item.contentFormat === "plate") {
-    return plateToFeedHtml(item.content, link);
+    return plateToFeedHtml(item.content, link, aiDialogueParticipants);
   }
   return markdownToFeedHtml(item.text, link);
 }

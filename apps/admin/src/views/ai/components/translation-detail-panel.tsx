@@ -28,6 +28,7 @@ import {
   pendingUploadsError,
   usePlateUploads,
 } from '~/components/editor/plate/uploads'
+import { useAiDialogueParticipants } from '~/components/editor/plate/use-ai-dialogue-participants'
 import { SplitPanelEmptyState, SplitPanelLayout } from '~/components/layout'
 import { MarkdownRender } from '~/components/markdown/markdown-render'
 
@@ -545,6 +546,7 @@ const TranslationEditPanel = defineComponent({
     const plateContentRef = ref(props.translation.content)
     // 和写作页同一套持久上传：不传的话 Suzuri 默认把图片存成 data:、短片存成 blob:
     const plateUploads = usePlateUploads()
+    const aiDialogueParticipants = useAiDialogueParticipants()
 
     const titleRef = ref(props.translation.title)
     const textRef = ref(props.translation.text)
@@ -613,6 +615,7 @@ const TranslationEditPanel = defineComponent({
               class="h-full min-h-[400px] w-full"
               documentKey={`${props.translation.id}-${editorKey.value}`}
               initialValue={props.translation.content}
+              aiDialogueParticipants={aiDialogueParticipants.value}
               surface="transparent"
               toolbarVariant="card"
               onUploadImage={plateUploads.uploadImage}
