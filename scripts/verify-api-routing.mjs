@@ -139,15 +139,67 @@ try {
     assert.equal(requests.at(-1).url, `${internalUrl}/aggregate`)
   }
 
-  // 请求超时（TimeoutError）也算连不上，改走公网
+  // 请求超时（TimeoutError）说明内网通但 Core 忙：直接抛超时，绝不熔断内网 60 秒，也绝不改走公网重发慢请求制造雪崩
   {
-    const { api, requests, state } = setup()
+    const { api, net, requests, state } = setup()
+    let failOnce = true
     state.reply = (url) => {
-      if (url.startsWith(internalUrl)) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+      if (url.startsWith(internalUrl) && failOnce) {
+        failOnce = false
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+      }
       return Response.json({ categories: [], page_meta: [] })
     }
+    await assert.rejects(
+      api.getApiClient().aggregate.getAggregateData(),
+      (error) => error?.name === 'TimeoutError',
+      '内网 GET 超时必须直接抛出 TimeoutError',
+    )
+    assert.deepEqual(requests.map((r) => r.url), [`${internalUrl}/aggregate`], 'TimeoutError 不得改走公网重发')
     await api.getApiClient().aggregate.getAggregateData()
-    assert.deepEqual(requests.map((r) => r.url), [`${internalUrl}/aggregate`, `${publicUrl}/aggregate`])
+    assert.deepEqual(requests.map((r) => r.url), [`${internalUrl}/aggregate`, `${internalUrl}/aggregate`], 'TimeoutError 不得触发 60 秒内网熔断')
+    assert.equal(net.probes.length, 1, '内网仍保持可用，无需重新探测')
+  }
+
+  // coreFetch 收到响应头后读正文超时（TimeoutError）：同样不熔断内网也不改走公网重发
+  {
+    const { api, requests, state } = setup()
+    let failOnce = true
+    state.reply = (url) => {
+      if (url.startsWith(internalUrl) && failOnce) {
+        failOnce = false
+        return new Response(new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"lang":'))
+            controller.error(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
+          },
+        }))
+      }
+      return Response.json({ lang: 'en' })
+    }
+    await assert.rejects(
+      api.coreFetch('/ai/i18n/en'),
+      (error) => error?.name === 'TimeoutError',
+    )
+    assert.deepEqual(requests.map((r) => r.url), [`${internalUrl}/ai/i18n/en`])
+    assert.deepEqual(await (await api.coreFetch('/ai/i18n/ja')).json(), { lang: 'en' })
+    assert.deepEqual(requests.map((r) => r.url), [`${internalUrl}/ai/i18n/en`, `${internalUrl}/ai/i18n/ja`])
+  }
+
+  // 即使 TypeError 的 cause 是 TimeoutError，也按超时处理（不熔断内网、不重发公网）
+  {
+    const { api, requests, state } = setup()
+    let failOnce = true
+    state.reply = (url) => {
+      if (url.startsWith(internalUrl) && failOnce) {
+        failOnce = false
+        throw Object.assign(new TypeError('fetch failed'), { cause: new DOMException('timeout', 'TimeoutError') })
+      }
+      return Response.json({ categories: [], page_meta: [] })
+    }
+    await assert.rejects(api.getApiClient().aggregate.getAggregateData(), (error) => error?.cause?.name === 'TimeoutError')
+    await api.getApiClient().aggregate.getAggregateData()
+    assert.deepEqual(requests.map((r) => r.url), [`${internalUrl}/aggregate`, `${internalUrl}/aggregate`])
   }
 
   // HTTP 500 / 404 不兜底：Core 本身出错，换个地址也一样；之后照常走内网

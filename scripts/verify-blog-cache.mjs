@@ -282,5 +282,55 @@ for (const file of files) {
   Object.assign(api.note, { getList: saved.list, getNoteByTopicId: saved.topic, getNoteByNid: saved.nid })
   api.aggregate.getTimeline = saved.timeline
 }
+
+// 列表轻投影与防缓存污染回归（2026-12-24 线上慢接口复盘）：
+// 1. getNavigationData / getNotes / getNoteIndex / getLocalizedNames 必须通过 select 瘦身，不拉无用的重富文本 content；
+// 2. getThemeConfig 与 getNavigationData 遇到瞬时超时/5xx 必须向上抛错，绝不吞成空值污染 "use cache"（404 仍正常返 null）。
+{
+  const prevInvalidNavigation = invalidNavigation
+  invalidNavigation = false
+  const saved = {
+    pageList: api.page.getList,
+    postList: api.post.getList,
+    noteList: api.note.getList,
+    snippet: api.snippet.getByReferenceAndName,
+  }
+  const seen = { page: [], post: [], note: [] }
+  api.page.getList = async (...args) => { seen.page.push(args); return { data: [{ id: 'page-id', title: '关于我', subtitle: ' about me ' }], pagination: { total: 1, totalPage: 1 } } }
+  api.post.getList = async (...args) => { seen.post.push(args); return { data: [post], pagination: { total: 1, totalPage: 1 } } }
+  api.note.getList = async (...args) => { seen.note.push(args); return { data: [note], pagination: { total: 1, totalPage: 1 } } }
+
+  await cache.getNavigationData()
+  assert.deepEqual(plain(seen.page.at(-1)[2]?.select ?? null), ['subtitle'], 'getNavigationData 仅拉 subtitle，不拉页面正文与 Plate JSON')
+
+  await cache.getNotes(1)
+  assert.ok(Array.isArray(seen.note.at(-1)[2]?.select) && !seen.note.at(-1)[2].select.includes('content'), 'getNotes 显式 select 且不拉 content')
+
+  seen.page.length = 0; seen.post.length = 0; seen.note.length = 0
+  await cache.getLocalizedNames('en')
+  assert.ok(seen.post.length === 1 && Array.isArray(seen.post[0][2]?.select) && !seen.post[0][2].select.includes('content') && seen.post[0][2]?.truncate === 1, 'getLocalizedNames 文章列表用轻 select + truncate 瘦身')
+  assert.ok(seen.note.length === 2 && seen.note.every((c) => Array.isArray(c[2]?.select) && !c[2].select.includes('content')), 'getLocalizedNames 两次手记列表均用轻 select 且不拉 content')
+  assert.deepEqual(plain(seen.note[1][2]?.select), ['mood', 'weather'], 'getLocalizedNames 中文手记对照仅拉 mood/weather')
+  assert.deepEqual(plain(seen.page[0][2]?.select), ['title', 'subtitle'], 'getLocalizedNames 页面列表仅拉 title/subtitle')
+
+  // getThemeConfig: 404 返回 null，瞬时超时/500 必须抛错不污染缓存
+  api.snippet.getByReferenceAndName = async () => { throw { status: 404 } }
+  assert.equal(await cache.getThemeConfig(), null, 'theme/yozora 不存在（404）返回 null')
+  api.snippet.getByReferenceAndName = async () => { throw new DOMException('The operation was aborted due to timeout', 'TimeoutError') }
+  await assert.rejects(cache.getThemeConfig(), (e) => e?.name === 'TimeoutError', 'getThemeConfig 超时不吞错，防止 null 污染 "use cache"')
+
+  // getNavigationData: page.getList 或 getLocalizedNames 瞬时失败必须抛错不污染 1 小时缓存
+  api.page.getList = async () => { throw new DOMException('The operation was aborted due to timeout', 'TimeoutError') }
+  await assert.rejects(cache.getNavigationData(), (e) => e?.name === 'TimeoutError', 'getNavigationData 在 page.getList 超时不吞成空副标题污染缓存')
+  api.page.getList = saved.pageList
+  api.post.getList = async () => { throw new DOMException('The operation was aborted due to timeout', 'TimeoutError') }
+  await assert.rejects(cache.getNavigationData('en'), (e) => e?.name === 'TimeoutError', 'getNavigationData("en") 在译名表超时时不吞成中文污染 1 小时缓存')
+
+  api.page.getList = saved.pageList
+  api.post.getList = saved.postList
+  api.note.getList = saved.noteList
+  api.snippet.getByReferenceAndName = saved.snippet
+  invalidNavigation = prevInvalidNavigation
+}
 console.log('verify-blog-cache: ok')
 

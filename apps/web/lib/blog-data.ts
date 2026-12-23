@@ -48,11 +48,12 @@ export async function getNavigationData(lang: ContentLang = "zh") {
   "use cache";
   cacheLife({ stale: 300, revalidate: 3600, expire: 3600 });
   cacheTag("blog:navigation", "blog:categories", "blog:pages", "blog:ai");
-  // 聚合接口的页面只有标题，副标题（导航“首页”面板里每个页面下面那句）从页面列表补上
+  // 聚合接口的页面只有标题，副标题（导航“首页”面板里每个页面下面那句）从页面列表补上；
+  // 只取 subtitle 字段避免拉全量正文，且不吞掉 page.getList / getLocalizedNames 的瞬时超时错，避免把残缺结果写进 1 小时 "use cache"
   const [data, names, pages] = await Promise.all([
     getApiClient().aggregate.getAggregateData(),
-    localizedNames(lang),
-    getApiClient().page.getList(1, 50).then(({ data }) => data, () => []),
+    lang === "zh" ? Promise.resolve(null) : getLocalizedNames(lang),
+    getApiClient().page.getList(1, 50, { select: ["subtitle"] }).then(({ data }) => data),
   ]);
   if (!Array.isArray(data.categories) || !Array.isArray(data.pageMeta)) {
     throw new Error("导航数据缺少分类或页面。");
@@ -271,6 +272,7 @@ export async function getPost(category: string, slug: string, lang: ContentLang 
 }
 
 // 列表里的一篇手记：普通列表（getNotes）和话题、搜索的结果（getMatchedNotes）共用。手记没有手写摘要字段：AI 摘要 → 正文开头
+const noteSelect = ["nid", "title", "created", "modified", "mood", "weather", "topicId", "bookmark", "text", "count"] satisfies NonNullable<NonNullable<Parameters<ReturnType<typeof getApiClient>["note"]["getList"]>[2]>["select"]>;
 type ListedNote = Awaited<ReturnType<ReturnType<typeof getApiClient>["note"]["getList"]>>["data"][number];
 
 // 带密码的手记（2026-11-15 站长定“标题加锁”）：Core 的访客列表、话题、时间线、前后手记里照常列出，但只给标题等几项并标 locked: true，
@@ -299,7 +301,7 @@ async function noteEntry(note: ListedNote, lang: ContentLang) {
 
 // 外文页面由 Core 把已有译文换进标题、正文、心情、天气和话题名。
 export async function getNotes(page: number, lang: ContentLang = "zh") {
-  const { data, pagination } = await (await getLiveApiClient(lang)).note.getList(page, 10);
+  const { data, pagination } = await (await getLiveApiClient(lang)).note.getList(page, 10, { select: noteSelect });
   return { data: await Promise.all(data.map((note) => noteEntry(note, lang))), pagination: { ...pagination } };
 }
 
@@ -312,7 +314,7 @@ export async function getFeedItems() {
   cacheTag("blog:posts", "blog:notes", "blog:categories", "blog:ai");
   const [posts, notes] = await Promise.all([
     getApiClient().post.getList(1, 10, { select: ["title", "summary", "text", "contentFormat", "content", "created", "categoryId", "slug"], sortBy: "created", sortOrder: -1 }),
-    getApiClient().note.getList(1, 10),
+    getApiClient().note.getList(1, 10, { select: ["nid", "title", "text", "contentFormat", "content", "created"] }),
   ]);
   const plateFields = (doc: { contentFormat?: string; content?: string }) =>
     doc.contentFormat === "plate" && typeof doc.content === "string"
@@ -337,8 +339,8 @@ async function getNoteIndex(lang: ContentLang) {
   cacheLife({ stale: 60, revalidate: 300, expire: 300 });
   cacheTag("blog:notes", "blog:ai");
   const client = getApiClient(lang);
-  const first = await client.note.getList(1, 50);
-  const rest = await Promise.all(Array.from({ length: first.pagination.totalPage - 1 }, (_, i) => client.note.getList(i + 2, 50)));
+  const first = await client.note.getList(1, 50, { select: noteSelect });
+  const rest = await Promise.all(Array.from({ length: first.pagination.totalPage - 1 }, (_, i) => client.note.getList(i + 2, 50, { select: noteSelect })));
   return Promise.all([first, ...rest].flatMap(({ data }) => data).map((note) => noteEntry(note, lang)));
 }
 
@@ -608,7 +610,7 @@ export async function getHomeFeed(lang: ContentLang = "zh") {
   cacheTag("blog:posts", "blog:notes", "blog:murmurs", "blog:comments", "blog:recently", "blog:ai", "blog:categories");
   const [posts, notes, murmurs, activity] = await Promise.all([
     getApiClient(lang).post.getList(1, 5, { select: postSelect }).then(({ data }) => Promise.all(data.map((post) => postEntry(post, lang)))),
-    getApiClient(lang).note.getList(1, 5).then(({ data }) => Promise.all(data.map((note) => noteEntry(note, lang)))),
+    getApiClient(lang).note.getList(1, 5, { select: noteSelect }).then(({ data }) => Promise.all(data.map((note) => noteEntry(note, lang)))),
     getApiClient().murmur.getList(1, 6).then(({ data }) => data.map(murmurEntry)),
     getApiClient().activity.getRecentActivities().then((data) => activityItems(data, lang)),
   ]);
@@ -752,11 +754,11 @@ export async function getLocalizedNames(lang: TranslationLanguage): Promise<Loca
     return [first, ...rest].flatMap((result) => result.data);
   };
   const [posts, notes, sourceNotes, { data: categories }, pages] = await Promise.all([
-    all((page) => client.post.getList(page, 50)),
-    all((page) => client.note.getList(page, 50)),
-    all((page) => getApiClient().note.getList(page, 50)),
+    all((page) => client.post.getList(page, 50, { select: ["title", "summary", "tags", "meta", "modified", "created", "text"], truncate: 1 })),
+    all((page) => client.note.getList(page, 50, { select: ["title", "mood", "weather", "topicId", "meta", "modified", "created", "text"] })),
+    all((page) => getApiClient().note.getList(page, 50, { select: ["mood", "weather"] })),
     client.category.getAllCategories(),
-    all((page) => getApiClient().page.getList(page, 50)),
+    all((page) => getApiClient().page.getList(page, 50, { select: ["title", "subtitle"] })),
   ]);
   const pageTranslations = await Promise.all(pages.map(async (page) => ({ page, translation: await getArticleTranslation(page.id, lang).catch(() => null) })));
   const pageTitles = pageTranslations.map(({ page, translation }) => [page.id, translation?.title ?? page.title] as const);

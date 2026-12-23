@@ -12,7 +12,8 @@ const timeout = Number(process.env.MIX_SPACE_TIMEOUT_MS) || 8000;
 
 // 内网优先、公网兜底（2026-11-09，docs/architecture-cache-plan.md 第 3 步）。配了 MIX_SPACE_INTERNAL_API_URL 时，
 // 服务端请求先走 Docker 内网；每 60 秒用 TCP 连一次内网（最多等 1.5 秒）确认连得上，连不上就这 60 秒都走公网，页面不用每次等 8 秒。
-// GET 走内网遇到网络错误或超时（不是 HTTP 4xx/5xx），这一次改走公网重发，同样 60 秒内不再试内网。
+// GET 走内网遇到连接级网络错误（TypeError，如连不上/中途断流；不是 HTTP 4xx/5xx，也不是 TimeoutError），这一次改走公网重发，
+// 同样 60 秒内不再试内网。TimeoutError 说明内网通但 Core 忙，直接向上抛超时：既不熔断内网，也不绕公网重发慢请求制造雪崩。
 // 非 GET 不重发（可能已经写进去了），直接走内网，失败就报错。检查：scripts/verify-api-routing.mjs
 // 计时用 performance.now()：服务端渲染时读 Date.now()，Next 每次渲染都记一条 “unstable value Date.now() while prerendering”
 const retryAfter = 60_000;
@@ -39,8 +40,12 @@ async function usableInternal(internal: string) {
   return probe.ok;
 }
 
-// 连不上、断开、超时；fetch 的这几种错误跨不同全局对象（测试里的 vm）也只能按 name 判断
-const isNetworkError = (error: unknown) => ["TypeError", "TimeoutError"].includes((error as { name?: string } | null)?.name ?? "");
+// 仅连接级网络错误（连不上、中途断流）触发内网熔断与公网回退；TimeoutError 说明 Core 忙而非内网断连，直接抛出避免重发雪崩。
+// 跨不同全局对象（测试里的 vm）只能按 name 判断。
+const errorName = (error: unknown) => (error as { name?: string } | null)?.name ?? "";
+const isTimeoutError = (error: unknown) =>
+  errorName(error) === "TimeoutError" || errorName((error as { cause?: unknown } | null)?.cause) === "TimeoutError";
+const isNetworkError = (error: unknown) => errorName(error) === "TypeError" && !isTimeoutError(error);
 
 // url 是按公网地址拼好的完整地址，send 用给定地址真正发请求（每次调用都要新建超时信号）
 async function viaCore<T>(url: string, method: string, send: (url: string) => Promise<T>): Promise<T> {
