@@ -172,16 +172,15 @@ export class PostController {
       .then(async (res) => {
         const translationInputs: ArticleTranslationInput[] = []
         for (const doc of res.docs) {
-          const originalText = doc.text
           if (doc.meta && typeof doc.meta === 'string') {
             doc.meta = JSON.safeParse(doc.meta as string) || doc.meta
           }
 
-          if (lang && typeof originalText === 'string') {
+          if (lang && typeof doc.text === 'string') {
             translationInputs.push({
               id: doc._id?.toString?.() ?? doc.id ?? String(doc._id),
               title: doc.title,
-              text: originalText,
+              text: doc.text,
               summary: doc.summary,
               tags: doc.tags,
               meta: doc.meta,
@@ -191,7 +190,9 @@ export class PostController {
               created: doc.created,
             })
           }
+        }
 
+        const finalizeOriginalText = (doc: (typeof res.docs)[number]) => {
           const safeText =
             !isAuthenticated && typeof doc.text === 'string'
               ? (sanitizePlatePublicText(
@@ -204,6 +205,7 @@ export class PostController {
             truncate && typeof safeText === 'string'
               ? safeText.slice(0, truncate)
               : safeText
+          return doc
         }
 
         if (lang && translationInputs.length) {
@@ -217,7 +219,7 @@ export class PostController {
             const docId = doc._id?.toString?.() ?? doc.id ?? String(doc._id)
             const translation = translationResults.get(docId)
             if (!translation?.isTranslated) {
-              return doc
+              return finalizeOriginalText(doc)
             }
 
             const translatedFormat =
@@ -251,12 +253,17 @@ export class PostController {
               translationMeta: translation.translationMeta,
             }
           })
+        } else {
+          for (const doc of res.docs) {
+            finalizeOriginalText(doc)
+          }
         }
 
         if (!isAuthenticated && res.docs.length) {
+          const stripContent = !addedFields.includes('content')
           res.docs = res.docs.map((doc) => {
             let nextDoc = doc
-            if (typeof doc.content === 'string') {
+            if (stripContent && typeof doc.content === 'string') {
               const safeContent = stripAuthorNotesFromPlateContent(
                 doc.content,
                 doc.contentFormat,

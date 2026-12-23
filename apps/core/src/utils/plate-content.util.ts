@@ -4,12 +4,25 @@ import {
   createEnvelope,
   isSuzuriEnvelope,
   toMarkdown,
-  validateDocument,
 } from '@suzuri/editor/schema'
 import type { SuzuriEnvelope } from '@suzuri/editor/schema'
 import { BadRequestException } from '@nestjs/common'
 
 import { ContentFormat } from '~/shared/types/content-format.type'
+import {
+  clearPlateSanitizationCacheForTest,
+  estimateGuestEntryByteSize,
+  getGuestCacheKey,
+  getSuzuriValidator,
+  type GuestContentCacheEntry,
+  NOT_COMPUTED,
+  readGuestSanitizationCache,
+  UNCHANGED_CONTENT,
+  validateSuzuriEnvelope,
+  writeGuestSanitizationCache,
+} from './plate-validator.util'
+
+export { clearPlateSanitizationCacheForTest }
 
 // Plate content is a @suzuri/editor envelope (`{ document, schema }`) stored as a
 // JSON string. Suzuri's default schema `{ id: 'suzuri', version: 1 }` is used
@@ -42,10 +55,7 @@ function parseEnvelope(content: string): {
   envelope: SuzuriEnvelope
   restamped: boolean
 } {
-  const result = validateDocument(content, {
-    requireEnvelope: true,
-    fingerprintPolicy: 'restamp',
-  })
+  const result = validateSuzuriEnvelope(content)
   if (!result.ok) {
     throw new BadRequestException(`Invalid Plate content: ${result.error}`)
   }
@@ -441,6 +451,135 @@ export function stripLegacyPlateTagsFromText(text: string): string {
   return out.replace(/[ \t]{2,}/g, ' ').trim()
 }
 
+function projectSanitizedMarkdown(envelope: SuzuriEnvelope): string {
+  const sanitized = sanitizeEnvelopeForPublicText(envelope)
+  const projected = toMarkdown(sanitized)
+  return projected.ok ? normalizeProjectedMarkdown(projected.markdown) : ''
+}
+
+function inspectGuestPlateContent(
+  content: string,
+  contentFormat: string | undefined,
+  options: { needSafeContent: boolean; needReproject: boolean },
+): GuestContentCacheEntry {
+  const cacheKey = getGuestCacheKey(contentFormat, content)
+  const cached = readGuestSanitizationCache(cacheKey)
+
+  if (cached?.kind === 'lexical') {
+    return cached
+  }
+  if (cached?.kind === 'checked') {
+    const hasSafe =
+      !options.needSafeContent || cached.safeContent !== NOT_COMPUTED
+    const hasReproj =
+      !options.needReproject ||
+      !cached.rawValid ||
+      cached.reprojectedText !== NOT_COMPUTED
+    if (hasSafe && hasReproj) {
+      return cached
+    }
+  }
+
+  const store = (entry: GuestContentCacheEntry): GuestContentCacheEntry =>
+    writeGuestSanitizationCache(cacheKey, entry)
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(content)
+  } catch {
+    return store({
+      kind: 'checked',
+      rawValid: false,
+      safeContent: undefined,
+      reprojectedText: '',
+      byteSize: 128,
+    })
+  }
+
+  if (contentFormat === undefined && isGenuineLexicalPayload(parsed)) {
+    return store({ kind: 'lexical', byteSize: 64 })
+  }
+
+  if (!isSuzuriEnvelope(parsed)) {
+    return store({
+      kind: 'checked',
+      rawValid: false,
+      safeContent: undefined,
+      reprojectedText: '',
+      byteSize: 128,
+    })
+  }
+
+  const hasNoteHint =
+    content.includes('authorNote') || content.includes('\\u')
+  let safeContent =
+    cached?.kind === 'checked' ? cached.safeContent : NOT_COMPUTED
+  let reprojectedText =
+    cached?.kind === 'checked' ? cached.reprojectedText : NOT_COMPUTED
+  let rawValid: boolean
+
+  if (!hasNoteHint) {
+    let envelope: SuzuriEnvelope
+    let fingerprintUpdated: boolean
+    if (cached?.kind === 'checked' && cached.rawValid) {
+      const { identity } = getSuzuriValidator()
+      fingerprintUpdated = parsed.schema.fingerprint !== identity.fingerprint
+      envelope = { document: parsed.document, schema: identity }
+      rawValid = true
+    } else {
+      const checked = validateSuzuriEnvelope(parsed)
+      if (!checked.ok) {
+        return store({
+          kind: 'checked',
+          rawValid: false,
+          safeContent: undefined,
+          reprojectedText: '',
+          byteSize: 128,
+        })
+      }
+      envelope = checked.envelope
+      fingerprintUpdated = checked.fingerprintUpdated
+      rawValid = true
+    }
+    if (!fingerprintUpdated && safeContent === NOT_COMPUTED) {
+      safeContent = UNCHANGED_CONTENT
+    } else if (options.needSafeContent && safeContent === NOT_COMPUTED) {
+      safeContent = JSON.stringify(envelope)
+    }
+    if (options.needReproject && reprojectedText === NOT_COMPUTED) {
+      reprojectedText = projectSanitizedMarkdown(envelope)
+    }
+  } else {
+    const rawChecked = validateSuzuriEnvelope(parsed)
+    rawValid = rawChecked.ok
+    if (options.needReproject && reprojectedText === NOT_COMPUTED) {
+      reprojectedText = rawChecked.ok
+        ? projectSanitizedMarkdown(rawChecked.envelope)
+        : ''
+    }
+    if (options.needSafeContent && safeContent === NOT_COMPUTED) {
+      const candidate = {
+        ...parsed,
+        document: stripAuthorNotesFromDocument(
+          parsed.document as unknown as Record<string, unknown>,
+        ),
+      }
+      const strippedChecked = validateSuzuriEnvelope(candidate)
+      safeContent = strippedChecked.ok
+        ? JSON.stringify(strippedChecked.envelope)
+        : undefined
+    }
+  }
+
+  return store({
+    kind: 'checked',
+    rawValid,
+    safeContent,
+    reprojectedText,
+    byteSize: estimateGuestEntryByteSize(safeContent, reprojectedText),
+  })
+}
+
 /**
  * Sanitizes stored `doc.text` for guest reads so pre-T02 Plate documents cannot leak
  * `<authorNote>` or unmasked `<spoiler>` spans (including tagless legacy codeblock spoilers).
@@ -466,29 +605,16 @@ export function sanitizePlatePublicText(
     (hasContent && PLATE_TEXT_SECRET_HINT_RE.test(content))
 
   if (hasContent && (contentFormat === ContentFormat.Plate || needsReproject)) {
-    try {
-      const parsed = JSON.parse(content)
-      if (contentFormat === undefined && isGenuineLexicalPayload(parsed)) {
-        return text
-      }
-      if (!isSuzuriEnvelope(parsed)) {
-        return ''
-      }
-      const checked = validateDocument(parsed, {
-        requireEnvelope: true,
-        fingerprintPolicy: 'restamp',
-      })
-      if (!checked.ok) {
-        return ''
-      }
-      if (!needsReproject) return text
-      const sanitized = sanitizeEnvelopeForPublicText(checked.envelope)
-      const projected = toMarkdown(sanitized)
-      return projected.ok ? normalizeProjectedMarkdown(projected.markdown) : ''
-    } catch {
-      // Fail closed when Plate content is corrupt/unparseable so untrusted legacy text cannot leak.
-      return ''
-    }
+    const inspected = inspectGuestPlateContent(content, contentFormat, {
+      needSafeContent: false,
+      needReproject: needsReproject,
+    })
+    if (inspected.kind === 'lexical') return text
+    if (!inspected.rawValid) return ''
+    if (!needsReproject) return text
+    return inspected.reprojectedText === NOT_COMPUTED
+      ? ''
+      : inspected.reprojectedText
   }
   return stripLegacyPlateTagsFromText(text)
 }
@@ -509,35 +635,15 @@ export function stripAuthorNotesFromPlateContent(
   if (!content || !content.trim()) {
     return contentFormat === ContentFormat.Plate ? undefined : content
   }
-  try {
-    const parsed = JSON.parse(content)
-    if (contentFormat === undefined && isGenuineLexicalPayload(parsed)) {
-      return content
-    }
-    if (!isSuzuriEnvelope(parsed)) {
-      return undefined
-    }
-    const hasNoteHint =
-      content.includes('authorNote') || content.includes('\\u')
-    const candidate = hasNoteHint
-      ? {
-          ...parsed,
-          document: stripAuthorNotesFromDocument(
-            parsed.document as unknown as Record<string, unknown>,
-          ),
-        }
-      : parsed
-    const checked = validateDocument(candidate, {
-      requireEnvelope: true,
-      fingerprintPolicy: 'restamp',
-    })
-    if (!checked.ok) return undefined
-    return hasNoteHint || checked.fingerprintUpdated
-      ? JSON.stringify(checked.envelope)
-      : content
-  } catch {
-    return undefined
-  }
+  const inspected = inspectGuestPlateContent(content, contentFormat, {
+    needSafeContent: true,
+    needReproject: false,
+  })
+  if (inspected.kind === 'lexical') return content
+  if (inspected.safeContent === UNCHANGED_CONTENT) return content
+  return inspected.safeContent === NOT_COMPUTED
+    ? undefined
+    : inspected.safeContent
 }
 
 export type GuestAddedSelectField = 'content' | 'contentFormat'
@@ -624,13 +730,16 @@ export function stripAddedGuestSelectFields<T>(
 /**
  * Strips private `authorNote` nodes from Plate `content` and sanitizes legacy `text`
  * for unauthenticated guests. Authenticated (Admin/draft) reads receive the document untouched.
+ * When `options.skipContent` is true (e.g. `content` was only fetched for `text` sanitization
+ * and will immediately be stripped by `stripAddedGuestSelectFields`), skips `content` rewriting
+ * while still validating `content` to sanitize `text` safely.
  */
 export function sanitizePlateDocForGuest<
   T extends
     | { contentFormat?: string; content?: string; text?: string }
     | null
     | undefined,
->(doc: T, isAuthenticated?: boolean): T {
+>(doc: T, isAuthenticated?: boolean, options?: { skipContent?: boolean }): T {
   if (isAuthenticated || !doc || typeof doc !== 'object') return doc
   if (
     doc.contentFormat !== undefined &&
@@ -638,8 +747,23 @@ export function sanitizePlateDocForGuest<
   ) {
     return doc
   }
+  const skipContent = Boolean(options?.skipContent)
+  const hasContent = typeof doc.content === 'string' && doc.content.trim().length > 0
+  const hasText = typeof doc.text === 'string' && doc.text.length > 0
+
+  // Single-pass inspection when both content and text are present on a Plate doc.
+  if (!skipContent && hasContent && hasText) {
+    const needsReproject =
+      LEGACY_PLATE_TEXT_TAG_RE.test(doc.text!) ||
+      PLATE_TEXT_SECRET_HINT_RE.test(doc.content!)
+    inspectGuestPlateContent(doc.content!, doc.contentFormat, {
+      needSafeContent: true,
+      needReproject: needsReproject,
+    })
+  }
+
   const nextContent =
-    typeof doc.content === 'string'
+    !skipContent && typeof doc.content === 'string'
       ? stripAuthorNotesFromPlateContent(doc.content, doc.contentFormat)
       : doc.content
   const nextText =

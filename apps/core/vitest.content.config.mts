@@ -11,6 +11,7 @@ export default defineConfig({
       'test/editor/suzuri-spike.spec.ts',
       'test/editor/plate-content.spec.ts',
       'test/editor/plate-guest-sanitization.spec.ts',
+      'test/editor/plate-list-perf.spec.ts',
       'test/editor/manual-translation-source.spec.ts',
       'test/src/utils/content.util.spec.ts',
       'test/src/modules/ai/plate-translation.strategy.spec.ts',

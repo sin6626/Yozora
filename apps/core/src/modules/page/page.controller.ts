@@ -69,9 +69,10 @@ export class PageController {
 
     if (!lang || !result.docs.length) {
       if (!isAuthenticated && result.docs.length) {
+        const skipContent = addedFields.includes('content')
         result.docs = result.docs.map((doc) =>
           stripAddedGuestSelectFields(
-            sanitizePlateDocForGuest(doc, isAuthenticated),
+            sanitizePlateDocForGuest(doc, isAuthenticated, { skipContent }),
             addedFields,
           ),
         )
@@ -125,9 +126,10 @@ export class PageController {
     }
 
     if (!isAuthenticated && result.docs.length) {
+      const skipContent = addedFields.includes('content')
       result.docs = result.docs.map((doc) =>
         stripAddedGuestSelectFields(
-          sanitizePlateDocForGuest(doc, isAuthenticated),
+          sanitizePlateDocForGuest(doc, isAuthenticated, { skipContent }),
           addedFields,
         ),
       )

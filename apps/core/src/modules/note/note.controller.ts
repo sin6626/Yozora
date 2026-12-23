@@ -192,10 +192,11 @@ export class NoteController {
     )
     // 访客：带密码的只留标题等，放在最后做，摘要、译文都不会漏出来；同时剥离 Plate 私密注记
     if (!isAuthenticated && result.docs?.length) {
+      const skipContent = addedFields.includes('content')
       result.docs = (await this.noteService.redactLockedNotes(result.docs)).map(
         (doc) =>
           stripAddedGuestSelectFields(
-            sanitizePlateDocForGuest(doc, isAuthenticated),
+            sanitizePlateDocForGuest(doc, isAuthenticated, { skipContent }),
             addedFields,
           ),
       )
@@ -800,10 +801,11 @@ export class NoteController {
     result.docs = translatedDocs as typeof result.docs
     // 访客：带密码的只留标题等，访客用 select 多要正文也拿不到；同时剥离 Plate 私密注记
     if (!isAuthenticated) {
+      const skipContent = addedFields.includes('content')
       result.docs = (await this.noteService.redactLockedNotes(result.docs)).map(
         (doc) =>
           stripAddedGuestSelectFields(
-            sanitizePlateDocForGuest(doc, isAuthenticated),
+            sanitizePlateDocForGuest(doc, isAuthenticated, { skipContent }),
             addedFields,
           ),
       )
