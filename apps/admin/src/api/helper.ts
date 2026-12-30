@@ -1,4 +1,5 @@
 import type { SuzuriLinkCardMeta } from '@suzuri/editor/react'
+import { normalizeHexColor } from '@suzuri/editor/schema'
 
 import { $api } from '~/utils/request'
 
@@ -16,6 +17,7 @@ export const helperApi = {
         onResponseError: () => {},
       })
       if (!data || typeof data !== 'object') return null
+      const themeColor = normalizeHexColor(data.themeColor)
       return {
         ...(typeof data.title === 'string' && data.title
           ? { title: data.title }
@@ -32,6 +34,7 @@ export const helperApi = {
         ...(typeof data.siteName === 'string' && data.siteName
           ? { siteName: data.siteName }
           : {}),
+        ...(themeColor ? { themeColor } : {}),
       }
     } catch {
       return null

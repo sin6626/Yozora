@@ -141,7 +141,15 @@ const vue = adminRequire('vue')
 const uploaded = []
 const fakeFiles = { filesApi: { upload: async (file, type) => { uploaded.push(type); return { url: file.name === 'local' ? 'data:image/png;base64,AA' : file.name === 'blob.mp4' ? 'blob:https://admin.test/1' : `https://img.example/${file.name}` } } } }
 const fakeMedia = { prepareCover: async (file) => ({ file, width: 3, height: 4 }), prepareClip: async (file) => file }
-const fakeHelper = { helperApi: { linkMeta: async (url) => ({ title: `Meta for ${url}`, description: 'desc' }) } }
+const fakeHelper = {
+  helperApi: {
+    linkMeta: async (url) => ({
+      title: `Meta for ${url}`,
+      description: 'desc',
+      themeColor: '#336699',
+    }),
+  },
+}
 const loadUploads = () => load('components/editor/plate/uploads.ts', { vue, '~/api/files': fakeFiles, '~/api/helper': fakeHelper, '../live-photo-media': fakeMedia, '@suzuri/editor/schema': schema })
 const { usePlateUploads } = loadUploads()
 const uploads = usePlateUploads()
@@ -155,7 +163,37 @@ assert.equal((await uploads.uploadLivePhoto({ file: { name: 'c.mp4' }, kind: 'vi
 assert.equal((await uploads.uploadVideo({ name: 'clip.mp4' })).url, 'https://img.example/clip.mp4')
 assert.equal((await uploads.uploadAudio({ name: 'voice.mp3' })).url, 'https://img.example/voice.mp3')
 await assert.rejects(uploads.uploadVideo({ name: 'blob.mp4' }), /地址无效/, 'blob: 视频地址不写进正文')
-assert.deepEqual(await uploads.resolveLinkCard('https://example.com'), { title: 'Meta for https://example.com', description: 'desc' })
+assert.deepEqual(await uploads.resolveLinkCard('https://example.com'), {
+  title: 'Meta for https://example.com',
+  description: 'desc',
+  themeColor: '#336699',
+})
+
+// helperApi.linkMeta 正确透传并规范化 themeColor，丢弃非法色值
+{
+  let apiResp = null
+  const { helperApi: realHelperApi } = load('api/helper.ts', {
+    '@suzuri/editor/schema': schema,
+    '~/utils/request': { $api: async () => apiResp },
+  })
+  apiResp = {
+    title: 'Cover Card',
+    image: 'https://img.example/cover.png',
+    themeColor: '#369',
+  }
+  assert.deepEqual({ ...(await realHelperApi.linkMeta('https://example.com/a')) }, {
+    title: 'Cover Card',
+    image: 'https://img.example/cover.png',
+    themeColor: '#336699',
+  })
+  apiResp = {
+    title: 'Unsafe Color',
+    themeColor: 'red; background:url(javascript:alert(1))',
+  }
+  assert.deepEqual({ ...(await realHelperApi.linkMeta('https://example.com/b')) }, {
+    title: 'Unsafe Color',
+  })
+}
 assert.deepEqual(uploaded, ['image', 'image', 'image', 'file', 'file', 'file', 'file'], '封面传图床、短片/视频/音频传附件')
 // 上传没完成时不许发布（那张图还没插进正文）；换文档、卸载时取消，取消的结果不插进正文
 {

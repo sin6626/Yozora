@@ -284,11 +284,12 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
       expect(projected.content).toContain('PRIVATE_TODO_XYZ')
     })
 
-    it('restamps legacy fingerprints (0.1.0 and pre-aiDialogue) to current fingerprint', () => {
+    it('restamps legacy fingerprints (0.1.0, pre-aiDialogue, pre-LinkCard-v2) to current fingerprint', () => {
       const current = envelopeOf([paragraph({ text: 'upgraded' })])
       for (const oldFingerprint of [
         'fnv1a64:d20854bfc9b6f1ca',
         'fnv1a64:75d7419e75152a18',
+        'fnv1a64:1773c30bd0e7acb8',
       ]) {
         const legacy = JSON.parse(current)
         legacy.schema.fingerprint = oldFingerprint
@@ -297,10 +298,104 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
           getSchemaIdentity().fingerprint,
         )
         expect(JSON.parse(projected.content).schema.fingerprint).toBe(
-          'fnv1a64:1773c30bd0e7acb8',
+          'fnv1a64:f7e81a1e29361e0f',
         )
         expect(projected.text).toBe('upgraded')
       }
+    })
+
+    it('coexists and losslessly restamps 1773c30bd0e7acb8 (untinted linkCard + aiDialogue) alongside f7e81a1e29361e0f (LinkCard v2)', () => {
+      const legacyDoc = JSON.parse(
+        envelopeOf([
+          {
+            type: 'linkCard',
+            url: 'https://example.com/legacy',
+            title: 'Legacy Untinted Card',
+            description: 'Stored before LinkCard v2',
+            image: 'https://img.example/legacy.png',
+            children: [{ text: '' }],
+          },
+          {
+            type: 'aiDialogue',
+            provider: 'anthropic',
+            model: 'Claude Opus',
+            autoplay: true,
+            messages: [
+              { id: 'm1', role: 'user', content: 'Hello legacy' },
+              { id: 'm2', role: 'assistant', content: 'Still valid' },
+            ],
+            children: [{ text: '' }],
+          },
+        ]),
+      )
+      legacyDoc.schema.fingerprint = 'fnv1a64:1773c30bd0e7acb8'
+
+      const v2DocJson = envelopeOf([
+        {
+          type: 'linkCard',
+          url: 'https://example.com/v2',
+          title: 'LinkCard v2 Dyed Paper',
+          description: 'Cover-extracted tint + locked surface',
+          image: 'https://img.example/v2.png',
+          tint: 'auto',
+          tintColor: '#2B5F9E',
+          surface: 'dark',
+          children: [{ text: '' }],
+        },
+      ])
+
+      // Write path (projectPlateContent + populateText) upgrades legacy fingerprint losslessly
+      const legacyProjected = projectPlateContent(JSON.stringify(legacyDoc))
+      const parsedLegacy = JSON.parse(legacyProjected.content)
+      expect(parsedLegacy.schema.fingerprint).toBe('fnv1a64:f7e81a1e29361e0f')
+      expect(parsedLegacy.document.children[0]).toMatchObject({
+        type: 'linkCard',
+        url: 'https://example.com/legacy',
+        title: 'Legacy Untinted Card',
+      })
+      expect(parsedLegacy.document.children[1]).toMatchObject({
+        type: 'aiDialogue',
+        provider: 'anthropic',
+      })
+
+      // New v2 document preserves tint / tintColor / surface untouched
+      const v2Projected = projectPlateContent(v2DocJson)
+      const parsedV2 = JSON.parse(v2Projected.content)
+      expect(parsedV2.schema.fingerprint).toBe('fnv1a64:f7e81a1e29361e0f')
+      expect(parsedV2.document.children[0]).toMatchObject({
+        type: 'linkCard',
+        tint: 'auto',
+        tintColor: '#2B5F9E',
+        surface: 'dark',
+      })
+
+      // Guest read path sanitizes & restamps legacy and passes v2 intact
+      const guestLegacy = sanitizePlateDocForGuest(
+        {
+          contentFormat: ContentFormat.Plate,
+          content: JSON.stringify(legacyDoc),
+          text: legacyProjected.text,
+        },
+        false,
+      )
+      expect(JSON.parse(guestLegacy.content!).schema.fingerprint).toBe(
+        'fnv1a64:f7e81a1e29361e0f',
+      )
+      expect(guestLegacy.text).toContain('Legacy Untinted Card')
+
+      const guestV2 = sanitizePlateDocForGuest(
+        {
+          contentFormat: ContentFormat.Plate,
+          content: v2DocJson,
+          text: v2Projected.text,
+        },
+        false,
+      )
+      expect(JSON.parse(guestV2.content!).document.children[0]).toMatchObject({
+        tint: 'auto',
+        tintColor: '#2B5F9E',
+        surface: 'dark',
+      })
     })
 
     it('rejects unknown nodes, unsafe links, bare documents and broken JSON with 400', () => {
@@ -714,13 +809,13 @@ describe('Plate content (Core side of @suzuri/editor)', () => {
 
       // Old fingerprint without authorNote still returns restamped current fingerprint
       const oldNoNote = JSON.parse(envelopeOf([paragraph({ text: 'clean' })]))
-      oldNoNote.schema.fingerprint = 'fnv1a64:d20854bfc9b6f1ca'
+      oldNoNote.schema.fingerprint = 'fnv1a64:1773c30bd0e7acb8'
       const restampedGuest = stripAuthorNotesFromPlateContent(
         JSON.stringify(oldNoNote),
         ContentFormat.Plate,
       )
       expect(JSON.parse(restampedGuest!).schema.fingerprint).toBe(
-        'fnv1a64:1773c30bd0e7acb8',
+        'fnv1a64:f7e81a1e29361e0f',
       )
 
       // Tagless legacy codeblock spoiler in doc.text is masked by re-projecting from content

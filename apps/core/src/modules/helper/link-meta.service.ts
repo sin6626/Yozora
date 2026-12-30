@@ -2,7 +2,9 @@ import dns from 'node:dns'
 import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
+import { extractDominantHexFromRgba } from '@suzuri/editor/schema'
 import { BadRequestException, Injectable } from '@nestjs/common'
+import sharp from 'sharp'
 import type { LookupAddress } from 'node:dns'
 import type { LookupFunction } from 'node:net'
 
@@ -12,12 +14,15 @@ export interface LinkMetaResult {
   image?: string
   favicon?: string
   siteName?: string
+  themeColor?: string
 }
 
 export interface FetchLinkMetaOptions {
   maxBytes?: number
   timeoutMs?: number
   maxRedirects?: number
+  imageMaxBytes?: number
+  imageTimeoutMs?: number
   lookupImpl?: typeof dns.lookup
   /** Test-only override; production callers always use isBlockedIp. */
   isBlockedIpImpl?: (ip: string) => boolean
@@ -26,6 +31,10 @@ export interface FetchLinkMetaOptions {
 const DEFAULT_MAX_BYTES = 512 * 1024
 const DEFAULT_TIMEOUT_MS = 8_000
 const DEFAULT_MAX_REDIRECTS = 3
+const DEFAULT_IMAGE_MAX_BYTES = 2 * 1024 * 1024
+const DEFAULT_IMAGE_TIMEOUT_MS = 2_500
+const COVER_SAMPLE_SIZE = 48
+const MAX_IMAGE_INPUT_PIXELS = 16_777_216
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const USER_AGENT =
   'Mozilla/5.0 (compatible; SinPersonalSpaceLinkMeta/1.0; +https://sin6626.me)'
@@ -514,6 +523,188 @@ function requestSingleHop(
   })
 }
 
+type ImageHopResult =
+  | { kind: 'redirect'; location: string }
+  | { kind: 'ok'; buffer: Buffer }
+  | { kind: 'skip' }
+
+function isAllowedCoverContentType(rawHeader: string | string[] | undefined): boolean {
+  const raw = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader
+  const mime = String(raw ?? '').split(';', 1)[0].trim().toLowerCase()
+  return mime.startsWith('image/') && mime !== 'image/svg+xml'
+}
+
+function requestSingleImageHop(
+  url: URL,
+  safeLookup: LookupFunction,
+  maxBytes: number,
+  remainingMs: number,
+): Promise<ImageHopResult> {
+  return new Promise((resolve) => {
+    if (remainingMs <= 0) {
+      resolve({ kind: 'skip' })
+      return
+    }
+    const transport = url.protocol === 'https:' ? https : http
+    let settled = false
+    const finish = (result: ImageHopResult) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(result)
+    }
+
+    const req = transport.request(
+      url,
+      {
+        method: 'GET',
+        agent: false,
+        lookup: safeLookup,
+        headers: {
+          'user-agent': USER_AGENT,
+          accept: 'image/*;q=0.9,*/*;q=0.1',
+          'accept-encoding': 'identity',
+        },
+      },
+      (res) => {
+        const statusCode = res.statusCode ?? 0
+        const locationHeader = res.headers.location
+        const location = Array.isArray(locationHeader)
+          ? locationHeader[0]
+          : locationHeader
+
+        if (REDIRECT_STATUSES.has(statusCode) && location) {
+          res.resume()
+          res.destroy()
+          finish({ kind: 'redirect', location })
+          return
+        }
+
+        if (statusCode < 200 || statusCode >= 300) {
+          res.destroy()
+          req.destroy()
+          finish({ kind: 'skip' })
+          return
+        }
+
+        if (!isAllowedCoverContentType(res.headers['content-type'])) {
+          res.destroy()
+          req.destroy()
+          finish({ kind: 'skip' })
+          return
+        }
+
+        const rawLength = Array.isArray(res.headers['content-length'])
+          ? res.headers['content-length'][0]
+          : res.headers['content-length']
+        if (rawLength !== undefined) {
+          const declaredLength = Number(rawLength)
+          if (
+            Number.isFinite(declaredLength) &&
+            (declaredLength <= 0 || declaredLength > maxBytes)
+          ) {
+            res.destroy()
+            req.destroy()
+            finish({ kind: 'skip' })
+            return
+          }
+        }
+
+        const chunks: Buffer[] = []
+        let receivedBytes = 0
+
+        res.on('data', (chunk: Buffer) => {
+          if (settled) return
+          receivedBytes += chunk.length
+          if (receivedBytes > maxBytes) {
+            res.destroy()
+            req.destroy()
+            finish({ kind: 'skip' })
+            return
+          }
+          chunks.push(chunk)
+        })
+
+        res.on('end', () => {
+          if (receivedBytes <= 0) {
+            finish({ kind: 'skip' })
+            return
+          }
+          finish({ kind: 'ok', buffer: Buffer.concat(chunks, receivedBytes) })
+        })
+
+        res.on('error', () => finish({ kind: 'skip' }))
+        res.on('close', () => finish({ kind: 'skip' }))
+      },
+    )
+
+    const timer = setTimeout(() => {
+      req.destroy()
+      finish({ kind: 'skip' })
+    }, remainingMs)
+
+    req.on('error', () => finish({ kind: 'skip' }))
+    req.end()
+  })
+}
+
+async function fetchSafeImageBuffer(
+  rawImageUrl: string,
+  safeLookup: LookupFunction,
+  checkBlockedIp: (ip: string) => boolean,
+  maxBytes: number,
+  timeoutMs: number,
+  maxRedirects: number,
+): Promise<Buffer | undefined> {
+  try {
+    let currentUrl = parseAndValidateTargetUrl(rawImageUrl, checkBlockedIp)
+    const deadline = Date.now() + timeoutMs
+
+    for (let hop = 0; hop <= maxRedirects; hop++) {
+      const remainingMs = deadline - Date.now()
+      if (remainingMs <= 0) return undefined
+      const res = await requestSingleImageHop(
+        currentUrl,
+        safeLookup,
+        maxBytes,
+        remainingMs,
+      )
+      if (res.kind === 'redirect') {
+        if (hop >= maxRedirects) return undefined
+        const nextUrl = new URL(res.location, currentUrl).href
+        currentUrl = parseAndValidateTargetUrl(nextUrl, checkBlockedIp)
+        continue
+      }
+      if (res.kind === 'ok') {
+        return res.buffer
+      }
+      return undefined
+    }
+    return undefined
+  } catch {
+    return undefined
+  }
+}
+
+export async function extractDominantHexFromImageBuffer(
+  buffer: Buffer,
+): Promise<string | undefined> {
+  try {
+    const { data, info } = await sharp(buffer, {
+      failOn: 'error',
+      limitInputPixels: MAX_IMAGE_INPUT_PIXELS,
+    })
+      .rotate()
+      .resize(COVER_SAMPLE_SIZE, COVER_SAMPLE_SIZE, { fit: 'fill' })
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true })
+    return extractDominantHexFromRgba(data, info.width, info.height)
+  } catch {
+    return undefined
+  }
+}
+
 @Injectable()
 export class LinkMetaService {
   async fetchLinkMeta(
@@ -523,6 +714,8 @@ export class LinkMetaService {
     const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES
     const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
     const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS
+    const imageMaxBytes = options.imageMaxBytes ?? DEFAULT_IMAGE_MAX_BYTES
+    const imageTimeoutMs = options.imageTimeoutMs ?? DEFAULT_IMAGE_TIMEOUT_MS
     const checkBlockedIp = options.isBlockedIpImpl ?? isBlockedIp
     const safeLookup = createSafeLookup(options.lookupImpl ?? dns.lookup, checkBlockedIp)
 
@@ -546,7 +739,23 @@ export class LinkMetaService {
         throw new BadRequestException(`Upstream responded with HTTP ${res.statusCode}`)
       }
 
-      return extractLinkMeta(res.html, currentUrl.href)
+      const meta = extractLinkMeta(res.html, currentUrl.href)
+      if (!meta.image) {
+        return meta
+      }
+
+      const imageBuffer = await fetchSafeImageBuffer(
+        meta.image,
+        safeLookup,
+        checkBlockedIp,
+        imageMaxBytes,
+        imageTimeoutMs,
+        maxRedirects,
+      )
+      const themeColor = imageBuffer
+        ? await extractDominantHexFromImageBuffer(imageBuffer)
+        : undefined
+      return themeColor ? { ...meta, themeColor } : meta
     }
 
     throw new BadRequestException('Too many redirects')

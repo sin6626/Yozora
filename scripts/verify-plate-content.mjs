@@ -193,6 +193,39 @@ const envelope = schema.createEnvelope({
       ],
       children: [{ text: '' }],
     },
+    {
+      type: 'linkCard',
+      url: 'https://example.test/default',
+      title: 'Default LinkCard',
+      description: 'Legacy untinted bookmark',
+      children: [{ text: '' }],
+    },
+    {
+      type: 'linkCard',
+      url: 'https://example.test/celadon',
+      title: 'Celadon Paper Card',
+      tint: 'celadon',
+      surface: 'light',
+      children: [{ text: '' }],
+    },
+    {
+      type: 'linkCard',
+      url: 'https://example.test/cover-auto',
+      title: 'Cover Auto Card',
+      image: 'https://img.example/cover.png',
+      tint: 'auto',
+      tintColor: '#2B5F9E',
+      children: [{ text: '' }],
+    },
+    {
+      type: 'linkCard',
+      url: 'https://example.test/custom-dark',
+      title: 'Custom Dark Card',
+      tint: 'custom',
+      tintColor: '#B85D3B',
+      surface: 'dark',
+      children: [{ text: '' }],
+    },
     { type: 'footnoteDefinition', ref: '1', children: [{ type: 'paragraph', children: [{ text: '脚注说明' }] }] },
   ],
 })
@@ -229,6 +262,18 @@ assert.ok(html.includes('data-tweet-embed="https://x.com/platejs/status/18000000
 assert.ok(html.includes('<iframe') && html.includes('youtube-nocookie.com/embed/dQw4w9WgXcQ'), 'YouTube 嵌入走白名单 sandbox iframe')
 assert.ok(html.includes('https://example.test') && html.includes('x+y') && html.includes('class="katex'), '行内链接与 KaTeX 公式已渲染')
 assert.ok(html.includes('suzuri--fn-1') && html.includes('展开细节'), '脚注与折叠块已渲染')
+assert.ok(
+  html.includes('Default LinkCard') &&
+    html.includes('data-tint="default"') &&
+    html.includes('data-tint="celadon"') &&
+    html.includes('data-surface="light"') &&
+    html.includes('data-tint="auto"') &&
+    html.includes('data-tint="custom"') &&
+    html.includes('data-surface="dark"') &&
+    html.includes('--suzuri-lc-h:') &&
+    html.includes('--suzuri-lc-c:'),
+  'LinkCard v2 默认/预设染纸/From cover/Custom 与明暗锁定均通过原生 LinkCardVisual 完整渲染',
+)
 assert.ok(!html.includes('\uFEFF'), '静态 HTML 的行内节点旁不应有 U+FEFF')
 assert.equal(html.includes('data-fallback'), false)
 
@@ -236,8 +281,8 @@ const note = await render(JSON.stringify(envelope), 'note')
 assert.ok(note.includes('class="article-plate" data-variant="note"') && note.includes('font-serif'), '手记保留 data-variant="note" 与衬线体')
 
 const drifted = structuredClone(envelope)
-drifted.schema.fingerprint = 'fnv1a64:0000000000000000'
-assert.ok((await render(JSON.stringify(drifted))).includes('id="安装"'), 'Suzuri 升级后指纹漂移的正文照常渲染')
+drifted.schema.fingerprint = 'fnv1a64:1773c30bd0e7acb8'
+assert.ok((await render(JSON.stringify(drifted))).includes('id="安装"'), 'Suzuri 升级后旧指纹 1773c30bd0e7acb8 正文照常渲染')
 
 const unknown = { ...envelope, document: { children: [{ type: 'banner', children: [{ text: 'x' }] }] } }
 for (const [label, content] of [

@@ -264,9 +264,61 @@ describe('Core list Plate validation & sanitization performance regressions', ()
     )
     expect(first.content).toBe(second.content)
     expect(JSON.parse(first.content!).schema.fingerprint).toBe(
-      'fnv1a64:1773c30bd0e7acb8',
+      'fnv1a64:f7e81a1e29361e0f',
     )
     expect(first.text).toBe('Clean hello')
+
+    // Mixed list: legacy 1773c30bd0e7acb8 (untinted linkCard + aiDialogue) coexists with f7e81a1e29361e0f (LinkCard v2)
+    const legacyMixedEnv = createEnvelope({
+      children: [
+        {
+          type: 'linkCard',
+          url: 'https://example.test/old',
+          title: 'Old Link',
+          children: [{ text: '' }],
+        },
+        {
+          type: 'aiDialogue',
+          provider: 'openai',
+          autoplay: true,
+          messages: [{ id: 't1', role: 'user', content: 'Hi' }],
+          children: [{ text: '' }],
+        },
+      ],
+    }) as any
+    legacyMixedEnv.schema.fingerprint = 'fnv1a64:1773c30bd0e7acb8'
+    const v2MixedEnv = createEnvelope({
+      children: [
+        {
+          type: 'linkCard',
+          url: 'https://example.test/new',
+          title: 'New Tinted Link',
+          tint: 'celadon',
+          surface: 'light',
+          children: [{ text: '' }],
+        },
+      ],
+    })
+    const listLegacySkip = plateContentUtil.sanitizePlateDocForGuest(
+      { contentFormat: 'plate', content: JSON.stringify(legacyMixedEnv), text: 'Old Link' },
+      false,
+      { skipContent: true },
+    )
+    expect(listLegacySkip.text).toBe('Old Link')
+    const listLegacyFull = plateContentUtil.sanitizePlateDocForGuest(
+      { contentFormat: 'plate', content: JSON.stringify(legacyMixedEnv), text: 'Old Link' },
+      false,
+    )
+    expect(JSON.parse(listLegacyFull.content!).schema.fingerprint).toBe('fnv1a64:f7e81a1e29361e0f')
+    const listV2Full = plateContentUtil.sanitizePlateDocForGuest(
+      { contentFormat: 'plate', content: JSON.stringify(v2MixedEnv), text: 'New Tinted Link' },
+      false,
+    )
+    expect(JSON.parse(listV2Full.content!).schema.fingerprint).toBe('fnv1a64:f7e81a1e29361e0f')
+    expect(JSON.parse(listV2Full.content!).document.children[0]).toMatchObject({
+      tint: 'celadon',
+      surface: 'light',
+    })
 
     // Editing content to add an authorNote immediately invalidates (content-addressed key)
     const edited = makePlateWithNote('Clean hello')
