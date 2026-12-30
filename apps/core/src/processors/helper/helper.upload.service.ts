@@ -11,11 +11,15 @@ export class UploadService {
       maxFileSize?: number
     },
   ): Promise<MultipartFile> {
-    const data = await req.file({
-      limits: {
-        fileSize: options?.maxFileSize,
-      },
-    })
+    const data = await req.file(
+      options?.maxFileSize !== undefined
+        ? {
+            limits: {
+              fileSize: options.maxFileSize,
+            },
+          }
+        : undefined,
+    )
 
     if (!data) {
       throw new BadRequestException('仅供上传文件！')

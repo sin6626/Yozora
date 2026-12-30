@@ -8,12 +8,14 @@ import {
   Get,
   Param,
   Patch,
+  PayloadTooLargeException,
   Post,
   Put,
   Query,
   Req,
   Res,
 } from '@nestjs/common'
+import type { MultipartFile } from '@fastify/multipart'
 import { Throttle } from '@nestjs/throttler'
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import { lookup } from 'mime-types'
@@ -44,6 +46,79 @@ import {
 import { normalizeLiveMedia, sourceLimit } from './live-photo-media'
 import { FileService } from './file.service'
 import { FileReferenceService } from './file-reference.service'
+
+export const IMAGE_UPLOAD_MAX_SIZE = 20 * 1024 * 1024
+export const VIDEO_UPLOAD_MAX_SIZE = 80 * 1024 * 1024
+
+interface ObjectStorageConfig {
+  enable?: boolean
+  endpoint?: string | null
+  secretId?: string | null
+  secretKey?: string | null
+  bucket?: string | null
+  region?: string
+  customDomain?: string
+  prefix?: string
+}
+
+interface ReadyObjectStorageConfig extends ObjectStorageConfig {
+  enable: true
+  endpoint: string
+  secretId: string
+  secretKey: string
+  bucket: string
+}
+
+function isObjectStorageReady(
+  config: ObjectStorageConfig,
+): config is ReadyObjectStorageConfig {
+  return Boolean(
+    config.enable &&
+      config.endpoint &&
+      config.secretId &&
+      config.secretKey &&
+      config.bucket,
+  )
+}
+
+function resolveVideoContentType(filename: string, mimetype?: string): string {
+  const fromName = lookup(filename)
+  if (typeof fromName === 'string' && fromName.startsWith('video/')) {
+    return fromName
+  }
+  const normalizedMime = mimetype?.split(';')[0]?.trim().toLowerCase()
+  if (normalizedMime && normalizedMime.startsWith('video/')) {
+    return normalizedMime
+  }
+  return 'video/mp4'
+}
+
+async function readMultipartBuffer(
+  file: MultipartFile,
+  maxFileSize: number,
+  limitMessage: string,
+): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  let totalBytes = 0
+  let exceeded = false
+
+  for await (const chunk of file.file) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    totalBytes += buf.length
+    if (file.file.truncated || totalBytes > maxFileSize) {
+      exceeded = true
+      chunks.length = 0
+      continue
+    }
+    chunks.push(buf)
+  }
+
+  if (exceeded || file.file.truncated || totalBytes > maxFileSize) {
+    throw new PayloadTooLargeException(limitMessage)
+  }
+
+  return Buffer.concat(chunks)
+}
 
 @ApiController(['objects', 'files'])
 export class FileController {
@@ -182,74 +257,85 @@ export class FileController {
     // 获取文件上传配置
     const uploadConfig = await this.configsService.get('fileUploadOptions')
 
-    if (type === 'image') {
+    if (type === 'image' || type === 'video') {
       const config = await this.configsService.get('imageStorageOptions')
-      if (
-        !config.enable ||
-        !config.endpoint ||
-        !config.secretId ||
-        !config.secretKey ||
-        !config.bucket
-      ) {
+      const storageReady = isObjectStorageReady(config)
+
+      if (type === 'image' && !storageReady) {
         throw new BizException(ErrorCodeEnum.ImageStorageNotConfigured)
       }
 
-      const file = await this.uploadService.getAndValidMultipartField(req, {
-        maxFileSize: 20 * 1024 * 1024,
-      })
+      if (storageReady) {
+        const maxFileSize =
+          type === 'video' ? VIDEO_UPLOAD_MAX_SIZE : IMAGE_UPLOAD_MAX_SIZE
+        const limitMessage =
+          type === 'video'
+            ? '视频文件大小不能超过 80MB'
+            : '图片文件大小不能超过 20MB'
 
-      // 生成文件名（支持模板或默认随机名）
-      const filename = generateFilename(uploadConfig, {
-        originalFilename: file.filename,
-        fileType: type,
-      })
-
-      // 处理 prefix 中的模板变量
-      let prefixPath = ''
-      if (config.prefix) {
-        prefixPath = replaceFilenameTemplate(config.prefix, {
-          originalFilename: file.filename,
-          fileType: 'image',
+        const file = await this.uploadService.getAndValidMultipartField(req, {
+          maxFileSize,
         })
-        prefixPath = prefixPath.replace(/\/+$/, '')
+
+        const buffer = await readMultipartBuffer(file, maxFileSize, limitMessage)
+
+        // 生成文件名（支持模板或默认随机名）
+        const filename = generateFilename(uploadConfig, {
+          originalFilename: file.filename,
+          fileType: type,
+        })
+
+        // 处理 prefix 中的模板变量
+        let prefixPath = ''
+        if (config.prefix) {
+          prefixPath = replaceFilenameTemplate(config.prefix, {
+            originalFilename: file.filename,
+            fileType: type,
+          })
+          prefixPath = prefixPath.replace(/\/+$/, '')
+        }
+
+        const objectKey = prefixPath ? `${prefixPath}/${filename}` : filename
+
+        const s3Uploader = new S3Uploader({
+          endpoint: config.endpoint,
+          accessKey: config.secretId,
+          secretKey: config.secretKey,
+          bucket: config.bucket,
+          region: config.region || 'auto',
+        })
+        if (config.customDomain) {
+          s3Uploader.setCustomDomain(config.customDomain)
+        }
+
+        const contentType =
+          type === 'video'
+            ? resolveVideoContentType(file.filename, file.mimetype)
+            : lookup(file.filename) || 'application/octet-stream'
+        const s3Url = await s3Uploader.uploadBuffer(
+          buffer,
+          objectKey,
+          contentType,
+        )
+
+        await this.fileReferenceService.createPendingReference(
+          s3Url,
+          filename,
+          objectKey,
+        )
+
+        return { url: s3Url, name: filename }
       }
-
-      const objectKey = prefixPath ? `${prefixPath}/${filename}` : filename
-
-      const chunks: Buffer[] = []
-      for await (const chunk of file.file) {
-        chunks.push(chunk)
-      }
-      const buffer = Buffer.concat(chunks)
-
-      const s3Uploader = new S3Uploader({
-        endpoint: config.endpoint,
-        accessKey: config.secretId,
-        secretKey: config.secretKey,
-        bucket: config.bucket,
-        region: config.region || 'auto',
-      })
-      if (config.customDomain) {
-        s3Uploader.setCustomDomain(config.customDomain)
-      }
-
-      const contentType = lookup(file.filename) || 'application/octet-stream'
-      const s3Url = await s3Uploader.uploadBuffer(
-        buffer,
-        objectKey,
-        contentType,
-      )
-
-      await this.fileReferenceService.createPendingReference(
-        s3Url,
-        filename,
-        objectKey,
-      )
-
-      return { url: s3Url, name: filename }
     }
 
-    const file = await this.uploadService.getAndValidMultipartField(req)
+    const localMaxFileSize =
+      type === 'video' ? VIDEO_UPLOAD_MAX_SIZE : undefined
+    const file = await this.uploadService.getAndValidMultipartField(
+      req,
+      localMaxFileSize !== undefined
+        ? { maxFileSize: localMaxFileSize }
+        : undefined,
+    )
 
     // 生成文件名（可能包含子路径）
     const rawFilename = generateFilename(uploadConfig, {
@@ -275,6 +361,12 @@ export class FileController {
     }
 
     await this.service.writeFile(type, relativePath, file.file)
+    if (file.file.truncated) {
+      await this.service.discardFile(type, relativePath)
+      throw new PayloadTooLargeException(
+        type === 'video' ? '视频文件大小不能超过 80MB' : '文件大小超出限制',
+      )
+    }
     const fileUrl = await this.service.resolveFileUrl(type, relativePath)
 
     return { url: fileUrl, name: path.basename(relativePath) }

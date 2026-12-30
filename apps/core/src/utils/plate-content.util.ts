@@ -820,7 +820,7 @@ export function projectPlateContent(content: string): {
   }
 }
 
-/** Image, Live Photo cover and Live Photo clip URLs referenced by the envelope. */
+/** All persistent media URLs (image, video, audio, Live Photo cover/clip, gallery, linkCard, aiDialogue) referenced by the envelope. */
 export function extractPlateMediaUrls(content: string | undefined): string[] {
   if (!content) return []
   try {

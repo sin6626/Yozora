@@ -17,6 +17,7 @@ export default defineConfig({
       'test/src/modules/ai/plate-translation.strategy.spec.ts',
       'test/src/modules/draft/draft.service.spec.ts',
       'test/src/modules/post/post.service.spec.ts',
+      'test/src/modules/file/file.controller.spec.ts',
       'test/src/modules/file/file-reference.service.spec.ts',
       'test/src/modules/ai/translation-consistency.service.spec.ts',
       'test/src/modules/ai/ai-translation.service.spec.ts',

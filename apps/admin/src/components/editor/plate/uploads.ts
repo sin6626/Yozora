@@ -63,8 +63,10 @@ export function pendingUploadsError() {
     : null
 }
 
+export const VIDEO_UPLOAD_MAX_BYTES = 80 * 1024 * 1024
+
 /**
- * Plate（Suzuri）编辑器的上传与媒体处理：图片与实况图封面传图床，短片/视频/音频传 Core 附件，正文里只存持久地址。
+ * Plate（Suzuri）编辑器的上传与媒体处理：图片、实况图封面与视频优先传对象存储（视频无对象存储时降级 Core 本地存储），实况短片/音频传 Core 附件，正文里只存持久地址。
  * 写作页和译文编辑都要传给 PlateEditor：不传的话 Suzuri 默认把图片读成 data:、音视频存成 blob:，关掉页面就没了。
  * pending 是这个编辑器还没传完的个数；cancel() 取消进行中的上传（换文档时调用，组件卸载时自动调用），取消的不会插进正文。
  */
@@ -121,14 +123,18 @@ export function usePlateUploads() {
       return { url: persistentUrl(url, 'video') }
     })
 
-  const uploadVideo: SuzuriVideoUploadHandler = (file) =>
-    track(async (signal) => {
-      const { url } = await filesApi.upload(file, 'file', signal)
+  const uploadVideo: SuzuriVideoUploadHandler = async (file) => {
+    if (file.size > VIDEO_UPLOAD_MAX_BYTES) {
+      throw new Error('视频文件超过 80MB 上限，请压缩后再上传')
+    }
+    return track(async (signal) => {
+      const { url } = await filesApi.upload(file, 'video', signal)
       return {
         url: persistentUrl(url, 'video'),
         title: titleFromFilename(file.name),
       }
     })
+  }
 
   const uploadAudio: SuzuriAudioUploadHandler = (file) =>
     track(async (signal) => {

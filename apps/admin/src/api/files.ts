@@ -44,27 +44,78 @@ export interface ImageStorageOptions {
   prefix?: string
 }
 
+export type FileUploadType = 'icon' | 'file' | 'avatar' | 'image' | 'video'
+
+export const VIDEO_UPLOAD_TIMEOUT_MS = 300_000
+
 export const filesApi = {
   // 按类型获取文件列表
   getByType: (type: string) => request.get<FileItem[]>(`/files/${type}`),
 
   // 上传文件
-  upload: (file: File, type?: string, signal?: AbortSignal) => {
+  upload: (file: File, type?: FileUploadType, signal?: AbortSignal) => {
     const formData = new FormData()
     formData.append('file', file)
-    return request.post<UploadResponse>('/files/upload', {
-      data: formData,
-      signal,
-      ...(import.meta.env.DEV ? {
-        onResponse: ({ response, options }) => {
-          const headers = new Headers(options.headers)
-          console.debug('[files/upload]', {method:'POST', url:'/files/upload', statusCode:response.status,
-            headers:{'content-type':headers.get('content-type') ?? 'multipart/form-data'}, params:{type, name:file.name, size:file.size, mime:file.type},
-            response:{name:response._data?.name, uploaded:response.ok}})
-        },
-      } : {}),
-      params: type ? { type } : undefined,
-    })
+    const timeout = type === 'video' ? VIDEO_UPLOAD_TIMEOUT_MS : undefined
+
+    let uploadSignal = signal
+    let timeoutId: ReturnType<typeof setTimeout> | undefined
+    let cleanupAbort: (() => void) | undefined
+
+    if (signal && timeout) {
+      const controller = new AbortController()
+      const onAbort = () => controller.abort(signal.reason)
+      if (signal.aborted) {
+        onAbort()
+      } else {
+        signal.addEventListener('abort', onAbort, { once: true })
+        cleanupAbort = () => signal.removeEventListener('abort', onAbort)
+        timeoutId = setTimeout(() => {
+          const error = new Error('视频上传超时，请检查网络后重试')
+          error.name = 'TimeoutError'
+          controller.abort(error)
+        }, timeout)
+      }
+      uploadSignal = controller.signal
+    }
+
+    return request
+      .post<UploadResponse>('/files/upload', {
+        data: formData,
+        signal: uploadSignal,
+        ...(timeout !== undefined ? { timeout } : {}),
+        ...(import.meta.env.DEV
+          ? {
+              onResponse: ({ response, options }) => {
+                const headers = new Headers(options.headers)
+                console.debug('[files/upload]', {
+                  method: 'POST',
+                  url: '/files/upload',
+                  statusCode: response.status,
+                  headers: {
+                    'content-type':
+                      headers.get('content-type') ?? 'multipart/form-data',
+                  },
+                  params: {
+                    type,
+                    name: file.name,
+                    size: file.size,
+                    mime: file.type,
+                  },
+                  response: {
+                    name: response._data?.name,
+                    uploaded: response.ok,
+                  },
+                })
+              },
+            }
+          : {}),
+        params: type ? { type } : undefined,
+      })
+      .finally(() => {
+        if (timeoutId !== undefined) clearTimeout(timeoutId)
+        cleanupAbort?.()
+      })
   },
 
   // 更新已有文件（覆盖内容，保持文件名不变）

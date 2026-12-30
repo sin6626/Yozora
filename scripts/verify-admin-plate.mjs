@@ -160,14 +160,76 @@ assert.equal(uploads.pending.value, 0)
 await assert.rejects(uploads.uploadImage({ name: 'local' }), /地址无效/, 'data: 地址不写进正文')
 assert.equal((await uploads.uploadLivePhoto({ file: { name: 'c.jpg' }, kind: 'cover' })).naturalWidth, 3)
 assert.equal((await uploads.uploadLivePhoto({ file: { name: 'c.mp4' }, kind: 'video' })).url, 'https://img.example/c.mp4')
-assert.equal((await uploads.uploadVideo({ name: 'clip.mp4' })).url, 'https://img.example/clip.mp4')
+assert.equal((await uploads.uploadVideo({ name: 'clip.mp4', size: 19 * 1024 * 1024 })).url, 'https://img.example/clip.mp4')
+assert.equal((await uploads.uploadVideo({ name: 'exact-80m.mp4', size: 80 * 1024 * 1024 })).url, 'https://img.example/exact-80m.mp4')
+await assert.rejects(
+  uploads.uploadVideo({ name: 'oversized.mp4', size: 80 * 1024 * 1024 + 1 }),
+  /80MB/,
+  '超过 80MB 的视频在前端直接拒绝，不发起上传请求',
+)
+assert.equal(uploads.pending.value, 0, '前端早退的超大视频不增加 pending 计数')
 assert.equal((await uploads.uploadAudio({ name: 'voice.mp3' })).url, 'https://img.example/voice.mp3')
-await assert.rejects(uploads.uploadVideo({ name: 'blob.mp4' }), /地址无效/, 'blob: 视频地址不写进正文')
+await assert.rejects(uploads.uploadVideo({ name: 'blob.mp4', size: 1024 }), /地址无效/, 'blob: 视频地址不写进正文')
 assert.deepEqual(await uploads.resolveLinkCard('https://example.com'), {
   title: 'Meta for https://example.com',
   description: 'desc',
   themeColor: '#336699',
 })
+
+// filesApi.upload 支持 video 类型并放宽视频上传超时（300s），同时透传外部取消信号
+{
+  const postCalls = []
+  const fakeRequest = {
+    post: async (url, options) => {
+      postCalls.push({ url, options })
+      if (options.signal?.aborted) throw options.signal.reason
+      return { url: 'https://cdn.example/media/video/demo.mp4', name: 'demo.mp4' }
+    },
+    get: async () => [],
+    put: async () => ({}),
+    patch: async () => undefined,
+    delete: async () => undefined,
+  }
+  const filesSource = readFileSync(new URL('src/api/files.ts', admin), 'utf8').replaceAll(
+    'import.meta.env.DEV',
+    'false',
+  )
+  const filesCode = ts.transpileModule(filesSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  const filesMod = { exports: {} }
+  vm.runInNewContext(filesCode, {
+    module: filesMod,
+    exports: filesMod.exports,
+    require: (id) => (id === '~/utils/request' ? { request: fakeRequest } : require(id)),
+    FormData,
+    Headers,
+    AbortController,
+    AbortSignal,
+    DOMException,
+    setTimeout,
+    clearTimeout,
+  })
+  const { filesApi: realFilesApi, VIDEO_UPLOAD_TIMEOUT_MS } = filesMod.exports
+  assert.equal(VIDEO_UPLOAD_TIMEOUT_MS, 300_000, '视频上传超时常量为 5 分钟')
+  const dummyBlob = new Blob(['video'], { type: 'video/mp4' })
+  await realFilesApi.upload(dummyBlob, 'video')
+  assert.equal(postCalls[0].url, '/files/upload')
+  assert.deepEqual({ ...postCalls[0].options.params }, { type: 'video' })
+  assert.equal(postCalls[0].options.timeout, 300_000, 'video 上传显式放宽 timeout 到 300_000ms')
+
+  await realFilesApi.upload(dummyBlob, 'image')
+  assert.deepEqual({ ...postCalls[1].options.params }, { type: 'image' })
+  assert.equal(postCalls[1].options.timeout, undefined, '非 video 上传沿用默认超时')
+
+  const extAbort = new AbortController()
+  extAbort.abort(new DOMException('cancelled', 'AbortError'))
+  await assert.rejects(
+    realFilesApi.upload(dummyBlob, 'video', extAbort.signal),
+    /cancelled/,
+    'video 上传在带 300s 超时保护时仍立即响应外部 AbortSignal',
+  )
+}
 
 // helperApi.linkMeta 正确透传并规范化 themeColor，丢弃非法色值
 {
@@ -194,7 +256,7 @@ assert.deepEqual(await uploads.resolveLinkCard('https://example.com'), {
     title: 'Unsafe Color',
   })
 }
-assert.deepEqual(uploaded, ['image', 'image', 'image', 'file', 'file', 'file', 'file'], '封面传图床、短片/视频/音频传附件')
+assert.deepEqual(uploaded, ['image', 'image', 'image', 'file', 'video', 'video', 'file', 'video'], '封面传图床、视频走 video、实况短片/音频传附件')
 // 上传没完成时不许发布（那张图还没插进正文）；换文档、卸载时取消，取消的结果不插进正文
 {
   let release

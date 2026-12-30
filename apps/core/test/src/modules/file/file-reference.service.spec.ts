@@ -1,3 +1,4 @@
+import { createEnvelope } from '@suzuri/editor/schema'
 import { getModelForClass } from '@typegoose/typegoose'
 import mongoose from 'mongoose'
 import {
@@ -17,6 +18,7 @@ import {
   FileReferenceType,
 } from '~/modules/file/file-reference.model'
 import { FileReferenceService } from '~/modules/file/file-reference.service'
+import { ContentFormat } from '~/shared/types/content-format.type'
 import { S3Uploader } from '~/utils/s3.util'
 
 describe('FileReferenceService', () => {
@@ -195,5 +197,64 @@ describe('FileReferenceService', () => {
     await service.removeReferencesForDocument('post', Post)
     expect((await service.cleanupOrphanFiles(-1)).deletedCount).toBe(1)
     expect(S3Uploader.prototype.deleteObject).toHaveBeenCalledOnce()
+  })
+
+  it('tracks and protects Plate video node URLs from orphan cleanup and recovers missing owners', async () => {
+    const videoUrl = 'https://cdn.example/media/video/year-end.mp4'
+    const objectKey = 'media/video/year-end.mp4'
+    const plateDoc = {
+      contentFormat: ContentFormat.Plate,
+      text: '[Video](https://cdn.example/media/video/year-end.mp4)',
+      content: JSON.stringify(
+        createEnvelope({
+          children: [
+            {
+              type: 'video',
+              url: videoUrl,
+              children: [{ text: '' }],
+            },
+          ],
+        }),
+      ),
+    }
+
+    const file = await service.createPendingReference(
+      videoUrl,
+      'year-end.mp4',
+      objectKey,
+    )
+    expect(file.status).toBe(FileReferenceStatus.Pending)
+
+    // 1) Active Plate post protects the R2 video from orphan cleanup
+    await service.activateReferences(plateDoc, 'post-video', Post)
+    expect((await model.findById(file.id))?.status).toBe(
+      FileReferenceStatus.Active,
+    )
+    expect((await service.cleanupOrphanFiles(-1)).deletedCount).toBe(0)
+    expect(S3Uploader.prototype.deleteObject).not.toHaveBeenCalled()
+
+    // 2) Even if a video reference is still Pending, recoverLiveOwners finds it in stored Plate posts
+    await service.removeReferencesForDocument('post-video', Post)
+    expect((await model.findById(file.id))?.status).toBe(
+      FileReferenceStatus.Pending,
+    )
+    const db = mongoose.connection
+    const inserted = await db.collection('posts').insertOne(plateDoc)
+    try {
+      expect(
+        (await service.batchDeleteOrphans({ ids: [file.id] })).deletedCount,
+      ).toBe(0)
+      expect(S3Uploader.prototype.deleteObject).not.toHaveBeenCalled()
+      expect(
+        await service.getReferencesForDocument(String(inserted.insertedId), Post),
+      ).toHaveLength(1)
+    } finally {
+      await db.collection('posts').deleteOne({ _id: inserted.insertedId })
+    }
+
+    // 3) Once all owners release it and no document references it, orphan cleanup deletes the R2 object
+    await service.removeReferencesForDocument(String(inserted.insertedId), Post)
+    expect((await service.cleanupOrphanFiles(-1)).deletedCount).toBe(1)
+    expect(S3Uploader.prototype.deleteObject).toHaveBeenCalledWith(objectKey)
   })
 })

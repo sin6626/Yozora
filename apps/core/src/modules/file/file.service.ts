@@ -139,6 +139,19 @@ export class FileService {
     }
   }
 
+  async discardFile(type: FileType, name: string) {
+    const filePath = this.resolveFilePath(type, name)
+    try {
+      await unlink(filePath)
+    } catch (error) {
+      if (error?.code !== 'ENOENT') {
+        this.logger.warn(
+          `清理截断文件失败 (${type}/${name}): ${error?.message ?? error}`,
+        )
+      }
+    }
+  }
+
   async getDir(type: FileType) {
     const dirPath = this.resolveFilePath(type, '')
     await mkdir(dirPath, { recursive: true })
