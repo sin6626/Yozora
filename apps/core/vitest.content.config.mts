@@ -19,6 +19,8 @@ export default defineConfig({
       'test/src/modules/post/post.service.spec.ts',
       'test/src/modules/file/file.controller.spec.ts',
       'test/src/modules/file/file-reference.service.spec.ts',
+      'test/src/modules/batch1-visibility.spec.ts',
+      'test/src/modules/batch1-draft-contracts.spec.ts',
       'test/src/modules/ai/translation-consistency.service.spec.ts',
       'test/src/modules/ai/ai-translation.service.spec.ts',
       'test/src/processors/helper/helper.translation.service.spec.ts',

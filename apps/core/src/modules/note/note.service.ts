@@ -297,9 +297,9 @@ export class NoteService {
 
     // 是否存在上一条记录 (旧记录)
     // 统一：next 为较老的记录  prev 为较新的记录
-    // FIXME may cause bug
     const next = await this.noteModel
       .findOne({
+        ...condition,
         created: {
           $lt: latest.created,
         },
@@ -329,10 +329,22 @@ export class NoteService {
     return Object.is(password, doc.password)
   }
 
-  public async create(document: NoteModel & { draftId?: string }) {
+  private assertValidPasswordInput(password: unknown) {
+    if (typeof password === 'string' && password.trim().length === 0) {
+      throw new BizException(
+        ErrorCodeEnum.InvalidParameter,
+        '密码不能为空或纯空白；如需关闭密码保护，请明确传入 null',
+      )
+    }
+  }
+
+  public async create(
+    document: NoteModel & { draftId?: string; draftVersion?: number },
+  ) {
+    this.assertValidPasswordInput(document.password)
     this.contentProjectionService.populateText(document)
 
-    const { draftId } = document
+    const { draftId, draftVersion } = document
     const normalizedSlug = this.normalizeSlug(document.slug)
 
     await this.ensureSlugAvailable(normalizedSlug)
@@ -348,10 +360,22 @@ export class NoteService {
 
     const note = await this.noteModel.create(document)
 
-    // 处理草稿：标记为已发布，并关联到新创建的日记
+    // 处理草稿：仅在草稿类型与预期版本匹配时原子标记为已发布
+    let draftPublishConflict = false
     if (draftId) {
-      await this.draftService.linkToPublished(draftId, note.id)
-      await this.draftService.markAsPublished(draftId)
+      await this.draftService.linkToPublished(
+        draftId,
+        note.id,
+        DraftRefType.Note,
+      )
+      const marked = await this.draftService.markAsPublished(draftId, {
+        refType: DraftRefType.Note,
+        refId: note.id,
+        expectedVersion: draftVersion,
+      })
+      if (marked && marked.matched === false) {
+        draftPublishConflict = true
+      }
     }
 
     scheduleManager.schedule(async () => {
@@ -389,13 +413,21 @@ export class NoteService {
       ])
     })
 
+    if (draftPublishConflict) {
+      const plain =
+        typeof (note as any).toObject === 'function'
+          ? (note as any).toObject()
+          : { ...(note as any) }
+      return { ...plain, draftPublishConflict: true }
+    }
     return note
   }
 
   public async updateById(
     id: string,
-    data: Partial<NoteModel> & { draftId?: string },
+    data: Partial<NoteModel> & { draftId?: string; draftVersion?: number },
   ) {
+    this.assertValidPasswordInput(data.password)
     const oldDoc = await this.noteModel.findById(id).lean()
 
     if (!oldDoc) {
@@ -403,7 +435,7 @@ export class NoteService {
     }
     this.contentProjectionService.populateText(data, oldDoc)
 
-    const { draftId } = data
+    const { draftId, draftVersion } = data
     const hasSlugInput = Object.prototype.hasOwnProperty.call(data, 'slug')
     const normalizedSlug = hasSlugInput
       ? this.normalizeSlug(data.slug ?? undefined)
@@ -463,6 +495,9 @@ export class NoteService {
           }
         : {},
     )
+    if (data.password === undefined) {
+      delete (updatedData as Record<string, unknown>).password
+    }
 
     const updated = await this.noteModel
       .findOneAndUpdate(
@@ -490,9 +525,16 @@ export class NoteService {
       id,
     )
 
-    // 处理草稿：标记为已发布
+    // 处理草稿：仅在草稿类型与预期版本匹配时原子标记为已发布
+    let draftPublishConflict = false
     if (draftId) {
-      await this.draftService.markAsPublished(draftId)
+      const marked = await this.draftService.markAsPublished(draftId, {
+        refType: DraftRefType.Note,
+        expectedVersion: draftVersion,
+      })
+      if (marked && marked.matched === false) {
+        draftPublishConflict = true
+      }
     }
 
     scheduleManager.schedule(async () => {
@@ -535,7 +577,9 @@ export class NoteService {
       { scope: EventScope.TO_SYSTEM_VISITOR },
     )
 
-    return updated
+    return draftPublishConflict
+      ? { ...updated, draftPublishConflict: true }
+      : updated
   }
 
   async deleteById(id: string) {

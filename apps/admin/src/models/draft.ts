@@ -12,6 +12,10 @@ export interface DraftHistoryModel {
   text: string
   contentFormat?: 'markdown' | 'lexical' | 'plate'
   content?: string
+  images?: Image[]
+  meta?: Record<string, any> | null
+  hasMeta?: boolean
+  hasImages?: boolean
   typeSpecificData?: Record<string, any>
   savedAt: string
 }
@@ -25,7 +29,9 @@ export interface DraftModel {
   contentFormat?: 'markdown' | 'lexical' | 'plate'
   content?: string
   images?: Image[]
-  meta?: Record<string, any>
+  meta?: Record<string, any> | null
+  hasMeta?: boolean
+  hasImages?: boolean
   typeSpecificData?: Record<string, any>
   version: number
   updated: string
@@ -61,11 +67,15 @@ export interface PostSpecificData {
   pinOrder?: number
   relatedId?: string[]
   isPublished?: boolean
+  allowComment?: boolean
+  created?: string | null
 }
 
 export interface NoteSpecificData {
+  slug?: string
   mood?: string
   weather?: string
+  passwordEnabled?: boolean
   password?: string | null
   publicAt?: string | null
   bookmark?: boolean
@@ -76,12 +86,15 @@ export interface NoteSpecificData {
   } | null
   topicId?: string | null
   isPublished?: boolean
+  allowComment?: boolean
+  created?: string | null
 }
 
 export interface PageSpecificData {
   slug?: string
   subtitle?: string | null
   order?: number
+  allowComment?: boolean
 }
 
 export type TypeSpecificData =

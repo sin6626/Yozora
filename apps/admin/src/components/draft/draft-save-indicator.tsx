@@ -1,4 +1,4 @@
-import { CloudIcon, LoaderIcon } from 'lucide-vue-next'
+import { AlertCircleIcon, CloudIcon, LoaderIcon } from 'lucide-vue-next'
 import { computed, defineComponent, onUnmounted, ref, watch } from 'vue'
 import type { ComputedRef, PropType } from 'vue'
 
@@ -50,6 +50,14 @@ export const DraftSaveIndicator = defineComponent({
       type: Object as PropType<ComputedRef<Date | null>>,
       required: true,
     },
+    saveError: {
+      type: Object as PropType<ComputedRef<string | null>>,
+      required: false,
+    },
+    onRetry: {
+      type: Function as PropType<() => void>,
+      required: false,
+    },
   },
   setup(props) {
     const relativeTimeText = ref('')
@@ -93,6 +101,7 @@ export const DraftSaveIndicator = defineComponent({
     const showIndicator = computed(() => {
       return (
         props.isSaving.value ||
+        Boolean(props.saveError?.value) ||
         props.hasUnsavedChanges.value ||
         props.lastSavedTime.value
       )
@@ -104,6 +113,7 @@ export const DraftSaveIndicator = defineComponent({
       }
 
       const isSaving = props.isSaving.value
+      const saveError = props.saveError?.value
 
       return (
         <div class="flex items-center gap-1.5 whitespace-nowrap text-sm text-neutral-500 dark:text-neutral-400">
@@ -112,6 +122,16 @@ export const DraftSaveIndicator = defineComponent({
               <LoaderIcon size={14} class="animate-spin" />
               <span>保存中...</span>
             </>
+          ) : saveError ? (
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 text-red-500 underline-offset-2 hover:underline"
+              title={saveError}
+              onClick={() => props.onRetry?.()}
+            >
+              <AlertCircleIcon size={14} />
+              <span>保存失败 · 点击重试</span>
+            </button>
           ) : props.hasUnsavedChanges.value ? (
             <span>有未保存的修改</span>
           ) : (

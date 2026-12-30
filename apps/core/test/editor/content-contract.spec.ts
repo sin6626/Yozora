@@ -473,9 +473,10 @@ describe('persisted draft history', () => {
           contentFormat: ContentFormat.Plate,
           content: restoredContent,
           text: projectPlateContent(restoredContent).text,
-          typeSpecificData: entry.typeSpecificData,
+          typeSpecificData: { mood: 'restored' },
           version: 4,
         })
+        expect(stored.typeSpecificData).toBe(entry.typeSpecificData)
         expect(restored.history[0]).toMatchObject({
           version: 3,
           title: 'Current Markdown',

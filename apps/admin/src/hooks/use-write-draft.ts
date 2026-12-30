@@ -48,6 +48,12 @@ export function useWriteDraft<T>(data: T, options: UseWriteDraftOptions<T>) {
   )
 
   const draftInitialized = ref(false)
+  const draftLoadFailed = ref(false)
+  const draftLoadError = ref<string | null>(null)
+  const pendingRetryDraftId = ref<string | undefined>(undefined)
+  const isSelectingListDraft = ref(false)
+  /** 仅在切换/载入不同文档或显式重置新建时递增，新建首次发布回填 data.id 绝不递增（防止 WriteEditor 卸载重建） */
+  const editorKey = ref(0)
 
   // Modal states for draft recovery (scene 2)
   const showRecoveryModal = ref(false)
@@ -96,7 +102,9 @@ export function useWriteDraft<T>(data: T, options: UseWriteDraftOptions<T>) {
         serverDraft.startAutoSave()
         return
       }
+      serverDraft.syncFromDraft?.(versionData)
       applyDraft(versionData, data, true)
+      editorKey.value += 1
       serverDraft.syncMemory()
       serverDraft.startAutoSave()
     }
@@ -109,24 +117,70 @@ export function useWriteDraft<T>(data: T, options: UseWriteDraftOptions<T>) {
     serverDraft.startAutoSave()
   }
 
-  // Handler for list modal
-  const handleListModalSelect = async (draftId: string) => {
-    const draft = await serverDraft.loadDraftById(draftId)
+  const loadSelectedDraft = async (targetDraftId: string): Promise<boolean> => {
+    serverDraft.stopAutoSave?.()
+    draftLoadFailed.value = false
+    draftLoadError.value = null
+    const draft = await serverDraft.loadDraftById(targetDraftId)
     if (draft) {
+      pendingRetryDraftId.value = undefined
       applyDraft(draft, data, false)
+      editorKey.value += 1
       serverDraft.syncMemory()
       serverDraft.startAutoSave()
+      router.replace({ query: { draftId: targetDraftId } })
+      return true
     }
-    router.replace({ query: { draftId } })
+    pendingRetryDraftId.value = targetDraftId
+    draftLoadFailed.value = true
+    draftLoadError.value =
+      serverDraft.loadError?.value || '草稿加载失败，请重试或改为新建空白草稿'
+    return false
+  }
+
+  // Handler for list modal
+  const handleListModalSelect = async (draftId: string): Promise<boolean> => {
+    if (isSelectingListDraft.value) return false
+    isSelectingListDraft.value = true
+    try {
+      const ok = await loadSelectedDraft(draftId)
+      showListModal.value = false
+      return ok
+    } finally {
+      isSelectingListDraft.value = false
+    }
   }
 
   const handleListModalCreate = () => {
+    if (isSelectingListDraft.value) return
+    showListModal.value = false
+    pendingRetryDraftId.value = undefined
+    draftLoadFailed.value = false
+    draftLoadError.value = null
+    serverDraft.clearDraftTarget?.()
+    editorKey.value += 1
     serverDraft.startAutoSave()
   }
 
   const handleListModalClose = () => {
+    if (isSelectingListDraft.value) return
     showListModal.value = false
     serverDraft.startAutoSave()
+  }
+
+  const startFreshDraft = () => {
+    pendingRetryDraftId.value = undefined
+    draftLoadFailed.value = false
+    draftLoadError.value = null
+    serverDraft.clearDraftTarget?.()
+    if (draftIdFromRoute.value) {
+      const nextQuery = { ...route.query }
+      delete nextQuery.draftId
+      router.replace({ query: nextQuery })
+    }
+    editorKey.value += 1
+    serverDraft.startAutoSave()
+    draftInitialized.value = true
   }
 
   /**
@@ -139,20 +193,16 @@ export function useWriteDraft<T>(data: T, options: UseWriteDraftOptions<T>) {
 
     // 场景1：通过 draftId 加载草稿
     if ($draftId) {
-      const draft = await serverDraft.loadDraftById($draftId)
-      if (draft) {
-        applyDraft(draft, data, false)
-        serverDraft.syncMemory()
-        serverDraft.startAutoSave()
-        draftInitialized.value = true
-        return
-      }
+      await loadSelectedDraft($draftId)
+      draftInitialized.value = true
+      return
     }
 
     // 场景2：编辑已发布内容
     if ($id && typeof $id === 'string') {
       onBeforeLoadPublished?.()
       await loadPublished($id)
+      editorKey.value += 1
 
       // Get current published content for comparison
       const currentData = getData()
@@ -193,6 +243,16 @@ export function useWriteDraft<T>(data: T, options: UseWriteDraftOptions<T>) {
     draftInitialized.value = true
   }
 
+  const retryLoadDraft = async () => {
+    const targetDraftId = pendingRetryDraftId.value || draftIdFromRoute.value
+    if (targetDraftId) {
+      await loadSelectedDraft(targetDraftId)
+      draftInitialized.value = true
+      return
+    }
+    await initialize()
+  }
+
   return {
     /** 路由中的 id 参数 */
     id,
@@ -200,6 +260,8 @@ export function useWriteDraft<T>(data: T, options: UseWriteDraftOptions<T>) {
     draftIdFromRoute,
     /** 草稿是否已初始化 */
     draftInitialized,
+    /** 编辑器实例会话 key（与新建发布回填的 data.id 解耦） */
+    editorKey,
     /** 服务端草稿 hook 实例 */
     serverDraft,
     /** 是否为编辑模式 */
@@ -208,6 +270,14 @@ export function useWriteDraft<T>(data: T, options: UseWriteDraftOptions<T>) {
     actualRefId,
     /** 初始化函数（在 onMounted 中调用） */
     initialize,
+
+    // 场景1 & 列表选草稿：加载失败时的重试与显式新建控制
+    draftLoadState: {
+      failed: draftLoadFailed,
+      error: draftLoadError,
+      retry: retryLoadDraft,
+      startFresh: startFreshDraft,
+    },
 
     // Draft Recovery Modal (场景2) props
     recoveryModal: {

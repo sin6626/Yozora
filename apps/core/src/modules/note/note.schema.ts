@@ -8,7 +8,6 @@ import {
   zMongoId,
   zNonEmptyString,
   zPrefer,
-  zTransformEmptyNull,
 } from '~/common/zod'
 import { PagerSchema } from '~/shared/dto/pager.dto'
 import { WriteBaseSchema } from '~/shared/schema'
@@ -39,7 +38,13 @@ export const NoteSchema = WriteBaseSchema.extend({
     return trimmed.length === 0 ? undefined : trimmed
   }, z.string().optional()),
   isPublished: z.boolean().default(true).optional(),
-  password: zTransformEmptyNull(z.string()).optional(),
+  password: z
+    .string()
+    .refine((val) => val.trim().length > 0, {
+      message: '密码不能为空或纯空白；如需关闭密码保护，请明确传入 null',
+    })
+    .nullable()
+    .optional(),
   publicAt: z
     .preprocess(
       (val) => (val ? new Date(val as string | number | Date) : null),
@@ -55,6 +60,8 @@ export const NoteSchema = WriteBaseSchema.extend({
   images: z.array(ImageSchema).optional().default([]),
   /** 关联的草稿 ID，发布时标记该草稿为已发布 */
   draftId: zMongoId.optional(),
+  /** 发布时提交快照对应的草稿版本号，仅版本匹配时才原子标记已发布 */
+  draftVersion: z.number().int().min(1).optional(),
 })
 
 export class NoteDto extends createZodDto(NoteSchema) {}

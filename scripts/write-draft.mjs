@@ -19,9 +19,10 @@ import {
 } from "./lib/markdown-to-plate.mjs";
 
 const root = resolve(import.meta.dirname, "..");
-const configPath = join(root, ".local/publish.json");
-const cachePath = join(root, ".local/publish/uploads.json");
-const versionsPath = join(root, ".local/publish/draft-versions.json");
+const configPath = process.env.YOZORA_DRAFT_CONFIG_PATH || join(root, ".local/publish.json");
+const stateDir = process.env.YOZORA_DRAFT_STATE_DIR || join(root, ".local/publish");
+const cachePath = join(stateDir, "uploads.json");
+const versionsPath = join(stateDir, "draft-versions.json");
 
 const args = process.argv.slice(2);
 const file = args.find((arg) => !arg.startsWith("--"));
@@ -35,8 +36,9 @@ function fail(message) {
   process.exit(1);
 }
 
-// 文件 = YAML 元数据 + Markdown 正文
+// 文件 = YAML 元数据 + Markdown 正文（启动时记录哈希，回写前校验防止覆盖运行期间新增正文）
 const source = readFileSync(file, "utf8");
+const sourceHash = createHash("sha256").update(source).digest("hex");
 const match = source.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
 if (!match) fail("文件开头要有 --- 包起来的元数据");
 const front = yaml.load(match[1]) ?? {};
@@ -87,9 +89,19 @@ if (!dryRun && !server?.token) fail(`没有 ${target} 的配置，先按 docs/wr
 if (target === "prod") console.error(`! 目标是线上：${server?.api}`);
 
 async function request(path, init = {}) {
-  const res = await fetch(coreUrl(server.api, path), { ...init, headers: { "x-api-key": server.token, ...init.headers } });
+  let res;
+  try {
+    res = await fetch(coreUrl(server.api, path), { ...init, headers: { "x-api-key": server.token, ...init.headers } });
+  } catch (error) {
+    return {
+      ok: false,
+      status: 0,
+      networkError: true,
+      data: { message: error instanceof Error ? error.message : String(error) },
+    };
+  }
   const data = await res.json().catch(() => null);
-  return { ok: res.ok, status: res.status, data };
+  return { ok: res.ok, status: res.status, networkError: false, data };
 }
 
 // 分类、话题按名字或 slug 换成 ID；找不到时列出可选项
@@ -212,20 +224,41 @@ const draft = {
   typeSpecificData: await kind.specific(),
 };
 
-// 文件里记着各目标的草稿 ID：有就更新同一份草稿（后台保留历史版本），草稿被删了就新建。
-// 后台编辑器开着时每 10 秒会把它手里的内容存回去，和脚本互相覆盖；所以记住脚本上次写入后的版本号，
-// 写之前草稿版本对不上（期间有人在后台改过）就停下，确认要覆盖时加 --force
+// 文件里记着各目标的草稿 ID：有就更新同一份草稿（后台保留历史版本），仅明确 404 时才新建。
+// 预读遇非 404 错误一律立即中止；更新时向 Core 传递 expectedVersion 做原子 CAS 校验，防止并发覆盖。
 const drafts = { ...front.drafts };
 const versions = existsSync(versionsPath) ? JSON.parse(readFileSync(versionsPath, "utf8")) : {};
 let saved;
 if (drafts[target]) {
   const versionKey = `${target}:${drafts[target]}`;
   const current = await request(`/drafts/${drafts[target]}`);
-  if (current.ok && versions[versionKey] && current.data.version !== versions[versionKey] && !force) {
-    fail(`后台在脚本上次写入后改过这份草稿（v${versions[versionKey]} → v${current.data.version}），可能编辑器正开着。先关掉编辑器再写；确认要用文件内容覆盖，加 --force`);
+  if (current.status === 404) {
+    saved = null;
+    console.error("! 原草稿已不存在，新建一份");
+  } else if (!current.ok) {
+    const detail = current.networkError
+      ? `网络错误：${current.data?.message ?? "无法连接服务"}`
+      : `HTTP ${current.status}：${current.data?.message ?? "读取远端草稿失败"}`;
+    fail(`预读远端草稿失败（${detail}），为防止覆盖远端版本已中止写入`);
+  } else {
+    const remoteVersion = current.data?.version;
+    const localVersion = versions[versionKey];
+    if (localVersion && remoteVersion !== localVersion && !force) {
+      fail(`后台在脚本上次写入后改过这份草稿（v${localVersion} → v${remoteVersion}），可能编辑器正开着。先关掉编辑器再写；确认要用文件内容覆盖，加 --force`);
+    }
+    const expectedVersion =
+      !force && typeof remoteVersion === "number" ? remoteVersion : undefined;
+    const putPayload =
+      expectedVersion !== undefined ? { ...draft, expectedVersion } : draft;
+    saved = await request(`/drafts/${drafts[target]}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(putPayload),
+    });
+    if (saved.status === 409) {
+      fail(`远端草稿在写入期间被修改（409 版本冲突）：${saved.data?.message ?? "版本不匹配"}。请先核对后台版本；确认要用文件内容覆盖，加 --force`);
+    }
   }
-  saved = current.status === 404 ? null : await request(`/drafts/${drafts[target]}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(draft) });
-  if (!saved) console.error("! 原草稿已不存在，新建一份");
 }
 saved ??= await request("/drafts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(draft) });
 if (!saved.ok) fail(`写草稿失败（${saved.status}）：${saved.data?.message ?? JSON.stringify(saved.data)}`);
@@ -234,7 +267,15 @@ const id = saved.data.id ?? saved.data._id;
 drafts[target] = id;
 mkdirSync(dirname(versionsPath), { recursive: true });
 writeFileSync(versionsPath, JSON.stringify({ ...versions, [`${target}:${id}`]: saved.data.version }, null, 2));
-writeFileSync(file, `---\n${yaml.dump({ ...front, drafts }, { lineWidth: -1 })}---\n${body}`);
+
+const latestSource = readFileSync(file, "utf8");
+const latestHash = createHash("sha256").update(latestSource).digest("hex");
+if (latestHash !== sourceHash) {
+  console.error(`! 检测到源文件在脚本运行期间已被修改，已保留本地文件未覆盖！`);
+  console.error(`  远端草稿 ID：${id}（如需关联请在文件头部手动将 drafts.${target} 更新为 ${id}）`);
+} else {
+  writeFileSync(file, `---\n${yaml.dump({ ...front, drafts }, { lineWidth: -1 })}---\n${body}`);
+}
 // 草稿写成功后图片才算被引用（孤儿清理不会删），这时才记进上传缓存
 if (Object.keys(fresh).length) {
   mkdirSync(dirname(cachePath), { recursive: true });

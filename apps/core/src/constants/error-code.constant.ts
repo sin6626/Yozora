@@ -51,6 +51,7 @@ export enum ErrorCodeEnum {
   SnippetChanged = 12006,
   I18nGenerating = 12007,
   I18nEntryManual = 12008,
+  DraftVersionConflict = 12009,
 
   // biz - disabled/not enabled (400/403)
   LinkDisabled = 13000,
@@ -205,6 +206,7 @@ export const ErrorCode = Object.freeze<Record<ErrorCodeEnum, [string, number]>>(
     [ErrorCodeEnum.SnippetChanged]: ['配置片段已在别处被修改，请重新读取后再保存', 409],
     [ErrorCodeEnum.I18nGenerating]: ['i18n 翻译正在生成，请等这一次结束', 409],
     [ErrorCodeEnum.I18nEntryManual]: ['这条译文已经手改过，没有覆盖', 409],
+    [ErrorCodeEnum.DraftVersionConflict]: ['草稿版本已更新，请重新加载后再保存', 409],
 
     // disabled/not enabled (400/403)
     [ErrorCodeEnum.LinkDisabled]: ['您的友链已被禁用，请联系管理员', 400],

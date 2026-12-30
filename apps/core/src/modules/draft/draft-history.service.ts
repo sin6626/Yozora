@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common'
+import type { ImageModel } from '~/shared/model/image.model'
 import {
   ContentFormat,
   isRichContentFormat,
@@ -14,7 +15,50 @@ export interface DraftStateSnapshot {
   contentFormat: ContentFormat
   content?: string
   typeSpecificData?: string
+  meta?: string | null
+  images?: ImageModel[]
   savedAt: Date
+}
+
+function stableJson(value: unknown): string {
+  if (value === undefined) return 'undefined'
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableJson(item)).join(',')}]`
+  }
+  const keys = Object.keys(value as Record<string, unknown>).sort()
+  return `{${keys
+    .map(
+      (k) =>
+        `${JSON.stringify(k)}:${stableJson((value as Record<string, unknown>)[k])}`,
+    )
+    .join(',')}}`
+}
+
+function normalizeMetaForCompare(meta: unknown): string {
+  if (meta === undefined || meta === null) return 'null'
+  if (typeof meta === 'string') {
+    try {
+      return stableJson(JSON.parse(meta))
+    } catch {
+      return JSON.stringify(meta)
+    }
+  }
+  return stableJson(meta)
+}
+
+function normalizeImagesForCompare(images: unknown): string {
+  if (!Array.isArray(images) || images.length === 0) return '[]'
+  return stableJson(
+    images.map((img: any) => ({
+      src: img?.src ?? '',
+      alt: img?.alt ?? undefined,
+      width: img?.width ?? undefined,
+      height: img?.height ?? undefined,
+      accent: img?.accent ?? undefined,
+      type: img?.type ?? undefined,
+    })),
+  )
 }
 
 export interface HistoryPushResult {
@@ -47,6 +91,8 @@ export class DraftHistoryService {
       existingHistory,
       snapshot.contentFormat,
       snapshot.content,
+      snapshot.meta,
+      snapshot.images,
     )
 
     const history = [entry, ...existingHistory]
@@ -67,6 +113,8 @@ export class DraftHistoryService {
       content?: string
       contentFormat?: ContentFormat
       typeSpecificData?: string
+      meta?: unknown
+      images?: unknown
     },
     incoming: {
       title?: string
@@ -74,6 +122,8 @@ export class DraftHistoryService {
       content?: string
       contentFormat?: ContentFormat
       typeSpecificData?: Record<string, any>
+      meta?: unknown
+      images?: unknown
     },
   ): boolean {
     if (
@@ -90,6 +140,22 @@ export class DraftHistoryService {
     if (
       incoming.typeSpecificData !== undefined &&
       JSON.stringify(incoming.typeSpecificData) !== current.typeSpecificData
+    ) {
+      return true
+    }
+
+    if (
+      incoming.meta !== undefined &&
+      normalizeMetaForCompare(incoming.meta) !==
+        normalizeMetaForCompare(current.meta)
+    ) {
+      return true
+    }
+
+    if (
+      incoming.images !== undefined &&
+      normalizeImagesForCompare(incoming.images) !==
+        normalizeImagesForCompare(current.images)
     ) {
       return true
     }
@@ -185,6 +251,8 @@ export class DraftHistoryService {
     existingHistory: DraftHistoryModel[],
     contentFormat: ContentFormat = ContentFormat.Markdown,
     content?: string,
+    meta?: string | null,
+    images?: ImageModel[],
   ): DraftHistoryModel {
     const strategy = this.getStrategy(contentFormat)
     const primaryField = this.getPrimaryField(contentFormat)
@@ -197,6 +265,10 @@ export class DraftHistoryService {
       (baseSnapshot?.contentFormat ?? ContentFormat.Markdown) === contentFormat &&
       baseValue !== undefined
     const patchText = canDiff ? strategy.createPatch(baseValue, primaryValue) : undefined
+    const extraFields: Pick<DraftHistoryModel, 'meta' | 'images'> = {
+      ...(meta !== undefined ? { meta } : {}),
+      ...(images !== undefined ? { images } : {}),
+    }
     if (
       patchText === undefined ||
       (patchText === '' && baseValue !== primaryValue) ||
@@ -209,6 +281,7 @@ export class DraftHistoryService {
         contentFormat,
         content: primaryField === 'content' ? primaryValue : content,
         typeSpecificData,
+        ...extraFields,
         savedAt,
         isFullSnapshot: true,
       }
@@ -220,6 +293,7 @@ export class DraftHistoryService {
         title,
         contentFormat,
         typeSpecificData,
+        ...extraFields,
         savedAt,
         isFullSnapshot: false,
         refVersion: baseSnapshot?.version,
@@ -238,6 +312,7 @@ export class DraftHistoryService {
       title,
       contentFormat,
       typeSpecificData,
+      ...extraFields,
       savedAt,
       isFullSnapshot: false,
       baseVersion: baseSnapshot?.version,

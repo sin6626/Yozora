@@ -397,8 +397,9 @@ export const DraftRecoveryModal = defineComponent({
       if (version === props.draft.version) {
         versionData = props.draft
       } else {
+        let previewData: DraftModel
         try {
-          versionData = await draftsApi.getHistoryVersion(
+          previewData = await draftsApi.getHistoryVersion(
             props.draft.id,
             version,
           )
@@ -406,6 +407,32 @@ export const DraftRecoveryModal = defineComponent({
           return
         }
         if (reqSeq !== selectRequestSeq) return
+        if (
+          isLegacyLexicalRecoveryBlocked(props.publishedContent, previewData)
+        ) {
+          selectedVersionContent.value = {
+            title: previewData.title,
+            text: previewData.text,
+            contentFormat: previewData.contentFormat,
+            content: previewData.content,
+          }
+          return
+        }
+        // 调用真实恢复接口落盘，确保刷新或立即关闭后再打开仍是已恢复版本
+        try {
+          const restored = await draftsApi.restoreVersion(
+            props.draft.id,
+            version,
+          )
+          if (reqSeq !== selectRequestSeq) return
+          versionData = {
+            ...restored,
+            hasMeta: previewData.hasMeta,
+            hasImages: previewData.hasImages,
+          }
+        } catch {
+          return
+        }
       }
       if (isLegacyLexicalRecoveryBlocked(props.publishedContent, versionData)) {
         selectedVersionContent.value = {

@@ -37,7 +37,7 @@ import { ConfigsService } from '../configs/configs.service'
 import { LinkState } from '../link/link.model'
 import { LinkService } from '../link/link.service'
 import type { NoteModel } from '../note/note.model'
-import { NoteService } from '../note/note.service'
+import { NoteService, publicNoteCondition } from '../note/note.service'
 import { OwnerService } from '../owner/owner.service'
 import { PageService } from '../page/page.service'
 import type { PostService } from '../post/post.service'
@@ -111,12 +111,7 @@ export class AggregateService {
     const [notes, posts, says, recently] = await Promise.all([
       this.findTop(
         this.noteService.model,
-        !isAuthenticated
-          ? {
-              isPublished: true,
-              password: undefined,
-            }
-          : {},
+        !isAuthenticated ? publicNoteCondition() : {},
         size,
       ).lean({ getters: true }),
 
@@ -173,7 +168,7 @@ export class AggregateService {
     const getNotes = () =>
       this.noteService.model
         .find(
-          { isPublished: true, password: undefined },
+          publicNoteCondition(),
           '_id nid title created modified mood weather bookmark',
         )
         .sort({ created: -1 })

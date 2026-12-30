@@ -19,6 +19,8 @@ export interface CreatePageData {
   meta?: Record<string, unknown>
   /** 关联的草稿 ID，发布时传递以标记草稿为已发布 */
   draftId?: string
+  /** 发布时提交快照对应的草稿版本号 */
+  draftVersion?: number
 }
 
 export interface UpdatePageData extends Partial<CreatePageData> {}

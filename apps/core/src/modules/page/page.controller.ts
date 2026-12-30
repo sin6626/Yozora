@@ -212,9 +212,16 @@ export class PageController {
   @Auth()
   async modify(@Body() body: PageDto, @Param() params: MongoIdDto) {
     const { id } = params
-    await this.pageService.updateById(id, body as unknown as PageModel)
+    const updated = await this.pageService.updateById(
+      id,
+      body as unknown as PageModel,
+    )
 
-    return await this.pageService.model.findById(id).lean()
+    const page = await this.pageService.model.findById(id).lean()
+    if ((updated as any)?.draftPublishConflict && page) {
+      return { ...page, draftPublishConflict: true }
+    }
+    return page
   }
 
   @Patch('/:id')

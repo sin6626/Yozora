@@ -290,7 +290,7 @@ export class ActivityController {
   @Get('/recent')
   async getRecentActivities(@Lang() lang?: string) {
     const [like, comment, recentPublish] = await Promise.all([
-      this.service.getLikeActivities(1, 5),
+      this.service.getRecentPublicLikeActivities(5),
       this.service.getRecentComment(),
       this.service.getRecentPublish(),
     ])

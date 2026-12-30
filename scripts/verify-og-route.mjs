@@ -113,12 +113,12 @@ const ts = require('typescript')
   assert.equal(year0LeapNote?.title, '公元0年闰日手记', '合法闰年过去日期 0000-02-29T00:00:00.000Z 应正常放行')
   assert.equal(cookiesReadCount, 0, '上述所有 getPublicNote 调用均不能读 Cookie')
 
-  // 对照：普通详情页 getNote 仍然支持访客解锁 Cookie，也不改变对定时手记的既有返回行为
+  // 对照：普通详情页 getNote 仍然支持访客解锁 Cookie，但对未到 publicAt 的定时手记同样必须拒绝返回（Batch 1 #32）
   const unlocked = await mod.exports.getNote(13, 'zh')
   assert.equal(unlocked.locked, false)
   assert.equal(unlocked.title, '私密日记标题')
   const detailScheduled = await mod.exports.getNote(14, 'zh')
-  assert.equal(detailScheduled?.title, '未来定时标题', '普通详情页 getNote 行为不受影响')
+  assert.equal(detailScheduled, null, '普通详情页 getNote（含解锁态）同样必须遵守 publicAt 公开时间约束')
 }
 
 // Part 2: 验证 app/api/og/route.tsx 的可见性核验、内容指纹缓存、HEAD/GET 错误 Content-Type

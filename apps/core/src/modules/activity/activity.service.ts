@@ -7,6 +7,7 @@ import { BusinessEvents, EventScope } from '~/constants/business-event.constant'
 import {
   CollectionRefTypes,
   NOTE_COLLECTION_NAME,
+  PAGE_COLLECTION_NAME,
   POST_COLLECTION_NAME,
   MURMUR_COLLECTION_NAME,
   RECENTLY_COLLECTION_NAME,
@@ -529,32 +530,219 @@ export class ActivityService implements OnModuleInit, OnModuleDestroy {
     return this.getDateRangeOfReadings(startAt, endAt, limit)
   }
 
-  async getRecentComment() {
+  private async loadPublicVisibleRefs(typedIds: {
+    post?: string[]
+    note?: string[]
+    page?: string[]
+    recently?: string[]
+  }): Promise<Map<string, any>> {
+    const visibleMap = new Map<string, any>()
+    const toObjectIds = (ids?: string[]) =>
+      Array.from(new Set(ids ?? []))
+        .filter((id) => ObjectId.isValid(id))
+        .map((id) => new ObjectId(id))
+
+    const postIds = toObjectIds(typedIds.post)
+    const noteIds = toObjectIds(typedIds.note)
+    const pageIds = toObjectIds(typedIds.page)
+    const recentlyIds = toObjectIds(typedIds.recently)
+
+    const queries: Promise<void>[] = []
+
+    if (postIds.length) {
+      queries.push(
+        this.databaseService.db
+          .collection(POST_COLLECTION_NAME)
+          .find(
+            { _id: { $in: postIds }, isPublished: true },
+            { projection: { title: 1, slug: 1, categoryId: 1, created: 1, modified: 1 } },
+          )
+          .toArray()
+          .then((docs) => {
+            for (const doc of docs) visibleMap.set(doc._id.toHexString(), doc)
+          }),
+      )
+    }
+
+    if (noteIds.length) {
+      queries.push(
+        this.databaseService.db
+          .collection(NOTE_COLLECTION_NAME)
+          .find(
+            { _id: { $in: noteIds }, ...publicNoteCondition() },
+            { projection: { title: 1, nid: 1, slug: 1, created: 1, modified: 1 } },
+          )
+          .toArray()
+          .then((docs) => {
+            for (const doc of docs) visibleMap.set(doc._id.toHexString(), doc)
+          }),
+      )
+    }
+
+    if (pageIds.length) {
+      queries.push(
+        this.databaseService.db
+          .collection(PAGE_COLLECTION_NAME)
+          .find(
+            { _id: { $in: pageIds } },
+            { projection: { title: 1, slug: 1, subtitle: 1 } },
+          )
+          .toArray()
+          .then((docs) => {
+            for (const doc of docs) visibleMap.set(doc._id.toHexString(), doc)
+          }),
+      )
+    }
+
+    if (recentlyIds.length) {
+      queries.push(
+        this.databaseService.db
+          .collection(RECENTLY_COLLECTION_NAME)
+          .find(
+            { _id: { $in: recentlyIds } },
+            { projection: { content: 1, created: 1 } },
+          )
+          .toArray()
+          .then((docs) => {
+            for (const doc of docs) visibleMap.set(doc._id.toHexString(), doc)
+          }),
+      )
+    }
+
+    await Promise.all(queries)
+    return visibleMap
+  }
+
+  async getRecentPublicLikeActivities(limit = 5) {
+    const batchSize = Math.max(limit * 4, 20)
+    const maxBatches = 6
+    const collected: Array<
+      ActivityModel & {
+        payload: any
+        ref: PostModel | NoteModel
+      }
+    > = []
+
+    for (let batchIndex = 0; batchIndex < maxBatches && collected.length < limit; batchIndex += 1) {
+      const batch = await this.model
+        .find({ type: Activity.Like })
+        .sort({ created: -1 })
+        .skip(batchIndex * batchSize)
+        .limit(batchSize)
+        .lean()
+
+      if (!batch.length) break
+
+      const typedIds: { post: string[]; note: string[] } = { post: [], note: [] }
+      for (const item of batch) {
+        const payload = (item as any).payload as ActivityLikePayload | undefined
+        if (!payload?.id || !payload?.type) continue
+        const kind = payload.type.toLowerCase()
+        if (kind === 'post') typedIds.post.push(payload.id)
+        else if (kind === 'note') typedIds.note.push(payload.id)
+      }
+
+      const visibleRefs = await this.loadPublicVisibleRefs(typedIds)
+      for (const item of batch) {
+        const payload = (item as any).payload as ActivityLikePayload | undefined
+        const refModel = payload?.id ? visibleRefs.get(payload.id) : undefined
+        if (!refModel) continue
+        collected.push({
+          ...(item as any),
+          id: (item as any).id ?? (item as any)._id?.toString?.(),
+          ref: refModel,
+        })
+        if (collected.length >= limit) break
+      }
+
+      if (batch.length < batchSize) break
+    }
+
+    return { data: collected }
+  }
+
+  async getRecentComment(limit = 3) {
     const configs = await this.configsService.get('commentOptions')
     const { commentShouldAudit } = configs
 
-    const docs = await this.commentService.model
-      .find({
-        isWhispers: false,
-        refType: { $ne: CollectionRefTypes.Yuujinchou },
-        state: commentShouldAudit
-          ? CommentState.Read
-          : {
-              $in: [CommentState.Read, CommentState.Unread],
-            },
-      })
-      .populate('ref', 'title nid slug subtitle content categoryId')
-      .lean({ getters: true })
-      .sort({
-        created: -1,
-      })
-      .limit(3)
+    const batchSize = Math.max(limit * 5, 15)
+    const maxBatches = 6
+    const collected: Array<{ doc: any; ref: any }> = []
 
+    for (let batchIndex = 0; batchIndex < maxBatches && collected.length < limit; batchIndex += 1) {
+      const batch = await this.commentService.model
+        .find({
+          isWhispers: false,
+          refType: { $ne: CollectionRefTypes.Yuujinchou },
+          state: commentShouldAudit
+            ? CommentState.Read
+            : {
+                $in: [CommentState.Read, CommentState.Unread],
+              },
+        })
+        .sort({
+          created: -1,
+        })
+        .skip(batchIndex * batchSize)
+        .limit(batchSize)
+        .lean({ getters: true })
+
+      if (!batch.length) break
+
+      const typedIds: {
+        post: string[]
+        note: string[]
+        page: string[]
+        recently: string[]
+      } = { post: [], note: [], page: [], recently: [] }
+
+      const refIdOf = (ref: any): string | null => {
+        if (!ref) return null
+        if (typeof ref === 'string') return ref
+        if (typeof ref.toHexString === 'function') return ref.toHexString()
+        if (ref._id) return refIdOf(ref._id)
+        if (ref.id) return String(ref.id)
+        return String(ref)
+      }
+
+      for (const doc of batch as any[]) {
+        const refId = refIdOf(doc.ref)
+        if (!refId) continue
+        switch (doc.refType) {
+          case CollectionRefTypes.Post:
+            typedIds.post.push(refId)
+            break
+          case CollectionRefTypes.Note:
+            typedIds.note.push(refId)
+            break
+          case CollectionRefTypes.Page:
+            typedIds.page.push(refId)
+            break
+          case CollectionRefTypes.Recently:
+            typedIds.recently.push(refId)
+            break
+        }
+      }
+
+      const visibleRefs = await this.loadPublicVisibleRefs(typedIds)
+      for (const doc of batch as any[]) {
+        const refId = refIdOf(doc.ref)
+        const ref = refId ? visibleRefs.get(refId) : undefined
+        if (!ref) continue
+        collected.push({ doc, ref })
+        if (collected.length >= limit) break
+      }
+
+      if (batch.length < batchSize) break
+    }
+
+    const docs = collected.map((entry) => entry.doc)
     await this.commentService.fillAndReplaceAvatarUrl(docs)
-    return docs.map((doc) => ({
+    return collected.map(({ doc, ref }) => ({
       ...pick(doc, 'created', 'author', 'text', 'avatar'),
-      ...pick(doc.ref, 'title', 'nid', 'slug', 'id'),
-      type: checkRefModelCollectionType(doc.ref),
+      ...pick(ref, 'title', 'nid', 'slug'),
+      id: ref.id ?? ref._id?.toHexString?.() ?? ref._id?.toString?.(),
+      type: doc.refType || checkRefModelCollectionType(ref),
     }))
   }
 
@@ -583,7 +771,7 @@ export class ActivityService implements OnModuleInit, OnModuleDestroy {
         .toArray(),
       this.databaseService.db
         .collection(POST_COLLECTION_NAME)
-        .find()
+        .find({ isPublished: true })
         .project({
           title: 1,
           slug: 1,

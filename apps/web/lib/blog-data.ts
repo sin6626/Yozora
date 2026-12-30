@@ -422,7 +422,10 @@ async function loadNote(nid: number, lang: ContentLang, password?: string, optio
   }
   if (!result) return null;
   const { data: note, prev, next } = result;
-  if (options?.requirePublicAtPassed && (isLocked(note) || (note as { isPublished?: boolean }).isPublished === false || hasUnpublishedPublicAt(note))) {
+  if ((note as { isPublished?: boolean }).isPublished === false || hasUnpublishedPublicAt(note)) {
+    return null;
+  }
+  if (options?.requirePublicAtPassed && isLocked(note)) {
     return null;
   }
   // Mix Space 的 prev 是更新的一篇，next 是更早的一篇。
@@ -550,6 +553,7 @@ export async function getRecentActivity(lang: ContentLang = "zh") {
 async function activityItems(data: unknown, lang: ContentLang) {
   const [timeline, zhTimeline] = await Promise.all([getTimeline(lang), getTimeline()]);
   const posts = new Map(timeline.flatMap((item) => item.kind === "post" ? [[item.slug, `/posts/${encodeURIComponent(item.category.slug)}/${encodeURIComponent(item.slug)}`]] : []));
+  const publicNoteNids = new Set(timeline.flatMap((item) => item.kind === "note" && !item.locked ? [item.nid] : []));
   // 动态里只有中文标题，按时间线的中文标题找到译文
   const translatedTitle = new Map(zhTimeline.map((item, index) => [item.title, timeline[index].title]));
   const record = data as unknown as Record<string, Array<Record<string, unknown>>>;
@@ -572,8 +576,16 @@ async function activityItems(data: unknown, lang: ContentLang) {
       href: href(item.type, item), author: text(item.author), avatar: safeUrl(text(item.avatar)), text: excerpt(text(item.text), 80),
     })),
     ...(record.like ?? []).map((item) => ({ key: `like-${item.id}`, kind: "like" as const, created: String(item.created), title: title(item.title), deleted: !text(item.title), href: href(item.type, item) })),
-    ...(record.post ?? []).map((item) => ({ key: `post-${item.id}`, kind: "post" as const, created: String(item.created), title: title(item.title), href: href("posts", item) })),
-    ...(record.note ?? []).map((item) => ({ key: `note-${item.id}`, kind: "note" as const, created: String(item.created), title: title(item.title), href: href("notes", item) })),
+    ...(record.post ?? []).flatMap((item) => {
+      const targetHref = href("posts", item);
+      return targetHref ? [{ key: `post-${item.id}`, kind: "post" as const, created: String(item.created), title: title(item.title), href: targetHref }] : [];
+    }),
+    ...(record.note ?? []).flatMap((item) => {
+      const nid = Number(item.nid);
+      if (!Number.isSafeInteger(nid) || !publicNoteNids.has(nid)) return [];
+      const targetHref = href("notes", item);
+      return targetHref ? [{ key: `note-${item.id}`, kind: "note" as const, created: String(item.created), title: title(item.title), href: targetHref }] : [];
+    }),
     ...(record.recent ?? []).map((item) => ({ key: `recent-${item.id}`, kind: "recent" as const, created: String(item.created), href: "/thinking", text: excerpt(text(item.content), 80) })),
   ];
   return items.sort((a, b) => Date.parse(b.created) - Date.parse(a.created)).slice(0, 12);

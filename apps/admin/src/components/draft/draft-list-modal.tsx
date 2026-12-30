@@ -26,7 +26,7 @@ export const DraftListModal = defineComponent({
       default: '内容',
     },
     onSelect: {
-      type: Function as PropType<(draftId: string) => void>,
+      type: Function as PropType<(draftId: string) => void | Promise<unknown>>,
       required: true,
     },
     onCreate: {
@@ -37,6 +37,7 @@ export const DraftListModal = defineComponent({
   setup(props) {
     const selectedDraftId = ref<string | null>(null)
     const selectedDraft = ref<DraftModel | null>(null)
+    const isLoading = ref(false)
 
     // Default select first draft
     watch(
@@ -46,24 +47,31 @@ export const DraftListModal = defineComponent({
           selectedDraftId.value = props.drafts[0].id
           selectedDraft.value = props.drafts[0]
         }
+        if (!show) {
+          isLoading.value = false
+        }
       },
       { immediate: true },
     )
 
     const handleSelectDraft = (draft: DraftModel) => {
+      if (isLoading.value) return
       selectedDraftId.value = draft.id
       selectedDraft.value = draft
     }
 
     const handleCreate = () => {
+      if (isLoading.value) return
       props.onCreate()
-      props.onClose()
     }
 
-    const handleContinue = () => {
-      if (selectedDraftId.value) {
-        props.onSelect(selectedDraftId.value)
-        props.onClose()
+    const handleContinue = async () => {
+      if (!selectedDraftId.value || isLoading.value) return
+      isLoading.value = true
+      try {
+        await props.onSelect(selectedDraftId.value)
+      } finally {
+        isLoading.value = false
       }
     }
 
@@ -75,9 +83,10 @@ export const DraftListModal = defineComponent({
       <NModal
         show={props.show}
         onUpdateShow={(show) => {
-          if (!show) props.onClose()
+          if (!show && !isLoading.value) props.onClose()
         }}
-        closeOnEsc
+        maskClosable={!isLoading.value}
+        closeOnEsc={!isLoading.value}
         transformOrigin="center"
       >
         <div
@@ -92,8 +101,11 @@ export const DraftListModal = defineComponent({
             </h2>
             <button
               type="button"
-              class="rounded-lg p-1 text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-600 dark:hover:bg-neutral-800"
-              onClick={props.onClose}
+              disabled={isLoading.value}
+              class="rounded-lg p-1 text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-600 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-neutral-800"
+              onClick={() => {
+                if (!isLoading.value) props.onClose()
+              }}
               aria-label="关闭"
             >
               <X class="size-5" />
@@ -121,6 +133,7 @@ export const DraftListModal = defineComponent({
                     <div class="mt-0.5 flex-shrink-0">
                       <NCheckbox
                         checked={selectedDraftId.value === draft.id}
+                        disabled={isLoading.value}
                         onUpdateChecked={() => handleSelectDraft(draft)}
                       />
                     </div>
@@ -160,11 +173,19 @@ export const DraftListModal = defineComponent({
 
           {/* Footer */}
           <div class="flex flex-shrink-0 items-center justify-end gap-2 border-t border-neutral-200 px-5 py-4 dark:border-neutral-800">
-            <NButton onClick={handleCreate}>创建新{props.draftLabel}</NButton>
             <NButton
+              data-testid="draft-list-create"
+              disabled={isLoading.value}
+              onClick={handleCreate}
+            >
+              创建新{props.draftLabel}
+            </NButton>
+            <NButton
+              data-testid="draft-list-continue"
               type="primary"
+              loading={isLoading.value}
               onClick={handleContinue}
-              disabled={!selectedDraftId.value}
+              disabled={!selectedDraftId.value || isLoading.value}
             >
               继续编辑选中的草稿
             </NButton>

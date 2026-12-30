@@ -77,10 +77,11 @@ export default async function RecentActivityList() {
 // 只负责画：首页把缓存里的 getHomeFeed().activity 直接传进来，和首屏一起进页面骨架
 export async function RecentActivityItems({ items }: { items: RecentActivity[] }) {
   const t = (await getT()).activity;
-  if (!items.length) return <p className="post-empty">{t.quiet}</p>;
+  const visibleItems = items.filter((item) => (item.kind !== "post" && item.kind !== "note") || Boolean(item.href));
+  if (!visibleItems.length) return <p className="post-empty">{t.quiet}</p>;
   return (
     <ul className="activity-timeline">
-      {items.map((item, index) => {
+      {visibleItems.map((item, index) => {
         const Icon = icons[item.kind];
         return (
         <Reveal as="li" key={item.key} index={index} className="activity-item" data-kind={item.kind}>

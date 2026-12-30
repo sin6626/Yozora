@@ -20,6 +20,8 @@ export const PageSchema = WriteBaseSchema.extend({
   images: z.array(ImageSchema).optional(),
   /** 关联的草稿 ID，发布时标记该草稿为已发布 */
   draftId: zMongoId.optional(),
+  /** 发布时提交快照对应的草稿版本号，仅版本匹配时才原子标记已发布 */
+  draftVersion: z.number().int().min(1).optional(),
 })
 
 export class PageDto extends createZodDto(PageSchema) {}

@@ -28,6 +28,7 @@ import { postsApi } from '~/api/posts'
 import { AiHelperButton } from '~/components/ai/ai-helper'
 import { HeaderActionButton } from '~/components/button/header-action-button'
 import { DraftListModal } from '~/components/draft/draft-list-modal'
+import { DraftLoadErrorModal } from '~/components/draft/draft-load-error-modal'
 import { DraftRecoveryModal } from '~/components/draft/draft-recovery-modal'
 import { DraftSaveIndicator } from '~/components/draft/draft-save-indicator'
 import {
@@ -55,6 +56,10 @@ import {
   emptyPlatePublishError,
   hasMarkdownContent,
 } from '~/utils/rich-content'
+import {
+  applyPostDraft,
+  buildPostDraftData,
+} from '~/utils/write-draft-fields'
 
 import { useMemoPostList } from './hooks/use-memo-post-list'
 
@@ -65,7 +70,7 @@ type PostReactiveType = WriteBaseType & {
   tags: string[]
   summary: string
   pinOrder: number
-  pin: boolean
+  pin: string | null
   relatedId: string[]
   isPublished: boolean
   contentFormat: ContentFormat
@@ -107,7 +112,7 @@ const PostWriteView = defineComponent(() => {
     id: undefined,
     images: [],
     meta: undefined,
-    pin: false,
+    pin: null,
     pinOrder: 1,
     relatedId: [],
     created: undefined,
@@ -127,26 +132,9 @@ const PostWriteView = defineComponent(() => {
     target: PostReactiveType,
     isPartial?: boolean,
   ) => {
-    target.title = draft.title
-    target.text = draft.text
-    target.contentFormat = draft.contentFormat || 'markdown'
-    target.content = draft.content || ''
-    target.images = draft.images || []
-    target.meta = draft.meta
-    if (draft.typeSpecificData) {
-      const specific = draft.typeSpecificData
-      target.slug = specific.slug || (isPartial ? target.slug : '')
-      target.categoryId = specific.categoryId || target.categoryId
-      target.copyright =
-        specific.copyright ?? (isPartial ? target.copyright : true)
-      target.tags = specific.tags || (isPartial ? target.tags : [])
-      target.summary = specific.summary || (isPartial ? target.summary : '')
-      target.pin = !!specific.pin
-      target.pinOrder = specific.pinOrder || (isPartial ? target.pinOrder : 1)
-      target.relatedId =
-        specific.relatedId || (isPartial ? target.relatedId : [])
-      target.isPublished =
-        specific.isPublished ?? (isPartial ? target.isPublished : true)
+    const res = applyPostDraft(draft, target, isPartial)
+    if (res.missingLegacyFields) {
+      toast.info('该历史版本为旧快照，未包含封面/附加字段或图片，已保留当前值')
     }
   }
 
@@ -156,41 +144,31 @@ const PostWriteView = defineComponent(() => {
     postData.relatedId = postData.related?.map((r: any) => r.id) || []
     postListState.append(postData.related)
     parsePayloadIntoReactiveData(postData as PostModel)
+    data.pin =
+      typeof postData.pin === 'string' && postData.pin.trim()
+        ? postData.pin
+        : postData.pin
+          ? new Date(postData.pin).toISOString()
+          : null
     data.contentFormat = postData.contentFormat || 'markdown'
     data.content = postData.content || ''
   }
 
   const {
     id,
+    editorKey,
     serverDraft,
     isEditing,
     actualRefId,
     initialize,
+    draftLoadState,
     recoveryModal,
     listModal,
   } = useWriteDraft(data, {
     refType: DraftRefType.Post,
     interval: 10000,
     draftLabel: '文章',
-    getData: () => ({
-      title: data.title,
-      text: data.text,
-      contentFormat: data.contentFormat,
-      content: data.content,
-      images: data.images,
-      meta: data.meta,
-      typeSpecificData: {
-        slug: data.slug,
-        categoryId: data.categoryId,
-        copyright: data.copyright,
-        tags: data.tags,
-        summary: data.summary,
-        pin: data.pin ? new Date().toISOString() : null,
-        pinOrder: data.pinOrder,
-        relatedId: data.relatedId,
-        isPublished: data.isPublished,
-      },
-    }),
+    getData: () => buildPostDraftData(data),
     applyDraft,
     loadPublished,
     onTitleFallback: (defaultTitle) => {
@@ -222,6 +200,10 @@ const PostWriteView = defineComponent(() => {
   const drawerShow = ref(false)
 
   const handleSubmit = async () => {
+    if (draftLoadState.failed.value) {
+      toast.error('请先重新加载草稿或改为新建空白草稿后再发布')
+      return
+    }
     const uploading = pendingUploadsError()
     if (uploading) {
       toast.error(uploading)
@@ -258,13 +240,17 @@ const PostWriteView = defineComponent(() => {
       return
     }
 
+    await serverDraft.waitForPendingSave()
+    const submitSnapshot = serverDraft.getCurrentSnapshot()
+
     const payload = {
       ...data,
       title: data.title.trim(),
       categoryId: category.value.id,
       summary: data.summary?.trim() || null,
-      pin: data.pin ? new Date().toISOString() : null,
+      pin: data.pin || null,
       draftId: serverDraft.draftId.value,
+      draftVersion: serverDraft.lastSavedVersion.value || undefined,
       contentFormat: data.contentFormat,
       content: isRichFormat(data.contentFormat) ? data.content : undefined,
     }
@@ -272,18 +258,43 @@ const PostWriteView = defineComponent(() => {
     if (actualRefId.value) {
       if (!isString(actualRefId.value)) return
       const result = await postsApi.update(actualRefId.value, payload)
-      data.text = result.text
-      data.images = result.images || []
-      serverDraft.syncMemory()
-      toast.success('修改成功')
+      const editedDuringSubmit =
+        serverDraft.getCurrentSnapshot() !== submitSnapshot
+      if (editedDuringSubmit) {
+        serverDraft.syncMemory(submitSnapshot)
+        void serverDraft.saveDraft()
+        toast.info('已发布上一版内容；发布期间的新修改已保留并正在保存草稿')
+      } else {
+        data.text = result.text
+        data.images = result.images || []
+        serverDraft.syncMemory(submitSnapshot)
+        if ((result as any).draftPublishConflict) {
+          toast.warning('修改已发布，但检测到草稿在发布期间已有更新版本，已保留新草稿')
+        } else {
+          toast.success('修改成功')
+        }
+      }
     } else {
       const result = await postsApi.create(payload)
+      const editedDuringSubmit =
+        serverDraft.getCurrentSnapshot() !== submitSnapshot
       data.id = result.id
-      data.text = result.text
-      data.images = result.images || []
-      serverDraft.syncMemory()
-      await router.replace({ query: { id: result.id } })
-      toast.success('发布成功')
+      serverDraft.bindRefId(result.id)
+      if (editedDuringSubmit) {
+        serverDraft.syncMemory(submitSnapshot)
+        void serverDraft.saveDraft()
+        toast.info('已发布上一版内容；发布期间的新修改已保留并正在保存草稿')
+      } else {
+        data.text = result.text
+        data.images = result.images || []
+        serverDraft.syncMemory(submitSnapshot)
+        await router.replace({ query: { id: result.id } })
+        if ((result as any).draftPublishConflict) {
+          toast.warning('文章已发布，但检测到草稿在发布期间已有更新版本，已保留新草稿')
+        } else {
+          toast.success('发布成功')
+        }
+      }
     }
   }
 
@@ -318,6 +329,8 @@ const PostWriteView = defineComponent(() => {
         isSaving={serverDraft.isSaving}
         hasUnsavedChanges={serverDraft.hasUnsavedChanges}
         lastSavedTime={serverDraft.lastSavedTime}
+        saveError={serverDraft.saveError}
+        onRetry={serverDraft.saveImmediately}
       />,
     )
 
@@ -353,7 +366,7 @@ const PostWriteView = defineComponent(() => {
   return () => (
     <>
       <WriteEditor
-        key={data.id}
+        key={editorKey.value}
         loading={loading.value}
         autoFocus={isEditing.value ? 'content' : 'title'}
         title={data.title}
@@ -517,10 +530,13 @@ const PostWriteView = defineComponent(() => {
           description="在文章列表中优先显示"
           modelValue={!!data.pin}
           onUpdate={(e) => {
-            data.pin = e
             if (!e) {
+              data.pin = null
               data.pinOrder = 0
             } else {
+              if (!data.pin) {
+                data.pin = new Date().toISOString()
+              }
               data.pinOrder = data.pinOrder || 1
             }
           }}
@@ -566,6 +582,13 @@ const PostWriteView = defineComponent(() => {
         draftLabel={listModal.draftLabel}
         onSelect={listModal.onSelect}
         onCreate={listModal.onCreate}
+      />
+
+      <DraftLoadErrorModal
+        show={draftLoadState.failed.value}
+        error={draftLoadState.error.value}
+        onRetry={draftLoadState.retry}
+        onStartFresh={draftLoadState.startFresh}
       />
     </>
   )

@@ -25,11 +25,13 @@ export interface CreateDraftData {
   contentFormat?: 'markdown' | 'lexical' | 'plate'
   content?: string
   images?: Image[]
-  meta?: Record<string, any>
+  meta?: Record<string, any> | null
   typeSpecificData?: TypeSpecificData
 }
 
-export interface UpdateDraftData extends Partial<CreateDraftData> {}
+export interface UpdateDraftData extends Partial<CreateDraftData> {
+  expectedVersion?: number
+}
 
 export const draftsApi = {
   // 获取草稿列表

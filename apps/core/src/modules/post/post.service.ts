@@ -69,10 +69,10 @@ export class PostService implements OnApplicationBootstrap {
     return this.postModel
   }
 
-  async create(post: PostModel & { draftId?: string }) {
+  async create(post: PostModel & { draftId?: string; draftVersion?: number }) {
     this.contentProjectionService.populateText(post)
 
-    const { categoryId, draftId } = post
+    const { categoryId, draftId, draftVersion } = post
 
     const category = await this.categoryService.findCategoryById(
       categoryId as any as string,
@@ -106,10 +106,18 @@ export class PostService implements OnApplicationBootstrap {
     // 双向关联
     await this.relatedEachOther(doc, relatedIds)
 
-    // 处理草稿：标记为已发布，并关联到新创建的文章
+    // 处理草稿：仅在草稿类型与预期版本匹配时原子标记为已发布
+    let draftPublishConflict = false
     if (draftId) {
-      await this.draftService.linkToPublished(draftId, doc.id)
-      await this.draftService.markAsPublished(draftId)
+      await this.draftService.linkToPublished(draftId, doc.id, DraftRefType.Post)
+      const marked = await this.draftService.markAsPublished(draftId, {
+        refType: DraftRefType.Post,
+        refId: doc.id,
+        expectedVersion: draftVersion,
+      })
+      if (marked && marked.matched === false) {
+        draftPublishConflict = true
+      }
     }
 
     scheduleManager.schedule(async () => {
@@ -145,7 +153,7 @@ export class PostService implements OnApplicationBootstrap {
       ])
     })
 
-    return doc
+    return draftPublishConflict ? { ...doc, draftPublishConflict: true } : doc
   }
 
   private async trackSlugChanges(
@@ -247,7 +255,7 @@ export class PostService implements OnApplicationBootstrap {
 
   async updateById(
     id: string,
-    data: Partial<PostModel> & { draftId?: string },
+    data: Partial<PostModel> & { draftId?: string; draftVersion?: number },
   ) {
     const oldDocument = await this.postModel.findById(id)
     if (!oldDocument) {
@@ -255,7 +263,7 @@ export class PostService implements OnApplicationBootstrap {
     }
     this.contentProjectionService.populateText(data, oldDocument)
 
-    const { draftId } = data
+    const { draftId, draftVersion } = data
 
     // 看看 category 改了没
     const { categoryId } = data
@@ -285,16 +293,32 @@ export class PostService implements OnApplicationBootstrap {
 
     await this.trackSlugChanges(oldDocument, data)
 
-    // 有关联文章
-    const related = await this.checkRelated(data)
-    if (related.length > 0) {
-      data.related = related.filter((id) => id !== oldDocument.id) as any
+    // 仅在请求显式传入 relatedId 时更新关联；局部更新（如改分类/上下架）缺省 relatedId 保持原关联不动
+    const hasRelatedIdInput =
+      Object.prototype.hasOwnProperty.call(data, 'relatedId') &&
+      data.relatedId !== undefined
 
-      // 双向关联
-      await this.relatedEachOther(oldDocument, related)
-    } else {
-      await this.removeRelatedEachOther(oldDocument)
-      oldDocument.related = []
+    if (hasRelatedIdInput) {
+      const prevRelatedIds = this.extractRelatedIds(oldDocument.related)
+      const requested = await this.checkRelated({
+        ...data,
+        id: oldDocument.id?.toString?.() ?? id,
+      })
+      const nextRelatedIds = requested.filter(
+        (rid) => rid !== String(oldDocument.id ?? id),
+      )
+      const nextSet = new Set(nextRelatedIds)
+      const removedIds = prevRelatedIds.filter((rid) => !nextSet.has(rid))
+
+      data.related = nextRelatedIds as any
+      oldDocument.related = nextRelatedIds as any
+
+      if (removedIds.length > 0) {
+        await this.removeRelatedFromTargets(String(oldDocument.id ?? id), removedIds)
+      }
+      if (nextRelatedIds.length > 0) {
+        await this.relatedEachOther(oldDocument, nextRelatedIds)
+      }
     }
 
     Object.assign(
@@ -314,14 +338,22 @@ export class PostService implements OnApplicationBootstrap {
 
     await oldDocument.save()
 
-    // 处理草稿：标记为已发布
+    // 处理草稿：仅在草稿类型与预期版本匹配时原子标记为已发布
+    let draftPublishConflict = false
     if (draftId) {
-      await this.draftService.markAsPublished(draftId)
+      const marked = await this.draftService.markAsPublished(draftId, {
+        refType: DraftRefType.Post,
+        expectedVersion: draftVersion,
+      })
+      if (marked && marked.matched === false) {
+        draftPublishConflict = true
+      }
     }
 
     scheduleManager.schedule(() => this.afterUpdatePost(id))
 
-    return oldDocument.toObject()
+    const obj = oldDocument.toObject()
+    return draftPublishConflict ? { ...obj, draftPublishConflict: true } : obj
   }
 
   private async afterUpdatePost(id: string) {
@@ -399,6 +431,24 @@ export class PostService implements OnApplicationBootstrap {
     )
   }
 
+  private extractRelatedIds(related: unknown): string[] {
+    if (!Array.isArray(related)) return []
+    const ids: string[] = []
+    for (const item of related) {
+      if (!item) continue
+      const id =
+        typeof item === 'string'
+          ? item
+          : typeof (item as any).toHexString === 'function'
+            ? (item as any).toHexString()
+            : ((item as any).id?.toString?.() ??
+              (item as any)._id?.toString?.() ??
+              String(item))
+      if (id) ids.push(id)
+    }
+    return ids
+  }
+
   async checkRelated<
     T extends Partial<Pick<PostModel, 'id' | 'related' | 'relatedId'>>,
   >(data: T): Promise<string[]> {
@@ -406,19 +456,27 @@ export class PostService implements OnApplicationBootstrap {
       return []
     }
 
+    const requestedIds = Array.from(
+      new Set(data.relatedId.map((rid) => String(rid))),
+    )
+    if (data.id && requestedIds.includes(String(data.id))) {
+      throw new BizException(ErrorCodeEnum.PostSelfRelation)
+    }
+
     const relatedPosts = await this.postModel.find({
-      _id: { $in: data.relatedId },
+      _id: { $in: requestedIds },
     })
-    if (relatedPosts.length !== data.relatedId.length) {
+    const byId = new Map<string, PostModel>()
+    for (const post of relatedPosts) {
+      const pid = String(post.id ?? (post as any)._id)
+      byId.set(pid, post)
+    }
+    if (byId.size !== requestedIds.length) {
       throw new BizException(ErrorCodeEnum.PostRelatedNotExists)
     }
 
-    return relatedPosts.map((i) => {
-      if (i.related && (i.related as string[]).includes(data.id!)) {
-        throw new BizException(ErrorCodeEnum.PostSelfRelation)
-      }
-      return i.id
-    })
+    // 严格按提交顺序返回 ID
+    return requestedIds.map((rid) => String(byId.get(rid)!.id ?? rid))
   }
 
   async relatedEachOther(post: PostModel, relatedIds: string[]) {
@@ -427,13 +485,11 @@ export class PostService implements OnApplicationBootstrap {
       _id: { $in: relatedIds },
     })
 
-    const postId = post.id
+    const postId = String(post.id ?? (post as any)._id)
     await Promise.all(
       relatedPosts.map((i) => {
-        i.related ||= []
-
-        const set = new Set(i.related.map((i) => i.toString()) as string[])
-        set.add(postId.toString())
+        const set = new Set(this.extractRelatedIds(i.related))
+        set.add(postId)
         ;(i.related as string[]) = Array.from(set)
 
         return i.save()
@@ -441,23 +497,35 @@ export class PostService implements OnApplicationBootstrap {
     )
   }
 
-  async removeRelatedEachOther(post: PostModel | null) {
-    if (!post) return
-    const postRelatedIds = (post.related as string[]) || []
-    if (postRelatedIds.length === 0) {
-      return
-    }
+  private async removeRelatedFromTargets(postId: string, targetIds: string[]) {
+    if (targetIds.length === 0) return
     const relatedPosts = await this.postModel.find({
-      _id: { $in: postRelatedIds },
+      _id: { $in: targetIds },
     })
-    const postId = post.id
     await Promise.all(
       relatedPosts.map((i) => {
-        i.related = (i.related as any as Types.ObjectId[]).filter(
-          (id) => id && id.toHexString() !== postId,
-        ) as any
+        i.related = ((i.related as any[]) || []).filter((ref) => {
+          if (!ref) return false
+          const refId =
+            typeof ref === 'string'
+              ? ref
+              : typeof ref.toHexString === 'function'
+                ? ref.toHexString()
+                : (ref.id?.toString?.() ?? ref._id?.toString?.() ?? String(ref))
+          return refId !== postId
+        }) as any
         return i.save()
       }),
     )
+  }
+
+  async removeRelatedEachOther(post: PostModel | null) {
+    if (!post) return
+    const postRelatedIds = this.extractRelatedIds(post.related)
+    if (postRelatedIds.length === 0) {
+      return
+    }
+    const postId = String(post.id ?? (post as any)._id)
+    await this.removeRelatedFromTargets(postId, postRelatedIds)
   }
 }

@@ -8,6 +8,7 @@ import { NInputNumber } from 'naive-ui'
 import {
   computed,
   defineComponent,
+  onBeforeUnmount,
   onMounted,
   reactive,
   ref,
@@ -25,6 +26,7 @@ import { isRichFormat, publishFormatError } from '~/shared/types/base'
 import { pagesApi } from '~/api/pages'
 import { HeaderActionButton } from '~/components/button/header-action-button'
 import { DraftListModal } from '~/components/draft/draft-list-modal'
+import { DraftLoadErrorModal } from '~/components/draft/draft-load-error-modal'
 import { DraftRecoveryModal } from '~/components/draft/draft-recovery-modal'
 import { DraftSaveIndicator } from '~/components/draft/draft-save-indicator'
 import {
@@ -50,6 +52,10 @@ import {
   applyEmptyFormatChange,
   emptyPlatePublishError,
 } from '~/utils/rich-content'
+import {
+  applyPageDraft,
+  buildPageDraftData,
+} from '~/utils/write-draft-fields'
 
 type PageReactiveType = WriteBaseType & {
   subtitle: string
@@ -102,17 +108,9 @@ const PageWriteView = defineComponent(() => {
     target: PageReactiveType,
     isPartial?: boolean,
   ) => {
-    target.title = draft.title
-    target.text = draft.text
-    target.contentFormat = draft.contentFormat || 'markdown'
-    target.content = draft.content || ''
-    target.images = draft.images || []
-    target.meta = draft.meta
-    if (draft.typeSpecificData) {
-      const specific = draft.typeSpecificData
-      target.slug = specific.slug || (isPartial ? target.slug : '')
-      target.subtitle = specific.subtitle || (isPartial ? target.subtitle : '')
-      target.order = specific.order ?? (isPartial ? target.order : 0)
+    const res = applyPageDraft(draft, target, isPartial)
+    if (res.missingLegacyFields) {
+      toast.info('该历史版本为旧快照，未包含封面/附加字段或图片，已保留当前值')
     }
   }
 
@@ -125,29 +123,19 @@ const PageWriteView = defineComponent(() => {
 
   const {
     id,
+    editorKey,
     serverDraft,
     isEditing,
     actualRefId,
     initialize,
+    draftLoadState,
     recoveryModal,
     listModal,
   } = useWriteDraft(data, {
     refType: DraftRefType.Page,
     interval: 10000,
     draftLabel: '页面',
-    getData: () => ({
-      title: data.title,
-      text: data.text,
-      contentFormat: data.contentFormat,
-      content: data.content,
-      images: data.images,
-      meta: data.meta,
-      typeSpecificData: {
-        slug: data.slug,
-        subtitle: data.subtitle,
-        order: data.order,
-      },
-    }),
+    getData: () => buildPageDraftData(data),
     applyDraft,
     loadPublished,
     onTitleFallback: (title) => {
@@ -157,13 +145,29 @@ const PageWriteView = defineComponent(() => {
 
   const loading = computed(() => !!(id.value && typeof data.id === 'undefined'))
 
+  const handleKeyDown = (e: KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+      e.preventDefault()
+      serverDraft.saveImmediately()
+    }
+  }
+
   onMounted(() => {
     initialize()
+    window.addEventListener('keydown', handleKeyDown)
+  })
+
+  onBeforeUnmount(() => {
+    window.removeEventListener('keydown', handleKeyDown)
   })
 
   const drawerShow = ref(false)
 
   const handleSubmit = async () => {
+    if (draftLoadState.failed.value) {
+      toast.error('请先重新加载草稿或改为新建空白草稿后再发布')
+      return
+    }
     const uploading = pendingUploadsError()
     if (uploading) {
       toast.error(uploading)
@@ -208,30 +212,72 @@ const PageWriteView = defineComponent(() => {
     const payload = parseDataToPayload()
     if (!payload) return
 
+    await serverDraft.waitForPendingSave()
+    const submitSnapshot = serverDraft.getCurrentSnapshot()
+
     const draftId = serverDraft.draftId.value
+    const draftVersion = serverDraft.lastSavedVersion.value || undefined
+
+    let editedDuringSubmit = false
+    let hasDraftConflict = false
 
     if (actualRefId.value) {
       if (!isString(actualRefId.value)) return
       const result = await pagesApi.update(actualRefId.value, {
         ...payload,
         draftId,
+        draftVersion,
       })
-      data.text = result.text
-      data.images = (result as any).images || []
-      serverDraft.syncMemory()
-      toast.success('修改成功')
+      editedDuringSubmit = serverDraft.getCurrentSnapshot() !== submitSnapshot
+      if (editedDuringSubmit) {
+        serverDraft.syncMemory(submitSnapshot)
+        void serverDraft.saveDraft()
+        toast.info('已发布上一版内容；发布期间的新修改已保留并正在保存草稿')
+      } else {
+        data.text = result.text
+        data.images = (result as any).images || []
+        serverDraft.syncMemory(submitSnapshot)
+        hasDraftConflict = Boolean((result as any).draftPublishConflict)
+        if (hasDraftConflict) {
+          toast.warning('修改已发布，但检测到草稿在发布期间已有更新版本，已保留新草稿')
+        } else {
+          toast.success('修改成功')
+        }
+      }
     } else {
       const result = await pagesApi.create({
         ...payload,
         draftId,
+        draftVersion,
       } as CreatePageData)
-      data.text = result.text
-      data.images = (result as any).images || []
-      serverDraft.syncMemory()
-      toast.success('发布成功')
+      editedDuringSubmit = serverDraft.getCurrentSnapshot() !== submitSnapshot
+      if (result?.id) {
+        data.id = result.id
+        serverDraft.bindRefId(result.id)
+      }
+      if (editedDuringSubmit) {
+        serverDraft.syncMemory(submitSnapshot)
+        void serverDraft.saveDraft()
+        toast.info('已发布上一版内容；发布期间的新修改已保留并正在保存草稿')
+      } else {
+        data.text = result.text
+        data.images = (result as any).images || []
+        serverDraft.syncMemory(submitSnapshot)
+        hasDraftConflict = Boolean((result as any).draftPublishConflict)
+        if (hasDraftConflict) {
+          if (result?.id) {
+            await router.replace({ query: { id: result.id } })
+          }
+          toast.warning('页面已发布，但检测到草稿在发布期间已有更新版本，已保留新草稿')
+        } else {
+          toast.success('发布成功')
+        }
+      }
     }
 
-    router.push({ name: RouteName.ListPage, hash: '|publish' })
+    if (!editedDuringSubmit && !hasDraftConflict) {
+      router.push({ name: RouteName.ListPage, hash: '|publish' })
+    }
   }
 
   setHeaderClass('pt-1')
@@ -244,6 +290,8 @@ const PageWriteView = defineComponent(() => {
         isSaving={serverDraft.isSaving}
         hasUnsavedChanges={serverDraft.hasUnsavedChanges}
         lastSavedTime={serverDraft.lastSavedTime}
+        saveError={serverDraft.saveError}
+        onRetry={serverDraft.saveImmediately}
       />,
     )
 
@@ -282,7 +330,7 @@ const PageWriteView = defineComponent(() => {
   return () => (
     <>
       <WriteEditor
-        key={data.id}
+        key={editorKey.value}
         loading={loading.value}
         autoFocus={isEditing.value ? 'content' : 'title'}
         title={data.title}
@@ -373,6 +421,13 @@ const PageWriteView = defineComponent(() => {
         draftLabel={listModal.draftLabel}
         onSelect={listModal.onSelect}
         onCreate={listModal.onCreate}
+      />
+
+      <DraftLoadErrorModal
+        show={draftLoadState.failed.value}
+        error={draftLoadState.error.value}
+        onRetry={draftLoadState.retry}
+        onStartFresh={draftLoadState.startFresh}
       />
     </>
   )

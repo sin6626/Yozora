@@ -33,34 +33,64 @@ export function isRichContent(doc: Pick<ContentDoc, 'contentFormat'>): boolean {
   return isRichContentFormat(doc.contentFormat)
 }
 
-export function extractImagesFromContent(
-  doc: Pick<ContentDoc, 'text' | 'contentFormat' | 'content'>,
+export function extractCoverImageUrls(
+  meta?: Record<string, any> | string | null,
 ): string[] {
-  if (isPlate(doc)) return extractPlateMediaUrls(doc.content)
-  if (!isLexical(doc)) {
-    return pickImagesFromMarkdown(doc.text)
+  if (!meta) return []
+  let parsed: unknown = meta
+  if (typeof meta === 'string') {
+    try {
+      parsed = JSON.parse(meta)
+    } catch {
+      return []
+    }
   }
-
-  if (!doc.content) return []
-
-  try {
-    const editorState = JSON.parse(doc.content)
-    const images: string[] = []
-    traverseLexicalNodes(editorState.root, (node) => {
-      if ((node.type === 'image' || node.type === 'live-photo') && node.src) {
-        images.push(node.src)
-      } else if (node.type === 'gallery' && Array.isArray(node.images)) {
-        for (const img of node.images) {
-          if (img?.src) images.push(img.src)
-        }
-      } else if (node.type === 'link-card' && node.image) {
-        images.push(node.image)
-      }
-    })
-    return images
-  } catch {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return []
   }
+  const cover = (parsed as Record<string, unknown>).cover
+  if (typeof cover === 'string' && cover.trim()) {
+    return [cover.trim()]
+  }
+  return []
+}
+
+export function extractImagesFromContent(
+  doc: Pick<ContentDoc, 'text' | 'contentFormat' | 'content'> & {
+    meta?: Record<string, any> | string | null
+  },
+): string[] {
+  const bodyUrls = (() => {
+    if (isPlate(doc)) return extractPlateMediaUrls(doc.content)
+    if (!isLexical(doc)) {
+      return pickImagesFromMarkdown(doc.text)
+    }
+
+    if (!doc.content) return []
+
+    try {
+      const editorState = JSON.parse(doc.content)
+      const images: string[] = []
+      traverseLexicalNodes(editorState.root, (node) => {
+        if ((node.type === 'image' || node.type === 'live-photo') && node.src) {
+          images.push(node.src)
+        } else if (node.type === 'gallery' && Array.isArray(node.images)) {
+          for (const img of node.images) {
+            if (img?.src) images.push(img.src)
+          }
+        } else if (node.type === 'link-card' && node.image) {
+          images.push(node.image)
+        }
+      })
+      return images
+    } catch {
+      return []
+    }
+  })()
+
+  const coverUrls = extractCoverImageUrls(doc.meta)
+  if (coverUrls.length === 0) return bodyUrls
+  return Array.from(new Set([...bodyUrls, ...coverUrls]))
 }
 
 export function computeContentHash(

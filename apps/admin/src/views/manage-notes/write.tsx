@@ -27,6 +27,7 @@ import { topicsApi } from '~/api/topics'
 import { AiHelperButton } from '~/components/ai/ai-helper'
 import { HeaderActionButton } from '~/components/button/header-action-button'
 import { DraftListModal } from '~/components/draft/draft-list-modal'
+import { DraftLoadErrorModal } from '~/components/draft/draft-load-error-modal'
 import { DraftRecoveryModal } from '~/components/draft/draft-recovery-modal'
 import { DraftSaveIndicator } from '~/components/draft/draft-save-indicator'
 import {
@@ -61,12 +62,21 @@ import {
   emptyPlatePublishError,
   hasMarkdownContent,
 } from '~/utils/rich-content'
+import {
+  normalizePublicAt,
+  resolveNotePasswordForSubmit,
+} from '~/utils/write-guards'
+import {
+  applyNoteDraft,
+  buildNoteDraftData,
+} from '~/utils/write-draft-fields'
 import { getDayOfYear } from '~/utils/time'
 
 type NoteReactiveType = {
   slug: string
   mood: string
   weather: string
+  passwordEnabled: boolean
   password: string | null
   publicAt: Date | null
   bookmark: boolean
@@ -116,6 +126,7 @@ const NoteWriteView = defineComponent(() => {
     slug: '',
     bookmark: false,
     mood: '',
+    passwordEnabled: false,
     password: null,
     publicAt: null,
     weather: '',
@@ -143,32 +154,9 @@ const NoteWriteView = defineComponent(() => {
     target: NoteReactiveType,
     isPartial?: boolean,
   ) => {
-    target.title = draft.title
-    target.text = draft.text
-    target.contentFormat = draft.contentFormat || 'markdown'
-    target.content = draft.content || ''
-    target.images = draft.images || []
-    target.meta = draft.meta
-    if (draft.typeSpecificData) {
-      const specific = draft.typeSpecificData
-      target.slug = specific.slug || (isPartial ? target.slug : '')
-      target.mood = specific.mood || (isPartial ? target.mood : '')
-      target.weather = specific.weather || (isPartial ? target.weather : '')
-      target.password =
-        specific.password ?? (isPartial ? target.password : null)
-      target.publicAt = specific.publicAt
-        ? new Date(specific.publicAt)
-        : isPartial
-          ? target.publicAt
-          : null
-      target.bookmark =
-        specific.bookmark ?? (isPartial ? target.bookmark : false)
-      target.location = specific.location || (isPartial ? target.location : '')
-      target.coordinates =
-        specific.coordinates || (isPartial ? target.coordinates : null)
-      target.topicId = specific.topicId ?? (isPartial ? target.topicId : null)
-      target.isPublished =
-        specific.isPublished ?? (isPartial ? target.isPublished : true)
+    const res = applyNoteDraft(draft, target, isPartial)
+    if (res.missingLegacyFields) {
+      toast.info('该历史版本为旧快照，未包含封面/附加字段或图片，已保留当前值')
     }
   }
 
@@ -183,42 +171,36 @@ const NoteWriteView = defineComponent(() => {
     defaultTitle.value = `记录 ${created.getFullYear()} 年第 ${getDayOfYear(created)} 天`
 
     parsePayloadIntoReactiveData(noteData as NoteModel)
+    const normalizedPublicAt = normalizePublicAt((noteData as any).publicAt)
+    if (normalizedPublicAt.invalid) {
+      toast.warning('原公开时间格式异常，已重置为空，请重新确认后再保存')
+    }
+    data.publicAt = normalizedPublicAt.value
+    data.passwordEnabled =
+      typeof (noteData as any).password === 'string' &&
+      (noteData as any).password.trim().length > 0
+    if (!data.passwordEnabled) {
+      data.password = null
+    }
     data.contentFormat = (noteData as any).contentFormat || 'markdown'
     data.content = (noteData as any).content || ''
   }
 
   const {
     id,
+    editorKey,
     serverDraft,
     isEditing,
     actualRefId,
     initialize,
+    draftLoadState,
     recoveryModal,
     listModal,
   } = useWriteDraft(data, {
     refType: DraftRefType.Note,
     interval: 10000,
     draftLabel: '手记',
-    getData: () => ({
-      title: data.title,
-      text: data.text,
-      contentFormat: data.contentFormat,
-      content: data.content,
-      images: data.images,
-      meta: data.meta,
-      typeSpecificData: {
-        mood: data.mood,
-        weather: data.weather,
-        password: data.password,
-        publicAt: data.publicAt?.toISOString() || null,
-        bookmark: data.bookmark,
-        location: data.location,
-        coordinates: data.coordinates,
-        topicId: data.topicId,
-        slug: data.slug,
-        isPublished: data.isPublished,
-      },
-    }),
+    getData: () => buildNoteDraftData(data),
     applyDraft,
     loadPublished,
     onTitleFallback: (title) => {
@@ -251,9 +233,13 @@ const NoteWriteView = defineComponent(() => {
   })
 
   const drawerShow = ref(false)
-  const enablePassword = computed(() => typeof data.password === 'string')
+  const enablePassword = computed(() => data.passwordEnabled)
 
   const handleSubmit = async () => {
+    if (draftLoadState.failed.value) {
+      toast.error('请先重新加载草稿或改为新建空白草稿后再发布')
+      return
+    }
     const uploading = pendingUploadsError()
     if (uploading) {
       toast.error(uploading)
@@ -281,14 +267,26 @@ const NoteWriteView = defineComponent(() => {
       toast.error(emptyBodyError)
       return
     }
+    const passwordCheck = resolveNotePasswordForSubmit(
+      data.passwordEnabled,
+      data.password,
+    )
+    if (!passwordCheck.ok) {
+      toast.error(passwordCheck.error)
+      drawerShow.value = true
+      return
+    }
+
+    await serverDraft.waitForPendingSave()
+    const submitSnapshot = serverDraft.getCurrentSnapshot()
 
     const parseDataToPayload = () => {
+      const { passwordEnabled: _passwordEnabled, ...rawData } = toRaw(data)
       return {
-        ...toRaw(data),
+        ...rawData,
         title: data.title?.trim() || defaultTitle.value,
         slug: data.slug.trim() || undefined,
-        password:
-          data.password && data.password.length > 0 ? data.password : null,
+        password: passwordCheck.password,
         publicAt: data.publicAt
           ? (() => {
               const date = new Date(data.publicAt)
@@ -301,30 +299,58 @@ const NoteWriteView = defineComponent(() => {
     }
 
     const draftId = serverDraft.draftId.value
+    const draftVersion = serverDraft.lastSavedVersion.value || undefined
 
     if (actualRefId.value) {
       if (!isString(actualRefId.value)) return
       const result = await notesApi.update(actualRefId.value, {
         ...parseDataToPayload(),
         draftId,
+        draftVersion,
       })
-      data.text = result.text
-      data.images = (result as any).images || []
-      serverDraft.syncMemory()
-      toast.success('修改成功')
+      const editedDuringSubmit =
+        serverDraft.getCurrentSnapshot() !== submitSnapshot
+      if (editedDuringSubmit) {
+        serverDraft.syncMemory(submitSnapshot)
+        void serverDraft.saveDraft()
+        toast.info('已发布上一版内容；发布期间的新修改已保留并正在保存草稿')
+      } else {
+        data.text = result.text
+        data.images = (result as any).images || []
+        serverDraft.syncMemory(submitSnapshot)
+        if ((result as any).draftPublishConflict) {
+          toast.warning('修改已发布，但检测到草稿在发布期间已有更新版本，已保留新草稿')
+        } else {
+          toast.success('修改成功')
+        }
+      }
     } else {
       const payload = parseDataToPayload()
       const result = await notesApi.create({
         ...payload,
         draftId,
+        draftVersion,
       } as CreateNoteData)
+      const editedDuringSubmit =
+        serverDraft.getCurrentSnapshot() !== submitSnapshot
       data.id = result.id
-      data.text = result.text
-      data.images = (result as any).images || []
       nid.value = result.nid
-      serverDraft.syncMemory()
-      await router.replace({ query: { id: result.id } })
-      toast.success('发布成功')
+      serverDraft.bindRefId(result.id)
+      if (editedDuringSubmit) {
+        serverDraft.syncMemory(submitSnapshot)
+        void serverDraft.saveDraft()
+        toast.info('已发布上一版内容；发布期间的新修改已保留并正在保存草稿')
+      } else {
+        data.text = result.text
+        data.images = (result as any).images || []
+        serverDraft.syncMemory(submitSnapshot)
+        await router.replace({ query: { id: result.id } })
+        if ((result as any).draftPublishConflict) {
+          toast.warning('日记已发布，但检测到草稿在发布期间已有更新版本，已保留新草稿')
+        } else {
+          toast.success('发布成功')
+        }
+      }
     }
   }
 
@@ -349,6 +375,8 @@ const NoteWriteView = defineComponent(() => {
         isSaving={serverDraft.isSaving}
         hasUnsavedChanges={serverDraft.hasUnsavedChanges}
         lastSavedTime={serverDraft.lastSavedTime}
+        saveError={serverDraft.saveError}
+        onRetry={serverDraft.saveImmediately}
       />,
     )
 
@@ -387,7 +415,7 @@ const NoteWriteView = defineComponent(() => {
   return () => (
     <>
       <WriteEditor
-        key={data.id}
+        key={editorKey.value}
         loading={loading.value}
         autoFocus={isEditing.value ? 'content' : 'title'}
         title={data.title}
@@ -545,8 +573,9 @@ const NoteWriteView = defineComponent(() => {
           description="启用后需要输入密码才能查看"
           modelValue={enablePassword.value}
           onUpdate={(e) => {
+            data.passwordEnabled = e
             if (e) {
-              data.password = ''
+              if (data.password === null) data.password = ''
             } else {
               data.password = null
             }
@@ -555,10 +584,18 @@ const NoteWriteView = defineComponent(() => {
 
         {enablePassword.value && (
           <div class="mb-4 ml-4 border-l-2 border-neutral-200 pl-4 dark:border-neutral-700">
-            <FormField label="输入密码">
+            <FormField
+              label="输入密码"
+              description={
+                !data.password?.trim()
+                  ? '请输入非空密码，或关闭上方「设定密码」开关后再发布'
+                  : undefined
+              }
+            >
               <NInput
                 placeholder="设置访问密码"
                 type="password"
+                status={!data.password?.trim() ? 'error' : undefined}
                 value={data.password}
                 inputProps={{
                   name: 'note-password',
@@ -660,6 +697,13 @@ const NoteWriteView = defineComponent(() => {
         draftLabel={listModal.draftLabel}
         onSelect={listModal.onSelect}
         onCreate={listModal.onCreate}
+      />
+
+      <DraftLoadErrorModal
+        show={draftLoadState.failed.value}
+        error={draftLoadState.error.value}
+        onRetry={draftLoadState.retry}
+        onStartFresh={draftLoadState.startFresh}
       />
     </>
   )

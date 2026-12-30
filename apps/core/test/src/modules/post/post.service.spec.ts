@@ -440,8 +440,15 @@ describe('PostService', () => {
       expect(mockDraftService.linkToPublished).toHaveBeenCalledWith(
         'draft-123',
         expect.any(String),
+        'posts',
       )
-      expect(mockDraftService.markAsPublished).toHaveBeenCalledWith('draft-123')
+      expect(mockDraftService.markAsPublished).toHaveBeenCalledWith(
+        'draft-123',
+        expect.objectContaining({
+          refType: 'posts',
+          refId: expect.any(String),
+        }),
+      )
     })
 
     it('should not allow future created date', async () => {
@@ -656,6 +663,151 @@ describe('PostService', () => {
       } as any)
 
       expect(relatedPost.save).toHaveBeenCalled()
+    })
+
+    it('[26] preserves bidirectional relations when only categoryId is updated (relatedId omitted)', async () => {
+      mockCategoryService.findCategoryById.mockImplementation((id: string) =>
+        Promise.resolve({ _id: id, id, name: 'Cat', slug: id }),
+      )
+      const postB = {
+        _id: 'post-b',
+        id: 'post-b',
+        title: 'B',
+        slug: 'b',
+        categoryId: 'valid-category-id',
+        related: ['post-1'],
+        save: vi.fn().mockImplementation(async function () {
+          return this
+        }),
+      }
+      const postC = {
+        _id: 'post-c',
+        id: 'post-c',
+        title: 'C',
+        slug: 'c',
+        categoryId: 'valid-category-id',
+        related: ['post-1'],
+        save: vi.fn().mockImplementation(async function () {
+          return this
+        }),
+      }
+      mockPosts[0].related = ['post-b', 'post-c']
+      mockPosts.push(postB, postC)
+
+      const updated = await postService.updateById('post-1', {
+        categoryId: 'another-category-id' as any,
+      })
+
+      expect(updated.related).toEqual(['post-b', 'post-c'])
+      expect(postB.related).toEqual(['post-1'])
+      expect(postC.related).toEqual(['post-1'])
+    })
+
+    it('[26] preserves bidirectional relations when only isPublished is toggled (relatedId omitted)', async () => {
+      const postB = {
+        _id: 'post-b',
+        id: 'post-b',
+        title: 'B',
+        slug: 'b',
+        categoryId: 'valid-category-id',
+        related: ['post-1'],
+        save: vi.fn().mockImplementation(async function () {
+          return this
+        }),
+      }
+      mockPosts[0].related = ['post-b']
+      mockPosts.push(postB)
+
+      const updated = await postService.updateById('post-1', {
+        isPublished: false,
+      })
+
+      expect(updated.isPublished).toBe(false)
+      expect(updated.related).toEqual(['post-b'])
+      expect(postB.related).toEqual(['post-1'])
+    })
+
+    it('[27] replaces partial relations: preserves submitted order, removes back-ref from removed post, adds to newly added post', async () => {
+      const postB = {
+        _id: 'post-b',
+        id: 'post-b',
+        title: 'B',
+        slug: 'b',
+        categoryId: 'valid-category-id',
+        related: ['post-1'],
+        save: vi.fn().mockImplementation(async function () {
+          return this
+        }),
+      }
+      const postC = {
+        _id: 'post-c',
+        id: 'post-c',
+        title: 'C',
+        slug: 'c',
+        categoryId: 'valid-category-id',
+        related: ['post-1'],
+        save: vi.fn().mockImplementation(async function () {
+          return this
+        }),
+      }
+      const postD = {
+        _id: 'post-d',
+        id: 'post-d',
+        title: 'D',
+        slug: 'd',
+        categoryId: 'valid-category-id',
+        related: [],
+        save: vi.fn().mockImplementation(async function () {
+          return this
+        }),
+      }
+      mockPosts[0].related = ['post-b', 'post-c']
+      // Order in mockPosts is B, C, D — we submit [D, C] to prove submitted order is preserved
+      mockPosts.push(postB, postC, postD)
+
+      const updated = await postService.updateById('post-1', {
+        relatedId: ['post-d', 'post-c'],
+      } as any)
+
+      expect(updated.related).toEqual(['post-d', 'post-c'])
+      expect(postB.related).toEqual([])
+      expect(postC.related).toEqual(['post-1'])
+      expect(postD.related).toEqual(['post-1'])
+    })
+
+    it('[26][27] clears bidirectional relations when relatedId: [] is explicitly passed', async () => {
+      const postB = {
+        _id: 'post-b',
+        id: 'post-b',
+        title: 'B',
+        slug: 'b',
+        categoryId: 'valid-category-id',
+        related: ['post-1'],
+        save: vi.fn().mockImplementation(async function () {
+          return this
+        }),
+      }
+      const postC = {
+        _id: 'post-c',
+        id: 'post-c',
+        title: 'C',
+        slug: 'c',
+        categoryId: 'valid-category-id',
+        related: ['post-1'],
+        save: vi.fn().mockImplementation(async function () {
+          return this
+        }),
+      }
+      mockPosts[0].related = ['post-b', 'post-c']
+      mockPosts.push(postB, postC)
+
+      const updated = await postService.updateById('post-1', {
+        relatedId: [],
+      } as any)
+
+      expect(updated.related).toEqual([])
+      expect(postB.related).toEqual([])
+      expect(postC.related).toEqual([])
     })
   })
 

@@ -37,6 +37,7 @@ interface ContentLike {
   text: string
   contentFormat?: ContentFormat | string
   content?: string
+  meta?: Record<string, any> | string | null
   history?: DraftHistoryModel[]
 }
 
@@ -80,6 +81,7 @@ function documentMedia(doc: ContentLike): string[] {
           contentFormat: entry.contentFormat,
           text: resolved.text ?? '',
           content: resolved.content,
+          meta: (resolved as any).meta ?? (entry as any).meta,
         }))
           urls.add(url)
       } catch (error) {
@@ -254,6 +256,7 @@ export class FileReferenceService {
         text: 1,
         content: 1,
         contentFormat: 1,
+        meta: 1,
         history: 1,
         socialIds: 1,
         readerId: 1,

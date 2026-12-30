@@ -1,7 +1,7 @@
 import "server-only";
 import type { Metadata } from "next";
 import { unstable_rethrow } from "next/navigation";
-import { getArticleTranslation, getCategories, getNote, getPage, getPost, getSiteDescription, getSiteSettings, siteName } from "./blog-data";
+import { getArticleTranslation, getCategories, getPage, getPost, getPublicNote, getSiteDescription, getSiteSettings, siteName } from "./blog-data";
 import { defaultLocale, localizeHref, ogLocale } from "./i18n/config";
 import { excerpt } from "./excerpt";
 import { ogSize } from "./og";
@@ -78,7 +78,8 @@ export async function noteMetadata(params: Promise<{ nid: string }>) {
   const { nid } = await params;
   return safe(async () => {
     if (!/^[1-9]\d*$/.test(nid) || !Number.isSafeInteger(Number(nid))) return null;
-    const note = await getNote(Number(nid));
+    // 严格匿名读取：绝不读取访客解锁 Cookie，且拒绝未到 publicAt 的定时手记
+    const note = await getPublicNote(Number(nid));
     if (!note || note.locked) return null;
     const { title, description } = await inLocale(note.id, note.title, lead(note.text));
     return describe(title, description, "article", `/notes/${nid}`, { type: "note", nid });

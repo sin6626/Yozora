@@ -49,6 +49,12 @@ export class DraftHistoryModel {
   @prop({ type: String })
   typeSpecificData?: string
 
+  @prop({ type: String })
+  meta?: string | null
+
+  @prop({ type: () => [ImageModel], default: undefined })
+  images?: ImageModel[]
+
   @prop({ required: true })
   savedAt: Date
 
@@ -73,7 +79,13 @@ export class DraftHistoryModel {
   baseVersion?: number
 }
 
-@index({ refType: 1, refId: 1 }, { sparse: true })
+@index(
+  { refType: 1, refId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { refId: { $exists: true, $type: 'objectId' } },
+  },
+)
 @index({ updated: -1 })
 @modelOptions({
   options: { customName: DRAFT_COLLECTION_NAME },

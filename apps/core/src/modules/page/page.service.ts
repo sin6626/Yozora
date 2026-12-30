@@ -38,10 +38,12 @@ export class PageService {
     return this.pageModel
   }
 
-  public async create(doc: PageModel & { draftId?: string }) {
+  public async create(
+    doc: PageModel & { draftId?: string; draftVersion?: number },
+  ) {
     this.contentProjectionService.populateText(doc)
 
-    const { draftId } = doc
+    const { draftId, draftVersion } = doc
     const count = await this.model.countDocuments({})
     if (count >= 10) {
       throw new BizException(ErrorCodeEnum.MaxCountLimit)
@@ -59,10 +61,22 @@ export class PageService {
         : undefined,
     })
 
-    // 处理草稿：标记为已发布，并关联到新创建的页面
+    // 处理草稿：仅在草稿类型与预期版本匹配时原子标记为已发布
+    let draftPublishConflict = false
     if (draftId) {
-      await this.draftService.linkToPublished(draftId, res.id)
-      await this.draftService.markAsPublished(draftId)
+      await this.draftService.linkToPublished(
+        draftId,
+        res.id,
+        DraftRefType.Page,
+      )
+      const marked = await this.draftService.markAsPublished(draftId, {
+        refType: DraftRefType.Page,
+        refId: res.id,
+        expectedVersion: draftVersion,
+      })
+      if (marked && marked.matched === false) {
+        draftPublishConflict = true
+      }
     }
 
     scheduleManager.schedule(async () => {
@@ -96,12 +110,19 @@ export class PageService {
       },
     )
 
+    if (draftPublishConflict) {
+      const plain =
+        typeof (res as any).toObject === 'function'
+          ? (res as any).toObject()
+          : { ...(res as any) }
+      return { ...plain, draftPublishConflict: true }
+    }
     return res
   }
 
   public async updateById(
     id: string,
-    doc: Partial<PageModel> & { draftId?: string },
+    doc: Partial<PageModel> & { draftId?: string; draftVersion?: number },
   ) {
     const oldDoc = await this.model.findById(id).lean()
     if (!oldDoc) {
@@ -109,7 +130,7 @@ export class PageService {
     }
     this.contentProjectionService.populateText(doc, oldDoc)
 
-    const { draftId } = doc
+    const { draftId, draftVersion } = doc
 
     if (['text', 'title', 'subtitle'].some((key) => isDefined(doc[key]))) {
       doc.modified = new Date()
@@ -135,9 +156,16 @@ export class PageService {
       throw new NoContentCanBeModifiedException()
     }
 
-    // 处理草稿：标记为已发布
+    // 处理草稿：仅在草稿类型与预期版本匹配时原子标记为已发布
+    let draftPublishConflict = false
     if (draftId) {
-      await this.draftService.markAsPublished(draftId)
+      const marked = await this.draftService.markAsPublished(draftId, {
+        refType: DraftRefType.Page,
+        expectedVersion: draftVersion,
+      })
+      if (marked && marked.matched === false) {
+        draftPublishConflict = true
+      }
     }
 
     scheduleManager.schedule(async () => {
@@ -168,6 +196,10 @@ export class PageService {
         ),
       ])
     })
+
+    return draftPublishConflict
+      ? { ...newDoc, draftPublishConflict: true }
+      : newDoc
   }
 
   async deleteById(id: string) {

@@ -16,8 +16,19 @@ export interface DraftData {
   contentFormat?: 'markdown' | 'lexical' | 'plate'
   content?: string
   images?: any[]
-  meta?: Record<string, any>
+  meta?: Record<string, any> | null
   typeSpecificData: TypeSpecificData
+}
+
+const DEFAULT_RETRY_DELAYS_MS = [3000, 6000, 12000]
+
+function isTransientSaveError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return true
+  const err = error as { name?: string; statusCode?: number; status?: number }
+  if (err.name === 'SystemError') return true
+  const status = err.statusCode ?? err.status
+  if (typeof status !== 'number') return true
+  return status >= 500 || status === 408 || status === 429
 }
 
 export const useServerDraft = (
@@ -25,10 +36,12 @@ export const useServerDraft = (
   options: {
     /** 关联的已发布内容 ID（编辑模式） */
     refId?: string
-    /** 当前草稿 ID（从 URL 获取） */
+    /** 路由中的待加载草稿 ID（仅作参考，必须加载成功且类型匹配后才绑定为写目标） */
     draftId?: string
     /** 自动保存间隔（毫秒） */
     interval?: number
+    /** 网络/服务端错误退避重试间隔列表（毫秒） */
+    retryDelaysMs?: number[]
     /** 获取当前数据的函数 */
     getData: () => DraftData
     /** 草稿首次创建时的回调（用于更新 URL） */
@@ -40,36 +53,57 @@ export const useServerDraft = (
   const {
     refId,
     interval = 10000,
+    retryDelaysMs = DEFAULT_RETRY_DELAYS_MS,
     getData,
     onDraftCreated,
     onTitleFallback,
   } = options
 
-  const draftId = ref<string | undefined>(options.draftId)
+  // 绝不将路由上的 draftId 预填为写目标；只有 loadDraftById 成功且 refType 匹配才绑定
+  const draftId = ref<string | undefined>(undefined)
   const currentRefId = ref<string | undefined>(refId)
   const lastSavedVersion = ref(0)
   const isSaving = ref(false)
   const lastSavedTime = ref<Date | null>(null)
+  const saveError = ref<string | null>(null)
+  const loadError = ref<string | null>(null)
   const memoPreviousData = ref<string | null>(null)
   let lastFailedSnapshot: string | null = null
+  let retryCount = 0
+  let retryTimer: ReturnType<typeof setTimeout> | null = null
+  let writeBlockedByLoadFailure = false
   let stateEpoch = 0
   let pendingSave: Promise<void> | null = null
   let disposed = false
   let autoSaveTimer: ReturnType<typeof setInterval> | null = null
 
+  const clearRetryTimer = () => {
+    if (retryTimer) {
+      clearTimeout(retryTimer)
+      retryTimer = null
+    }
+  }
+
   const resetFailureGuard = () => {
     lastFailedSnapshot = null
+    saveError.value = null
+    retryCount = 0
+    clearRetryTimer()
     stateEpoch += 1
   }
 
   const getSnapshot = (data: DraftData) =>
     JSON.stringify({
       ...data,
+      meta: data.meta ?? null,
       text: isRichFormat(data.contentFormat) ? undefined : data.text,
       content: isRichFormat(data.contentFormat)
         ? richContentForComparison(data.content)
         : data.content,
     })
+
+  const getCurrentSnapshot = () =>
+    getSnapshot(JSON.parse(JSON.stringify(getData())))
 
   const hasChanges = (data: DraftData) =>
     getSnapshot(data) !== memoPreviousData.value
@@ -80,8 +114,25 @@ export const useServerDraft = (
       ? hasRichContent(data.content)
       : hasMarkdownContent(data.text))
 
-  const doSave = (saveOptions?: { force?: boolean }): Promise<void> => {
-    if (disposed || pendingSave) return pendingSave ?? Promise.resolve()
+  const scheduleTransientRetry = (attemptEpoch: number, snapshot: string) => {
+    clearRetryTimer()
+    if (disposed || retryCount >= retryDelaysMs.length) return
+    const delay = retryDelaysMs[retryCount]
+    retryCount += 1
+    retryTimer = setTimeout(() => {
+      retryTimer = null
+      if (disposed || attemptEpoch !== stateEpoch) return
+      if (getCurrentSnapshot() !== snapshot) return
+      void doSave({ isRetry: true })
+    }, delay)
+  }
+
+  const doSave = (saveOptions?: {
+    force?: boolean
+    isRetry?: boolean
+  }): Promise<void> => {
+    if (disposed || writeBlockedByLoadFailure) return Promise.resolve()
+    if (pendingSave) return pendingSave
     const data: DraftData = JSON.parse(JSON.stringify(getData()))
     // Legacy Lexical documents are read-only; never autosave or write them back.
     if (data.contentFormat === 'lexical') return Promise.resolve()
@@ -102,6 +153,11 @@ export const useServerDraft = (
     }
     if (saveOptions?.force) {
       lastFailedSnapshot = null
+      retryCount = 0
+      clearRetryTimer()
+    }
+    if (!saveOptions?.isRetry) {
+      clearRetryTimer()
     }
     const attemptEpoch = stateEpoch
     isSaving.value = true
@@ -136,11 +192,22 @@ export const useServerDraft = (
         lastSavedTime.value = new Date()
       } catch (error) {
         console.error('[Draft] Save failed:', error)
+        const message =
+          error instanceof Error && error.message
+            ? error.message
+            : '草稿保存失败'
+        saveError.value = message
         if (
           attemptEpoch === stateEpoch &&
           getSnapshot(JSON.parse(JSON.stringify(getData()))) === snapshot
         ) {
-          lastFailedSnapshot = snapshot
+          if (isTransientSaveError(error)) {
+            // 网络/服务端瞬时错误：不永久跳过未修改快照，按上限退避重试并在联网恢复时重触发
+            scheduleTransientRetry(attemptEpoch, snapshot)
+          } else {
+            // 业务/参数校验错误：对同一未修改快照去重，避免每 10 秒重复报错
+            lastFailedSnapshot = snapshot
+          }
         }
       }
     })().finally(() => {
@@ -150,31 +217,81 @@ export const useServerDraft = (
     return pendingSave
   }
 
+  const handleOnline = () => {
+    if (disposed || writeBlockedByLoadFailure) return
+    if (saveError.value && !checkIsSynced()) {
+      retryCount = 0
+      clearRetryTimer()
+      void doSave({ isRetry: true })
+    }
+  }
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('online', handleOnline)
+  }
+
+  const syncFromDraft = (draft: DraftModel) => {
+    if (!draft?.id) return
+    draftId.value = draft.id
+    writeBlockedByLoadFailure = false
+    loadError.value = null
+    lastSavedVersion.value = draft.version
+    lastSavedTime.value = new Date(draft.updated || draft.created || Date.now())
+    if (draft.refId) {
+      currentRefId.value = draft.refId
+    }
+  }
+
+  const clearDraftTarget = () => {
+    draftId.value = undefined
+    writeBlockedByLoadFailure = false
+    loadError.value = null
+    lastSavedVersion.value = 0
+    lastSavedTime.value = null
+    memoPreviousData.value = null
+    resetFailureGuard()
+  }
+
+  const bindRefId = (id: string) => {
+    currentRefId.value = id
+  }
+
   // 加载指定 ID 的草稿
   const loadDraftById = async (id: string): Promise<DraftModel | null> => {
+    loadError.value = null
     try {
       const draft = await draftsApi.getById(id)
-      if (draft?.id) {
-        draftId.value = draft.id
-        lastSavedVersion.value = draft.version
-        lastSavedTime.value = new Date(draft.updated)
-        memoPreviousData.value = getSnapshot({
-          title: draft.title,
-          text: draft.text,
-          contentFormat: draft.contentFormat,
-          content: draft.content,
-          images: draft.images,
-          meta: draft.meta,
-          typeSpecificData: draft.typeSpecificData || {},
-        })
-        resetFailureGuard()
-        // 更新关联的已发布内容 ID
-        if (draft.refId) {
-          currentRefId.value = draft.refId
-        }
+      if (!draft?.id) {
+        draftId.value = undefined
+        writeBlockedByLoadFailure = true
+        loadError.value = '未找到该草稿，请重试或改为新建草稿'
+        return null
       }
+      if (draft.refType && draft.refType !== refType) {
+        draftId.value = undefined
+        writeBlockedByLoadFailure = true
+        loadError.value = '该草稿与当前写作类型不匹配，已阻止覆盖'
+        return null
+      }
+      syncFromDraft(draft)
+      memoPreviousData.value = getSnapshot({
+        title: draft.title,
+        text: draft.text,
+        contentFormat: draft.contentFormat,
+        content: draft.content,
+        images: draft.images,
+        meta: draft.meta ?? null,
+        typeSpecificData: draft.typeSpecificData || {},
+      })
+      resetFailureGuard()
       return draft
-    } catch {
+    } catch (error) {
+      draftId.value = undefined
+      writeBlockedByLoadFailure = true
+      loadError.value =
+        error instanceof Error && error.message
+          ? `草稿加载失败：${error.message}`
+          : '草稿加载失败，请重试'
       return null
     }
   }
@@ -187,16 +304,14 @@ export const useServerDraft = (
     try {
       const draft = await draftsApi.getByRef(type, id)
       if (draft?.id) {
-        draftId.value = draft.id
-        lastSavedVersion.value = draft.version
-        lastSavedTime.value = new Date(draft.updated)
+        syncFromDraft(draft)
         memoPreviousData.value = getSnapshot({
           title: draft.title,
           text: draft.text,
           contentFormat: draft.contentFormat,
           content: draft.content,
           images: draft.images,
-          meta: draft.meta,
+          meta: draft.meta ?? null,
           typeSpecificData: draft.typeSpecificData || {},
         })
         resetFailureGuard()
@@ -229,6 +344,7 @@ export const useServerDraft = (
         typeSpecificData: {},
       })
       draftId.value = response.id
+      writeBlockedByLoadFailure = false
       lastSavedVersion.value = response.version
       lastSavedTime.value = new Date(response.updated || response.created)
       return response
@@ -243,11 +359,7 @@ export const useServerDraft = (
 
     try {
       await draftsApi.delete(draftId.value)
-      draftId.value = undefined
-      lastSavedVersion.value = 0
-      lastSavedTime.value = null
-      memoPreviousData.value = null
-      resetFailureGuard()
+      clearDraftTarget()
     } catch (error) {
       console.error('[Draft] Delete failed:', error)
     }
@@ -272,14 +384,18 @@ export const useServerDraft = (
     }
   }
 
-  const saveImmediately = async () => {
+  const waitForPendingSave = async () => {
     while (pendingSave) await pendingSave
+  }
+
+  const saveImmediately = async () => {
+    await waitForPendingSave()
     await doSave({ force: true })
   }
 
-  // 更新记忆数据（用于初始化后同步）
-  const syncMemory = () => {
-    memoPreviousData.value = getSnapshot(getData())
+  // 更新记忆数据（支持传入显式提交快照，避免发布期间的新修改被误标为已保存）
+  const syncMemory = (baselineSnapshot?: string) => {
+    memoPreviousData.value = baselineSnapshot ?? getCurrentSnapshot()
     resetFailureGuard()
   }
 
@@ -292,10 +408,14 @@ export const useServerDraft = (
     return !hasChanges(data)
   }
 
-  // 组件卸载时停止自动保存
+  // 组件卸载时停止自动保存并清理监听
   onUnmounted(() => {
     disposed = true
     stopAutoSave()
+    clearRetryTimer()
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('online', handleOnline)
+    }
   })
 
   return {
@@ -305,10 +425,17 @@ export const useServerDraft = (
     isSaving: computed(() => isSaving.value),
     lastSavedTime: computed(() => lastSavedTime.value),
     lastSavedVersion: computed(() => lastSavedVersion.value),
+    saveError: computed(() => saveError.value),
+    loadError: computed(() => loadError.value),
     hasUnsavedChanges: computed(() => !checkIsSynced()),
 
     saveDraft: () => doSave(),
     saveImmediately,
+    waitForPendingSave,
+    getCurrentSnapshot,
+    syncFromDraft,
+    clearDraftTarget,
+    bindRefId,
     loadDraftById,
     loadDraftByRef,
     getNewDrafts,

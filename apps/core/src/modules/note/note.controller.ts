@@ -90,9 +90,11 @@ export class NoteController {
     // 相邻手记：带密码的也连上，但只给标题等（redactLockedNotes）；定时公开的到点前不露
     const condition = isAuthenticated ? {} : listedNoteCondition()
 
-    if (!isAuthenticated && this.noteService.checkNoteIsSecret(current)) {
-      current.text = ''
-      current.content = undefined
+    if (
+      !isAuthenticated &&
+      (!current.isPublished || this.noteService.checkNoteIsSecret(current))
+    ) {
+      throw new CannotFindException()
     }
 
     if (
@@ -617,8 +619,19 @@ export class NoteController {
   @Put('/:id')
   @Auth()
   async modify(@Body() body: NoteDto, @Param() params: MongoIdDto) {
-    await this.noteService.updateById(params.id, body as unknown as NoteModel)
-    return this.noteService.findOneByIdOrNid(params.id)
+    const updated = await this.noteService.updateById(
+      params.id,
+      body as unknown as NoteModel,
+    )
+    const note = await this.noteService.findOneByIdOrNid(params.id)
+    if ((updated as any)?.draftPublishConflict && note) {
+      const plain =
+        typeof (note as any).toObject === 'function'
+          ? (note as any).toObject()
+          : note
+      return { ...plain, draftPublishConflict: true }
+    }
+    return note
   }
 
   @Patch('/:id')

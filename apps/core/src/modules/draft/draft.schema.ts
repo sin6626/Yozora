@@ -42,6 +42,7 @@ export const UpdateDraftSchema = CreateDraftSchema.extend({
     .enum(CONTENT_FORMATS)
     .optional(),
   meta: z.record(z.string(), z.any()).optional().nullable(),
+  expectedVersion: z.number().int().min(1).optional(),
 }).partial()
 
 export class UpdateDraftDto extends createZodDto(UpdateDraftSchema) {}
