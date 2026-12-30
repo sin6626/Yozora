@@ -1,6 +1,7 @@
 import { CircleAlert, CircleCheck, Info, MessageCircle, TriangleAlert } from "lucide-react";
 import Link from "./locale-provider";
 import { getNotesByTopic, getTimeline, getTopics } from "../lib/blog-data";
+import { noteHref } from "../lib/content-urls";
 import { formatDate } from "../lib/date";
 import { getLocale, getT } from "../lib/i18n/server";
 import { aroundCurrent, type BannerType, type NoteBanner as Banner } from "../lib/note-extras";
@@ -60,7 +61,7 @@ export async function NoteTopicCard({ topic: ref, noteId }: { topic: TopicRef; n
         <ol className="note-stars" aria-label={t.notes.topicRecent}>
           {recent.map((note) => (
             <li key={note.id}>
-              <Link href={`/notes/${note.nid}`}><span className="note-stars-title" lang={note.titleLang}>{note.locked && <LockedMark label={t.entry.locked} />}{note.title}</span><time dateTime={note.created}>{formatDate(note.created)}</time></Link>
+              <Link href={noteHref(note)}><span className="note-stars-title" lang={note.titleLang}>{note.locked && <LockedMark label={t.entry.locked} />}{note.title}</span><time dateTime={note.created}>{formatDate(note.created)}</time></Link>
             </li>
           ))}
         </ol>
@@ -84,7 +85,7 @@ export async function NoteTimeline({ noteId }: { noteId: string }) {
         <ol className="note-stars">
           {notes.map((note) => (
             <li key={note.id}>
-              <Link href={`/notes/${note.nid}`} aria-current={note.id === noteId ? "page" : undefined} title={note.title}>
+              <Link href={noteHref(note)} aria-current={note.id === noteId ? "page" : undefined} title={note.title}>
                 <span className="note-stars-title" lang={note.titleLang}>{note.locked && <LockedMark label={t.entry.locked} />}{note.title}</span>
               </Link>
             </li>

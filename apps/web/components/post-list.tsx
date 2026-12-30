@@ -1,8 +1,10 @@
 import type { CategoryModel } from "@mx-space/api-client";
 import Link from "./locale-provider";
-import { notFound, unstable_rethrow } from "next/navigation";
+import { notFound, permanentRedirect, unstable_rethrow } from "next/navigation";
 import { Suspense } from "react";
-import { getCategories, getMatchedPosts, getPosts } from "../lib/blog-data";
+import { getCategories, getMatchedPosts, getPosts, resolveCategoryBySlug } from "../lib/blog-data";
+import { categoryHref } from "../lib/content-urls";
+import { localizeHref } from "../lib/i18n/config";
 import { readText } from "../lib/search-params";
 import { ActiveFilter, Pagination, listHref } from "./list-filters";
 import PostTagDrawer from "./post-sidebar";
@@ -94,7 +96,13 @@ export default async function PostList({ searchParams, params }: PostListProps) 
     if (filter.kind === "category") {
       const slug = filter.slug;
       category = categories.find((item) => item.slug === slug);
-      if (!category) notFound();
+      if (!category) {
+        const resolved = await resolveCategoryBySlug(slug);
+        if (resolved && resolved.slug !== slug) {
+          permanentRedirect(localizeHref(listHref(categoryHref(resolved.slug), {}, page), locale));
+        }
+        notFound();
+      }
     }
     result = filter.kind === "tag" ? await getMatchedPosts({ tag: filter.name }, page, locale)
       : filter.kind === "search" ? await getMatchedPosts({ keyword: filter.keyword }, page, locale)

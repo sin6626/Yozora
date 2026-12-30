@@ -2,8 +2,10 @@ import { ArticleNotifications, ReadCount, ReadingCount } from "./notifications";
 import IslandReading from "./island-reading";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import Link from "./locale-provider";
-import { notFound, unstable_rethrow } from "next/navigation";
+import { notFound, permanentRedirect, unstable_rethrow } from "next/navigation";
 import { getPost, getSiteContent, getSiteSettings, getTimeline } from "../lib/blog-data";
+import { postHref } from "../lib/content-urls";
+import { localizeHref } from "../lib/i18n/config";
 import PostCopyright from "./post-copyright";
 import PostOutdated from "./post-outdated";
 import { formatDate } from "../lib/date";
@@ -21,25 +23,33 @@ import BackLink from "./back-link";
 
 export default async function PostDetail({ params }: { params: Promise<{ category: string; slug: string }> }) {
   const route = await params;
-  const t = await getT();
+  const [t, locale] = await Promise.all([getT(), getLocale()]);
+  let decodedCategory: string;
+  let decodedSlug: string;
   let category: string;
   let slug: string;
   try {
-    category = encodeURIComponent(decodeURIComponent(route.category));
-    slug = encodeURIComponent(decodeURIComponent(route.slug));
+    decodedCategory = decodeURIComponent(route.category);
+    decodedSlug = decodeURIComponent(route.slug);
+    category = encodeURIComponent(decodedCategory);
+    slug = encodeURIComponent(decodedSlug);
   } catch {
     notFound();
   }
   const href = `/posts/${category}/${slug}`;
   let post: Awaited<ReturnType<typeof getPost>>;
   try {
-    post = await getPost(category, slug, await getLocale());
+    post = await getPost(category, slug, locale);
   } catch (error) {
     unstable_rethrow(error);
     return <LoadError what={t.posts.title} href={href} />;
   }
   if (!post) notFound();
-  const [ai, { copyright }, settings] = await Promise.all([loadArticleAi(post.id), getLocale().then(getSiteContent), getSiteSettings().catch(() => null)]);
+  const canonicalPath = post.category && post.slug ? postHref(post.category.slug, post.slug) : href;
+  if (post.category && post.slug && (post.category.slug !== decodedCategory || post.slug !== decodedSlug)) {
+    permanentRedirect(localizeHref(canonicalPath, locale));
+  }
+  const [ai, { copyright }, settings] = await Promise.all([loadArticleAi(post.id), getSiteContent(locale), getSiteSettings().catch(() => null)]);
   const body = ai.translation ?? post;
 
   return (
@@ -59,7 +69,7 @@ export default async function PostDetail({ params }: { params: Promise<{ categor
           <time dateTime={post.created}>{formatDate(post.created)}</time>
           <ReadCount id={post.id} count={post.count.read} />
           <ReadingCount apiUrl={getApiUrl()} id={post.id} />
-          <ArticleLanguages href={href} ai={ai} />
+          <ArticleLanguages href={canonicalPath} ai={ai} />
         </div>
       </header>
       <div className="post-list-content">
@@ -71,7 +81,7 @@ export default async function PostDetail({ params }: { params: Promise<{ categor
           <PostCopyright
             title={body.title}
             author={settings.ownerName}
-            link={`${settings.siteUrl}${href}`}
+            link={`${settings.siteUrl}${localizeHref(canonicalPath, locale)}`}
             modified={post.modified}
             license={copyright}
           />

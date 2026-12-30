@@ -87,6 +87,7 @@ const { renderToStaticMarkup } = require('react-dom/server')
   const themeConfig = runTs('apps/web/lib/theme-config.ts', { './i18n/msg': loadI18n().msg })
   const noteExtras = runTs('apps/web/lib/note-extras.ts', { './safe-url': { safeUrl: (v) => v } })
   const i18nConfig = runTs('apps/web/lib/i18n/config.ts')
+  const contentUrls = runTs('apps/web/lib/content-urls.ts')
   const mod = { exports: {} }
   vm.runInNewContext(code, {
     module: mod,
@@ -98,6 +99,7 @@ const { renderToStaticMarkup } = require('react-dom/server')
         : id === './theme-config' ? themeConfig
         : id === './note-extras' ? noteExtras
         : id === './thinking' ? { parseQuote: () => null }
+        : id === './content-urls' ? contentUrls
         : id === './i18n/config' ? i18nConfig
         : id === './i18n/data' ? { getI18nBundle: async () => ({ messages: {}, site: {}, projects: {} }) }
         : id === './safe-url' ? { safeUrl: (v) => v }
@@ -129,6 +131,7 @@ const { renderToStaticMarkup } = require('react-dom/server')
 
 // 2. Web: page-metadata.ts (32) — noteMetadata 必须调用 getPublicNote，绝不读解锁态 getNote
 {
+  const contentUrls = runTs('apps/web/lib/content-urls.ts')
   const source = readFileSync(new URL('../apps/web/lib/page-metadata.ts', import.meta.url), 'utf8')
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
   const calls = []
@@ -157,6 +160,7 @@ const { renderToStaticMarkup } = require('react-dom/server')
             getSiteDescription: async () => ({ text: 'desc', original: false }),
             getSiteSettings: async () => ({ name: 'Yozora' }),
           }
+        : id === './content-urls' ? contentUrls
         : id === './i18n/config' ? { defaultLocale: 'zh', localizeHref: (p) => p, ogLocale: () => 'zh_CN' }
         : id === './excerpt' ? { excerpt: (v) => v ?? '' }
         : id === './og' ? { ogSize: { width: 1200, height: 630 } }

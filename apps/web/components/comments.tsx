@@ -3,6 +3,7 @@ import { getComments, getLoginProviders, getSiteSettings } from "../lib/blog-dat
 import { getApiUrl } from "../lib/config";
 import { formatDate } from "../lib/date";
 import { safeUrl } from "../lib/safe-url";
+import CommentAnchorScroll from "./comment-anchor-scroll";
 import CommentForm, { type CommentRefType } from "./comment-form";
 import CommentMarkdown from "./comment-markdown";
 import CommentPin from "./comment-pin";
@@ -78,7 +79,10 @@ export default async function Comments({ refId, refType, allowComment, count }: 
       <h2 id="comments-heading">{t.comments.heading}{total > 0 && ` ${total}`}</h2>
       {closedReason ? <p className="post-meta">{closedReason}</p> : <CommentForm {...form} refId={refId} refType={refType} />}
       {data.length ? (
-        <CommentList threads={data} form={form} canReply={canReply} />
+        <>
+          <CommentList threads={data} form={form} canReply={canReply} />
+          <CommentAnchorScroll />
+        </>
       ) : !closedReason && <p className="post-empty">{t.comments.empty}</p>}
     </section>
   );

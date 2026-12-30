@@ -70,6 +70,11 @@ import {
   applyNoteDraft,
   buildNoteDraftData,
 } from '~/utils/write-draft-fields'
+import {
+  buildExternalUrl,
+  buildNotePublicPath,
+  normalizeNoteSlug,
+} from '~/utils/url-slug'
 import { getDayOfYear } from '~/utils/time'
 
 type NoteReactiveType = {
@@ -97,17 +102,6 @@ const useNoteTopic = () => {
   }
 
   return { topics, fetchTopic }
-}
-
-const buildNotePublicPath = (
-  note: Pick<NoteReactiveType, 'slug' | 'created'> & { nid?: number },
-) => {
-  if (note.slug) {
-    const date = note.created ? new Date(note.created) : new Date()
-    return `/notes/${date.getUTCFullYear()}/${date.getUTCMonth() + 1}/${date.getUTCDate()}/${note.slug}`
-  }
-
-  return note.nid ? `/notes/${note.nid}` : ''
 }
 
 const NoteWriteView = defineComponent(() => {
@@ -276,6 +270,13 @@ const NoteWriteView = defineComponent(() => {
       drawerShow.value = true
       return
     }
+    const rawSlug = data.slug.trim()
+    const normalizedSlug = rawSlug ? normalizeNoteSlug(rawSlug) : undefined
+    if (rawSlug && !normalizedSlug) {
+      toast.error('Slug 需包含有效的英文字母或数字，或留空使用 nid 路径')
+      drawerShow.value = true
+      return
+    }
 
     await serverDraft.waitForPendingSave()
     const submitSnapshot = serverDraft.getCurrentSnapshot()
@@ -285,7 +286,8 @@ const NoteWriteView = defineComponent(() => {
       return {
         ...rawData,
         title: data.title?.trim() || defaultTitle.value,
-        slug: data.slug.trim() || undefined,
+        // 显式传 null 表示清空已有 slug（Core 会 $unset 释放唯一索引）；非空则使用与 Core 一致的规范化结果
+        slug: normalizedSlug ?? null,
         password: passwordCheck.password,
         publicAt: data.publicAt
           ? (() => {
@@ -317,7 +319,11 @@ const NoteWriteView = defineComponent(() => {
       } else {
         data.text = result.text
         data.images = (result as any).images || []
-        serverDraft.syncMemory(submitSnapshot)
+        data.slug = (result as any).slug ?? ''
+        if ((result as any).created) {
+          data.created = (result as any).created
+        }
+        serverDraft.syncMemory(serverDraft.getCurrentSnapshot())
         if ((result as any).draftPublishConflict) {
           toast.warning('修改已发布，但检测到草稿在发布期间已有更新版本，已保留新草稿')
         } else {
@@ -343,7 +349,11 @@ const NoteWriteView = defineComponent(() => {
       } else {
         data.text = result.text
         data.images = (result as any).images || []
-        serverDraft.syncMemory(submitSnapshot)
+        data.slug = (result as any).slug ?? ''
+        if ((result as any).created) {
+          data.created = (result as any).created
+        }
+        serverDraft.syncMemory(serverDraft.getCurrentSnapshot())
         await router.replace({ query: { id: result.id } })
         if ((result as any).draftPublishConflict) {
           toast.warning('日记已发布，但检测到草稿在发布期间已有更新版本，已保留新草稿')
@@ -437,14 +447,22 @@ const NoteWriteView = defineComponent(() => {
         }}
         saveConfirmFn={serverDraft.checkIsSynced}
         variant="note"
-        subtitleSlot={() => (
-          <div class="flex items-center gap-2 text-sm text-neutral-500">
-            <span>{`${WEB_URL}${buildNotePublicPath({ ...data, nid: nid.value })}`}</span>
-            {hasMarkdownContent(data.text) && (
-              <AiHelperButton reactiveData={data} />
-            )}
-          </div>
-        )}
+        subtitleSlot={() => {
+          const publicPath = buildNotePublicPath({
+            slug: data.slug,
+            created: data.created,
+            nid: nid.value,
+            locked: data.passwordEnabled,
+          })
+          return (
+            <div class="flex items-center gap-2 text-sm text-neutral-500">
+              <span>{publicPath ? buildExternalUrl(WEB_URL, publicPath) : buildExternalUrl(WEB_URL, '/notes')}</span>
+              {hasMarkdownContent(data.text) && (
+                <AiHelperButton reactiveData={data} />
+              )}
+            </div>
+          )
+        }}
       />
 
       <TextBaseDrawer
@@ -462,17 +480,41 @@ const NoteWriteView = defineComponent(() => {
           label="Slug"
           description="用于 SEO 路径，留空则使用旧 nid 路径"
         >
-          <SlugInput
-            prefix={`${WEB_URL}/notes/${(() => {
-              const date = data.created ? new Date(data.created) : new Date()
-              return `${date.getUTCFullYear()}/${date.getUTCMonth() + 1}/${date.getUTCDate()}/`
-            })()}`}
-            value={data.slug}
-            onChange={(value) => {
-              data.slug = value
-            }}
-            placeholder="note-slug"
-          />
+          {(() => {
+            const raw = data.slug.trim()
+            const normalized = raw ? normalizeNoteSlug(raw) : undefined
+            const date = data.created ? new Date(data.created) : new Date()
+            const datePrefix = `${WEB_URL.replace(/\/+$/, '')}/notes/${date.getUTCFullYear()}/${date.getUTCMonth() + 1}/${date.getUTCDate()}/`
+            const slugError =
+              raw && !normalized
+                ? '无法生成有效英文/数字 slug，保存将被拒绝（请修改或留空）'
+                : undefined
+            const slugHint =
+              raw && normalized && normalized !== raw
+                ? `保存后将规范为：${normalized}`
+                : undefined
+            const resolvedPath = buildNotePublicPath({
+              slug: normalized,
+              created: data.created,
+              nid: nid.value,
+              locked: data.passwordEnabled,
+            })
+            return (
+              <SlugInput
+                prefix={datePrefix}
+                value={data.slug}
+                copyValue={
+                  resolvedPath ? buildExternalUrl(WEB_URL, resolvedPath) : undefined
+                }
+                errorText={slugError}
+                hintText={slugHint}
+                onChange={(value) => {
+                  data.slug = value
+                }}
+                placeholder="note-slug"
+              />
+            )
+          })()}
         </FormField>
 
         <div class="grid grid-cols-2 gap-3">

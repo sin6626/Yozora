@@ -63,7 +63,9 @@ export class PageController {
         limit: size,
         page,
         select: effectiveSelect,
-        sort: sortBy ? { [sortBy]: sortOrder || -1 } : { order: -1 },
+        sort: sortBy
+          ? { [sortBy]: sortOrder || -1, _id: 1 }
+          : { order: -1, modified: -1, _id: 1 },
       },
     )
 
@@ -160,11 +162,10 @@ export class PageController {
     if (typeof slug !== 'string') {
       throw new BizException(ErrorCodeEnum.InvalidSlug)
     }
-    const page = await this.pageService.model
-      .findOne({
-        slug,
-      })
-      .lean({ getters: true })
+    const page =
+      typeof this.pageService.findBySlug === 'function'
+        ? await this.pageService.findBySlug(slug)
+        : await this.pageService.model.findOne({ slug }).lean({ getters: true })
 
     if (!page) {
       throw new CannotFindException()
@@ -236,23 +237,7 @@ export class PageController {
   @Patch('/reorder')
   @Auth()
   async reorder(@Body() body: PageReorderDto) {
-    const { seq } = body
-    const orders = seq.map(($) => $.order)
-    const uniq = new Set(orders)
-    if (uniq.size !== orders.length) {
-      throw new BizException(ErrorCodeEnum.InvalidOrderValue)
-    }
-    const tasks = seq.map(({ id, order }) => {
-      return this.pageService.model.updateOne(
-        {
-          _id: id,
-        },
-        {
-          order,
-        },
-      )
-    })
-    await Promise.all(tasks)
+    await this.pageService.reorder(body.seq)
   }
 
   @Delete('/:id')

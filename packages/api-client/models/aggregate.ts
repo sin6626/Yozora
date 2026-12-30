@@ -19,7 +19,11 @@ export interface AggregateRoot {
     'disableComment' | 'allowGuestComment'
   >
   categories: CategoryModel[]
-  pageMeta: Pick<PageModel, 'title' | 'id' | 'slug' | 'order'>[] | null
+  pageMeta:
+    | (Pick<PageModel, 'title' | 'id' | 'slug' | 'order'> & {
+        modified?: string | null
+      })[]
+    | null
   /**
    * @available 4.2.2
    */
@@ -66,6 +70,7 @@ export interface TimelineData {
     NoteModel,
     | 'id'
     | 'nid'
+    | 'slug'
     | 'title'
     | 'weather'
     | 'mood'
@@ -92,6 +97,7 @@ export interface LatestNoteItem extends Pick<
   | 'id'
   | 'title'
   | 'nid'
+  | 'slug'
   | 'created'
   | 'modified'
   | 'mood'

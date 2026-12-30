@@ -148,7 +148,7 @@ export class MarkdownService {
   async extractAllArticle() {
     const [posts, notes, pages] = await Promise.all([
       this.postModel.find().populate('category').lean(),
-      this.noteModel.find().lean(),
+      this.noteModel.find().select('+password').lean(),
       this.pageModel.find().lean(),
     ])
     return {

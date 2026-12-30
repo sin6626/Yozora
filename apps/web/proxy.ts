@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { defaultLocale, isKnownLanguage, isLocale, localeCookie, pickLocale, siteLocales, splitLocale } from "./lib/i18n/config";
+import { defaultLocale, isKnownLanguage, isLocale, localeCookie, localizeHref, pickLocale, siteLocales, splitLocale } from "./lib/i18n/config";
 
 // 站点语言的入口（2026-10-30 参照 Shiro；2026-11-05 起开哪些语言由后台“设置 → AI → i18n 语言”决定）：页面都在 app/[locale] 下。
 // - 开着的语言 /en/… 原样放行；/zh/… 跳到不带前缀的地址（中文只有一个地址）。
@@ -8,8 +8,32 @@ import { defaultLocale, isKnownLanguage, isLocale, localeCookie, pickLocale, sit
 // - 不带前缀的地址：读者手动选过语言（Cookie NEXT_LOCALE）就听他的，没选过看浏览器首选语言（Accept-Language）；
 //   是开着的外文就跳到带前缀的地址，否则在内部改写成 /zh/…，地址栏不变。
 // 规则检查：scripts/verify-i18n.mjs（纯函数）、scripts/e2e/i18n.mjs（真实请求）。
-// 静态文件（public 里的图片、feed.xml、robots.txt、sitemap.xml 等）不处理；只看最后一段的扩展名，文章 slug 里带点（如 v1.2）照常处理
-const staticFile = /\.(?:ico|png|jpe?g|gif|webp|avif|mp4|svg|txt|xml|json|webmanifest|js|css|map|woff2?)$/i;
+
+const rootStaticFiles = new Set([
+  "/robots.txt",
+  "/sitemap.xml",
+  "/feed.xml",
+  "/notebook/feed.xml",
+  "/favicon.ico",
+  "/manifest.webmanifest",
+  "/apple-icon.png",
+  "/icon.png",
+  "/opengraph-image.png",
+  "/twitter-image.png",
+]);
+const staticDirPrefixes = ["/assets/", "/images/", "/live2d/", "/fonts/", "/static/", "/sample-media/"];
+// 仅放行单段根路径的静态资源文件（如 /favicon.png），不放行多段内容路径（如 /posts/dev/v1.json、/en/posts/dev/v1.json）
+const rootSingleSegmentAsset = /^\/[^/]+\.(?:ico|png|jpe?g|gif|webp|avif|mp4|svg|txt|xml|json|webmanifest|js|css|map|woff2?)$/i;
+
+export function isSystemBypassPath(pathname: string): boolean {
+  return pathname === "/api" || pathname.startsWith("/api/") || pathname === "/_next" || pathname.startsWith("/_next/");
+}
+
+export function isStaticAssetPath(pathname: string): boolean {
+  if (rootStaticFiles.has(pathname)) return true;
+  if (staticDirPrefixes.some((prefix) => pathname.startsWith(prefix))) return true;
+  return rootSingleSegmentAsset.test(pathname);
+}
 
 // 内部改写成 /zh/… 时加在请求上的标记
 const rewriteMark = "x-locale-rewrite";
@@ -53,9 +77,24 @@ const withVary = (response: NextResponse) => {
 
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
-  if (staticFile.test(pathname)) return NextResponse.next();
+  if (isSystemBypassPath(pathname) || isStaticAssetPath(pathname)) return NextResponse.next();
   const locales = await enabledLocales();
   const { locale, path } = splitLocale(pathname, locales);
+
+  // 显式语言切换参数（含 ?lang=zh 从外文切回中文，以及旧版 ?lang=en / ?lang=ja）：
+  // 优先于 Cookie / Accept-Language，写入 NEXT_LOCALE 并重定向到去掉 lang 参数的目标路径。
+  const explicitLang = request.nextUrl.searchParams.get("lang");
+  if (isLocale(explicitLang, locales)) {
+    const basePath = locale ? path : pathname;
+    const target = new URL(localizeHref(basePath, explicitLang), request.url);
+    request.nextUrl.searchParams.forEach((value, key) => {
+      if (key !== "lang") target.searchParams.append(key, value);
+    });
+    const response = NextResponse.redirect(target, explicitLang === defaultLocale ? 307 : 308);
+    response.cookies.set(localeCookie, explicitLang, { path: "/", maxAge: 31536000, sameSite: "lax" });
+    return withClientHints(withVary(response));
+  }
+
   // 中文只有不带前缀的地址：外面直接访问 /zh/… 时跳回去；带改写标记的 /zh/… 放行。
   // 标记只是普通请求头、外部能伪造，所以放行后仍和外文一样走下面的小本子 404 预检，不能靠它跳过
   if (locale === defaultLocale && !request.headers.get(rewriteMark)) {
@@ -82,13 +121,6 @@ export async function proxy(request: NextRequest) {
   if (rest.length && isKnownLanguage(first)) {
     return NextResponse.redirect(new URL(`/${rest.join("/")}${search}`, request.url), 307);
   }
-  // 旧的文章翻译链接 ?lang=en / ?lang=ja（站点语言出来之前用的）跳到对应语言的地址
-  const legacy = request.nextUrl.searchParams.get("lang");
-  if (isLocale(legacy, locales) && legacy !== defaultLocale) {
-    const target = new URL(`/${legacy}${pathname === "/" ? "" : pathname}`, request.url);
-    request.nextUrl.searchParams.forEach((value, key) => key !== "lang" && target.searchParams.append(key, value));
-    return NextResponse.redirect(target, 308);
-  }
 
   const chosen = request.cookies.get(localeCookie)?.value;
   const preferred = isLocale(chosen, locales) ? chosen : pickLocale(request.headers.get("accept-language"), locales) ?? defaultLocale;
@@ -111,7 +143,7 @@ export async function proxy(request: NextRequest) {
   return withClientHints(withVary(NextResponse.rewrite(new URL(`/${defaultLocale}${pathname === "/" ? "" : pathname}${search}`, request.url), { request: { headers: requestHeaders } })));
 }
 
-// 接口和 Next 自己的资源不经过这里
+// 精确放行 /api 与 /_next 段（避免误伤 /apiary 等以 api 开头的正常内容路径）
 export const config = {
-  matcher: ["/((?!api|_next).*)"],
+  matcher: ["/((?!api(?:/|$)|_next(?:/|$)).*)"],
 };

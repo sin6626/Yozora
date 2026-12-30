@@ -21,6 +21,11 @@ import { pagesApi } from '~/api/pages'
 import { RelativeTime } from '~/components/time/relative-time'
 import { WEB_URL } from '~/constants/env'
 import { queryKeys } from '~/hooks/queries/keys'
+import {
+  buildExternalUrl,
+  buildPageReorderSeq,
+  fetchAllPages,
+} from '~/utils/url-slug'
 
 import { HeaderActionButton } from '../../components/button/header-action-button'
 import { useLayout } from '../../layouts/content'
@@ -80,7 +85,7 @@ const PageItem = defineComponent({
               </RouterLink>
 
               <a
-                href={`${WEB_URL}/${row.slug}`}
+                href={buildExternalUrl(WEB_URL, `/${encodeURIComponent(row.slug)}`)}
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -152,18 +157,20 @@ export const ManagePageListView = defineComponent({
     const { data: pagesData, isLoading } = useQuery({
       queryKey: queryKeys.pages.list(),
       queryFn: () =>
-        pagesApi.getList({
-          page: 1,
-          size: 50,
-          select: 'title subtitle _id id created modified slug',
-        }),
+        fetchAllPages((page, size) =>
+          pagesApi.getList({
+            page,
+            size,
+            select: 'title subtitle _id id created modified slug order',
+          }),
+        ),
     })
 
     const data = ref<PageModel[]>([])
 
     watchEffect(() => {
-      if (pagesData.value?.data) {
-        data.value = [...pagesData.value.data]
+      if (Array.isArray(pagesData.value)) {
+        data.value = [...pagesData.value]
       }
     })
 
@@ -176,9 +183,15 @@ export const ManagePageListView = defineComponent({
     })
 
     const reorderMutation = useMutation({
-      mutationFn: pagesApi.reorder,
+      mutationFn: ({ seq }: { seq: Array<{ id: string; order: number }>; prev: PageModel[] }) =>
+        pagesApi.reorder(seq),
       onSuccess: () => {
         toast.success('排序成功')
+        queryClient.invalidateQueries({ queryKey: queryKeys.pages.all })
+      },
+      onError: (_err, variables) => {
+        data.value = variables.prev
+        toast.error('排序保存失败，已恢复原顺序')
       },
     })
 
@@ -210,6 +223,7 @@ export const ManagePageListView = defineComponent({
                 return
               if (evt.oldIndex === evt.newIndex) return
 
+              const prev = [...data.value]
               const reorderData = reorder(
                 data.value,
                 evt.oldIndex,
@@ -217,10 +231,8 @@ export const ManagePageListView = defineComponent({
               )
               data.value = reorderData
 
-              const seq = [...reorderData]
-                .reverse()
-                .map((item, idx) => ({ id: item.id, order: idx + 1 }))
-              reorderMutation.mutate(seq)
+              const seq = buildPageReorderSeq(reorderData)
+              reorderMutation.mutate({ seq, prev })
             },
           })
         })

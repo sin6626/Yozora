@@ -15,6 +15,7 @@ import { parseSiteContent, siteTranslation } from "./theme-config";
 import { parseQuote } from "./thinking";
 import { isLanguageCode, type Locale } from "./i18n/config";
 import { getI18nBundle } from "./i18n/data";
+import { comparePagesOrder, noteHref, notePathSegments, postHref } from "./content-urls";
 
 // 站名读后台“SEO → 网站标题”（2026-11-04 站长定，取代 10-31 的“个人资料名字 + ’s Yozora”），页头、浏览器标题、RSS 一起变；
 // 站长名字（首屏问候、页脚落款）仍读后台“个人资料”的昵称；描述读 SEO 的网站描述。
@@ -43,17 +44,30 @@ async function orNotFound<T>(request: Promise<T>) {
   }
 }
 
+async function fetchAllPageSubtitles() {
+  const client = getApiClient();
+  const first = await client.page.getList(1, 50, { select: ["subtitle"] });
+  const totalPage = Math.max(1, first.pagination?.totalPage ?? 1);
+  if (totalPage <= 1) return first.data;
+  const rest = await Promise.all(
+    Array.from({ length: totalPage - 1 }, (_, index) =>
+      client.page.getList(index + 2, 50, { select: ["subtitle"] }),
+    ),
+  );
+  return [first, ...rest].flatMap(({ data }) => data);
+}
+
 // lang：外文页面传 en / ja，分类名和页面标题换成 Core 里的译文（没有译文的保持中文），见 getLocalizedNames。
 export async function getNavigationData(lang: ContentLang = "zh") {
   "use cache";
   cacheLife({ stale: 300, revalidate: 3600, expire: 3600 });
   cacheTag("blog:navigation", "blog:categories", "blog:pages", "blog:ai");
-  // 聚合接口的页面只有标题，副标题（导航“首页”面板里每个页面下面那句）从页面列表补上；
+  // 聚合接口的页面只有标题，副标题（导航“首页”面板里每个页面下面那句）从页面列表分页取全补上；
   // 只取 subtitle 字段避免拉全量正文，且不吞掉 page.getList / getLocalizedNames 的瞬时超时错，避免把残缺结果写进 1 小时 "use cache"
   const [data, names, pages] = await Promise.all([
     getApiClient().aggregate.getAggregateData(),
     lang === "zh" ? Promise.resolve(null) : getLocalizedNames(lang),
-    getApiClient().page.getList(1, 50, { select: ["subtitle"] }).then(({ data }) => data),
+    fetchAllPageSubtitles(),
   ]);
   if (!Array.isArray(data.categories) || !Array.isArray(data.pageMeta)) {
     throw new Error("导航数据缺少分类或页面。");
@@ -61,8 +75,8 @@ export async function getNavigationData(lang: ContentLang = "zh") {
   const subtitles = new Map(pages.map((page) => [page.id, page.subtitle]));
   return {
     categories: data.categories.map(({ name, slug }) => ({ name: names?.categories[slug] ?? name, slug })),
-    // 后台页面按“排序”字段排列（关于我在关于本站前面）。
-    pageMeta: [...data.pageMeta].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map(({ id, title, slug }) => ({
+    // 与 Core 保持一致的降序排序（order 降序、modified 降序、id 稳定破平）
+    pageMeta: [...data.pageMeta].sort(comparePagesOrder).map(({ id, title, slug }) => ({
       title: names?.titles[id] ?? title,
       subtitle: (names?.subtitles[id] ?? subtitles.get(id))?.trim() || null,
       slug,
@@ -119,7 +133,7 @@ export async function getOwner(lang: ContentLang = "zh") {
   cacheLife({ stale: 60, revalidate: 300, expire: 300 });
   cacheTag("blog:navigation", "blog:pages");
   const { user, pageMeta } = await getApiClient().aggregate.getAggregateData();
-  const pages = Array.isArray(pageMeta) ? [...pageMeta].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)) : [];
+  const pages = Array.isArray(pageMeta) ? [...pageMeta].sort(comparePagesOrder) : [];
   const about = pages.find((page) => page.title.includes("关于我")) ?? pages[0];
   return {
     name: user.name?.trim() || user.username,
@@ -184,7 +198,12 @@ async function postEntry(post: ListedPost, lang: ContentLang) {
 // （不按 getPost 的 lang 去重：元数据不带 lang、正文带，向 Core 要的却是同一份）。
 const corePost = cache(async (category: string, slug: string) => orNotFound((await getLiveApiClient()).post.getPost(category, slug)));
 const coreNote = cache(async (nid: number, password?: string) => orNotFound((await getLiveApiClient()).note.getNoteByNid(nid, { password })));
+const coreNoteBySlugDate = cache(async (year: number, month: number, day: number, slug: string, password?: string) =>
+  orNotFound((await getLiveApiClient()).note.getNoteBySlugDate(year, month, day, slug, { password })),
+);
 const corePage = cache(async (slug: string) => orNotFound((await getLiveApiClient()).page.getBySlug(slug)));
+const coreCategoryBySlug = cache(async (slug: string) => orNotFound((await getLiveApiClient()).category.getCategoryByIdOrSlug(slug)));
+const coreTopicBySlug = cache(async (slug: string) => orNotFound((await getLiveApiClient()).topic.getTopicBySlug(slug)));
 
 // 外文页面（lang 为 en / ja）由 Core 把已有译文换进标题、正文、摘要、标签和分类名，摘录和阅读时长也按译文算。
 export async function getPosts(page: number, categoryId?: string, lang: ContentLang = "zh") {
@@ -259,6 +278,7 @@ export async function getPost(category: string, slug: string, lang: ContentLang 
     copyright: post.copyright !== false,
     modified: (post as { modified?: string | null }).modified ?? null,
     id: post.id,
+    slug: post.slug,
     title: post.title,
     summary: post.summary,
     text: post.text,
@@ -272,7 +292,7 @@ export async function getPost(category: string, slug: string, lang: ContentLang 
 }
 
 // 列表里的一篇手记：普通列表（getNotes）和话题、搜索的结果（getMatchedNotes）共用。手记没有手写摘要字段：AI 摘要 → 正文开头
-const noteSelect = ["nid", "title", "created", "modified", "mood", "weather", "topicId", "bookmark", "text", "count"] satisfies NonNullable<NonNullable<Parameters<ReturnType<typeof getApiClient>["note"]["getList"]>[2]>["select"]>;
+const noteSelect = ["nid", "slug", "title", "created", "modified", "mood", "weather", "topicId", "bookmark", "text", "count"] satisfies NonNullable<NonNullable<Parameters<ReturnType<typeof getApiClient>["note"]["getList"]>[2]>["select"]>;
 type ListedNote = Awaited<ReturnType<ReturnType<typeof getApiClient>["note"]["getList"]>>["data"][number];
 
 // 带密码的手记（2026-11-15 站长定“标题加锁”）：Core 的访客列表、话题、时间线、前后手记里照常列出，但只给标题等几项并标 locked: true，
@@ -284,6 +304,7 @@ async function noteEntry(note: ListedNote, lang: ContentLang) {
   return {
     id: note.id,
     nid: note.nid,
+    slug: locked ? undefined : (note.slug ?? undefined),
     title: note.title,
     created: note.created,
     mood: note.mood,
@@ -314,7 +335,7 @@ export async function getFeedItems() {
   cacheTag("blog:posts", "blog:notes", "blog:categories", "blog:ai");
   const [posts, notes] = await Promise.all([
     getApiClient().post.getList(1, 10, { select: ["title", "summary", "text", "contentFormat", "content", "created", "categoryId", "slug"], sortBy: "created", sortOrder: -1 }),
-    getApiClient().note.getList(1, 10, { select: ["nid", "title", "text", "contentFormat", "content", "created"] }),
+    getApiClient().note.getList(1, 10, { select: ["nid", "slug", "title", "text", "contentFormat", "content", "created"] }),
   ]);
   const plateFields = (doc: { contentFormat?: string; content?: string }) =>
     doc.contentFormat === "plate" && typeof doc.content === "string"
@@ -322,9 +343,20 @@ export async function getFeedItems() {
       : { contentFormat: doc.contentFormat };
   const items = [
     ...posts.data.flatMap((post) => post.category
-      ? [{ id: post.id, summary: post.summary, text: post.text, ...plateFields(post), title: post.title, path: ["posts", post.category.slug, post.slug], created: post.created, category: post.category.name }]
+      ? [{ id: post.id, summary: post.summary, text: post.text, ...plateFields(post), title: post.title, path: ["posts", post.category.slug, post.slug], guidPath: ["posts", post.category.slug, post.slug], created: post.created, category: post.category.name }]
       : []),
-    ...notes.data.filter((note) => !isLocked(note)).map((note) => ({ id: note.id, summary: null, text: note.text, ...plateFields(note), title: note.title, path: ["notes", String(note.nid)], created: note.created, category: "手记" })),
+    ...notes.data.filter((note) => !isLocked(note)).map((note) => ({
+      id: note.id,
+      summary: null,
+      text: note.text,
+      ...plateFields(note),
+      title: note.title,
+      path: notePathSegments({ nid: note.nid, slug: note.slug, created: note.created }),
+      // 保持 RSS <guid> 向后稳定，不因新增/修改 slug 把旧条目重新推送给订阅器
+      guidPath: ["notes", String(note.nid)],
+      created: note.created,
+      category: "手记",
+    })),
   ].sort((a, b) => Date.parse(b.created) - Date.parse(a.created)).slice(0, 10);
   return Promise.all(items.map(async ({ id, summary, text, ...item }) => ({
     ...item,
@@ -359,6 +391,8 @@ export async function getMatchedNotes(match: NoteMatch, page: number, lang: Cont
 // 加密手记解锁后，密码存在这个浏览器的会话 Cookie 里（httpOnly，关掉浏览器就没了；note-unlock-action.ts 写入），
 // 之后这篇和普通手记走同一条路渲染：标题、心情、目录、评论、相邻手记都有，刷新也不用再输。
 export const noteUnlockCookie = (nid: number) => `note-unlock-${nid}`;
+export const noteDateUnlockCookie = (year: number, month: number, day: number, slug: string) =>
+  `note-unlock-date-${year}-${month}-${day}-${Buffer.from(slug).toString("base64url").slice(0, 48)}`;
 
 const strictIsoTimestamp = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?(Z|([+-])(\d{2}):(\d{2}))$/;
 
@@ -410,11 +444,15 @@ function hasUnpublishedPublicAt(note: object): boolean {
   return ts === null || ts > Date.now();
 }
 
-async function loadNote(nid: number, lang: ContentLang, password?: string, options?: { requirePublicAtPassed?: boolean }) {
+async function loadNoteFromResult(
+  fetchNote: () => ReturnType<typeof coreNote>,
+  lang: ContentLang,
+  options?: { requirePublicAtPassed?: boolean },
+) {
   const names = await localizedNames(lang);
   let result;
   try {
-    result = await coreNote(nid, password);
+    result = await fetchNote();
   } catch (error) {
     // Core 对设置了密码的手记返回 403（没带密码、密码不对或站长改了密码）。
     if (httpStatus(error) === 403) return { locked: true as const };
@@ -428,13 +466,24 @@ async function loadNote(nid: number, lang: ContentLang, password?: string, optio
   if (options?.requirePublicAtPassed && isLocked(note)) {
     return null;
   }
+  const hasPassword = Boolean((note as { password?: string | null }).password);
   // Mix Space 的 prev 是更新的一篇，next 是更早的一篇。
-  const link = (item?: { id?: string; nid?: number; title?: string }) =>
-    item?.nid && item.title ? { nid: item.nid, title: (item.id && names?.titles[item.id]) || item.title, locked: isLocked(item) } : null;
+  const link = (item?: { id?: string; nid?: number; slug?: string; created?: string; title?: string }) =>
+    item?.nid && item.title
+      ? {
+          nid: item.nid,
+          slug: isLocked(item) ? undefined : (item.slug ?? undefined),
+          created: item.created,
+          title: (item.id && names?.titles[item.id]) || item.title,
+          locked: isLocked(item),
+        }
+      : null;
   return {
     locked: false as const,
+    hasPassword,
     id: note.id,
     nid: note.nid,
+    slug: hasPassword ? undefined : (note.slug ?? undefined),
     title: note.title,
     text: note.text,
     contentFormat: note.contentFormat,
@@ -454,13 +503,22 @@ async function loadNote(nid: number, lang: ContentLang, password?: string, optio
 
 // 严格匿名的公开手记读取（绝不读取访客解锁 Cookie，且拒绝未来定时 publicAt 手记），供 /api/og 等公共分享出口使用。
 export async function getPublicNote(nid: number, lang: ContentLang = "zh") {
-  return loadNote(nid, lang, undefined, { requirePublicAtPassed: true });
+  return loadNoteFromResult(() => coreNote(nid, undefined), lang, { requirePublicAtPassed: true });
+}
+
+export async function getPublicNoteBySlugDate(year: number, month: number, day: number, slug: string, lang: ContentLang = "zh") {
+  return loadNoteFromResult(() => coreNoteBySlugDate(year, month, day, slug, undefined), lang, { requirePublicAtPassed: true });
 }
 
 // 正文译文由页面另取；lang 只把心情、天气、话题和相邻手记的标题换成译文。
 export async function getNote(nid: number, lang: ContentLang = "zh") {
   const password = (await cookies()).get(noteUnlockCookie(nid))?.value;
-  return loadNote(nid, lang, password);
+  return loadNoteFromResult(() => coreNote(nid, password), lang);
+}
+
+export async function getNoteBySlugDate(year: number, month: number, day: number, slug: string, lang: ContentLang = "zh") {
+  const password = (await cookies()).get(noteDateUnlockCookie(year, month, day, slug))?.value;
+  return loadNoteFromResult(() => coreNoteBySlugDate(year, month, day, slug, password), lang);
 }
 
 // lang：外文页面用后台“AI i18n”翻好的作品名和介绍（Core GET /ai/i18n/:lang 的 projects），没有的保持中文并标出原文语言。
@@ -516,9 +574,22 @@ export async function getTimeline(lang: ContentLang = "zh") {
   // 外文页面没有译文、仍是中文原题的条目标 zh-CN（展示组件放到 lang 上）
   const titleLang = (id: string) => (lang !== "zh" && !names?.titles[id] ? ("zh-CN" as const) : undefined);
   const posts = (data.posts ?? []).flatMap((post) => post.category
-    ? [{ kind: "post" as const, id: post.id, title: title(post.id, post.title), titleLang: titleLang(post.id), created: post.created, category: { name: names?.categories[post.category.slug] ?? post.category.name, slug: post.category.slug }, slug: post.slug }]
+    ? [{ kind: "post" as const, id: post.id, title: title(post.id, post.title), titleLang: titleLang(post.id), created: post.created, modified: post.modified ?? null, category: { name: names?.categories[post.category.slug] ?? post.category.name, slug: post.category.slug }, slug: post.slug }]
     : []);
-  const notes = (data.notes ?? []).map((note) => ({ kind: "note" as const, id: note.id, title: title(note.id, note.title), titleLang: titleLang(note.id), created: note.created, nid: note.nid, locked: isLocked(note) }));
+  const notes = (data.notes ?? []).map((note) => {
+    const locked = isLocked(note);
+    return {
+      kind: "note" as const,
+      id: note.id,
+      title: title(note.id, note.title),
+      titleLang: titleLang(note.id),
+      created: note.created,
+      modified: note.modified ?? null,
+      nid: note.nid,
+      slug: locked ? undefined : ((note as { slug?: string | null }).slug ?? undefined),
+      locked,
+    };
+  });
   return [...posts, ...notes].sort((a, b) => Date.parse(b.created) - Date.parse(a.created));
 }
 
@@ -552,19 +623,29 @@ export async function getRecentActivity(lang: ContentLang = "zh") {
 // Core /activity/recent 的回答整理成“最近发生的事”（现取的 getRecentActivity 和首页缓存的 getHomeFeed 共用）
 async function activityItems(data: unknown, lang: ContentLang) {
   const [timeline, zhTimeline] = await Promise.all([getTimeline(lang), getTimeline()]);
-  const posts = new Map(timeline.flatMap((item) => item.kind === "post" ? [[item.slug, `/posts/${encodeURIComponent(item.category.slug)}/${encodeURIComponent(item.slug)}`]] : []));
-  const publicNoteNids = new Set(timeline.flatMap((item) => item.kind === "note" && !item.locked ? [item.nid] : []));
+  const posts = new Map(timeline.flatMap((item) => item.kind === "post" ? [[item.slug, postHref(item.category.slug, item.slug)]] : []));
+  const publicNotesByNid = new Map(
+    timeline.flatMap((item) => (item.kind === "note" && !item.locked ? [[item.nid, noteHref(item)]] : [])),
+  );
   // 动态里只有中文标题，按时间线的中文标题找到译文
   const translatedTitle = new Map(zhTimeline.map((item, index) => [item.title, timeline[index].title]));
   const record = data as unknown as Record<string, Array<Record<string, unknown>>>;
   const text = (value: unknown) => typeof value === "string" ? value : undefined;
   const title = (value: unknown) => { const original = text(value); return original && (translatedTitle.get(original) ?? original); };
+  const thinkingHref = (id: unknown) => {
+    const raw = text(id);
+    return raw && /^[a-f\d]{24}$/i.test(raw) ? `/thinking/${raw}` : "/thinking";
+  };
   const href = (type: unknown, item: Record<string, unknown>) => {
     const kind = String(type).toLowerCase();
-    if (kind.startsWith("note")) return item.nid ? `/notes/${item.nid}` : null;
+    if (kind.startsWith("note")) {
+      const nid = Number(item.nid);
+      if (!Number.isSafeInteger(nid) || nid < 1) return null;
+      return publicNotesByNid.get(nid) ?? noteHref({ nid, slug: text(item.slug), created: text(item.created) });
+    }
     if (kind.startsWith("post")) return posts.get(text(item.slug) ?? "") ?? null;
     if (kind.startsWith("page")) return item.slug ? `/${encodeURIComponent(String(item.slug))}` : null;
-    if (kind.startsWith("recent")) return "/thinking";
+    if (kind.startsWith("recent")) return thinkingHref(item.id);
     return null;
   };
   const items: RecentActivity[] = [
@@ -582,11 +663,11 @@ async function activityItems(data: unknown, lang: ContentLang) {
     }),
     ...(record.note ?? []).flatMap((item) => {
       const nid = Number(item.nid);
-      if (!Number.isSafeInteger(nid) || !publicNoteNids.has(nid)) return [];
-      const targetHref = href("notes", item);
+      if (!Number.isSafeInteger(nid) || !publicNotesByNid.has(nid)) return [];
+      const targetHref = publicNotesByNid.get(nid) ?? null;
       return targetHref ? [{ key: `note-${item.id}`, kind: "note" as const, created: String(item.created), title: title(item.title), href: targetHref }] : [];
     }),
-    ...(record.recent ?? []).map((item) => ({ key: `recent-${item.id}`, kind: "recent" as const, created: String(item.created), href: "/thinking", text: excerpt(text(item.content), 80) })),
+    ...(record.recent ?? []).map((item) => ({ key: `recent-${item.id}`, kind: "recent" as const, created: String(item.created), href: thinkingHref(item.id ?? item._id), text: excerpt(text(item.content), 80) })),
   ];
   return items.sort((a, b) => Date.parse(b.created) - Date.parse(a.created)).slice(0, 12);
 }
@@ -636,31 +717,54 @@ export async function getMurmurs(page = 1) {
   return { data: data.map(murmurEntry), pagination: { ...pagination } };
 }
 
+function mapRecentlyItem(item: Awaited<ReturnType<ReturnType<typeof getApiClient>["recently"]["getList"]>>["data"][number]) {
+  const ref = (refType: unknown, value: unknown): {
+    type: string;
+    title: string;
+    slug?: string;
+    created?: string;
+    nid?: number;
+    categoryId?: string;
+  } | null => {
+    const doc = typeof value === "object" && value ? value as Record<string, unknown> : null;
+    if (!doc || typeof doc.title !== "string") return null;
+    const text = (key: string) => typeof doc[key] === "string" ? doc[key] as string : undefined;
+    return {
+      type: String(refType),
+      title: doc.title,
+      slug: text("slug"),
+      created: text("created"),
+      nid: typeof doc.nid === "number" ? doc.nid : undefined,
+      categoryId: text("categoryId") ?? text("category"),
+    };
+  };
+  return {
+    id: item.id,
+    content: item.content,
+    created: item.created,
+    ref: ref(item.refType, item.ref),
+    quote: parseQuote(item.type, item.metadata),
+    up: item.up ?? 0,
+    down: item.down ?? 0,
+    comments: (item as { comments?: number }).comments ?? 0,
+    allowComment: item.allowComment !== false,
+  };
+}
+
 // 思考（Core 的速记）按 id 游标分页：before 取上一页最后一条的 id。
 export async function getRecently(before?: string) {
   const size = 20;
   const { data } = await (await getLiveApiClient()).recently.getList({ before, size });
-  // 引用是 Core 直接读出的原文档，只取拼链接需要的字段。
-  const ref = (refType: unknown, value: unknown) => {
-    const doc = typeof value === "object" && value ? value as Record<string, unknown> : null;
-    if (!doc || typeof doc.title !== "string") return null;
-    const text = (key: string) => typeof doc[key] === "string" ? doc[key] as string : undefined;
-    return { type: String(refType), title: doc.title, slug: text("slug"), nid: typeof doc.nid === "number" ? doc.nid : undefined, categoryId: text("categoryId") ?? text("category") };
-  };
   return {
-    data: data.map((item) => ({
-      id: item.id,
-      content: item.content,
-      created: item.created,
-      ref: ref(item.refType, item.ref),
-      quote: parseQuote(item.type, item.metadata),
-      up: item.up ?? 0,
-      down: item.down ?? 0,
-      comments: (item as { comments?: number }).comments ?? 0,
-      allowComment: item.allowComment !== false,
-    })),
+    data: data.map(mapRecentlyItem),
     hasMore: data.length === size,
   };
+}
+
+export async function getRecentlyById(id: string) {
+  const item = await orNotFound((await getLiveApiClient()).recently.getById(id));
+  if (!item) return null;
+  return mapRecentlyItem(item);
 }
 
 // 评论：Core 对访客只返回已公开、非悄悄话的评论，邮箱已换成头像，IP/UA 不返回。
@@ -820,6 +924,7 @@ export async function getPage(slug: string) {
   if (!page) return null;
   return {
     id: page.id,
+    slug: page.slug,
     title: page.title,
     subtitle: page.subtitle,
     text: page.text,
@@ -827,6 +932,19 @@ export async function getPage(slug: string) {
     allowComment: page.allowComment !== false,
     ...richContent(page),
   };
+}
+
+// 分类/话题改名后的旧 slug 历史回退解析（Core 通过 SlugTracker 返回当前最新分类/话题）。
+export async function resolveCategoryBySlug(slug: string) {
+  const cat = await coreCategoryBySlug(slug);
+  if (!cat || !cat.slug) return null;
+  return { id: cat.id, name: cat.name, slug: cat.slug };
+}
+
+export async function resolveTopicBySlug(slug: string) {
+  const topic = await coreTopicBySlug(slug);
+  if (!topic || !topic.slug) return null;
+  return { id: topic.id, name: topic.name, slug: topic.slug };
 }
 
 // 搜索关键词由访客输入；结果只含公开字段，每次现取。
@@ -850,7 +968,18 @@ export async function searchNotes(keyword: string, lang: ContentLang = "zh") {
   const [{ data, pagination }, names] = await Promise.all([(await getLiveApiClient()).search.search("note", keyword), localizedNames(lang)]);
   return {
     total: pagination.total,
-    data: data.map((note) => ({ id: note.id, nid: note.nid, title: names?.titles[note.id] ?? note.title, titleLang: lang !== "zh" && !names?.titles[note.id] ? ("zh-CN" as const) : undefined, created: note.created, locked: isLocked(note) })),
+    data: data.map((note) => {
+      const locked = isLocked(note);
+      return {
+        id: note.id,
+        nid: note.nid,
+        slug: locked ? undefined : ((note as { slug?: string | null }).slug ?? undefined),
+        title: names?.titles[note.id] ?? note.title,
+        titleLang: lang !== "zh" && !names?.titles[note.id] ? ("zh-CN" as const) : undefined,
+        created: note.created,
+        locked,
+      };
+    }),
   };
 }
 
@@ -896,7 +1025,18 @@ export async function getNotesByTopic(topicId: string, lang: ContentLang = "zh")
   const [{ data, pagination }, names] = await Promise.all([getApiClient().note.getNoteByTopicId(topicId, 1, 50, { sortBy: "created", sortOrder: -1 }), localizedNames(lang)]);
   return {
     total: pagination.total,
-    data: data.map((note) => ({ id: note.id, nid: note.nid, title: names?.titles[note.id] ?? note.title, titleLang: lang !== "zh" && !names?.titles[note.id] ? ("zh-CN" as const) : undefined, created: note.created, locked: isLocked(note) })),
+    data: data.map((note) => {
+      const locked = isLocked(note);
+      return {
+        id: note.id,
+        nid: note.nid,
+        slug: locked ? undefined : ((note as { slug?: string | null }).slug ?? undefined),
+        title: names?.titles[note.id] ?? note.title,
+        titleLang: lang !== "zh" && !names?.titles[note.id] ? ("zh-CN" as const) : undefined,
+        created: note.created,
+        locked,
+      };
+    }),
   };
 }
 
@@ -922,8 +1062,8 @@ export async function getNavigationPanels(lang: ContentLang = "zh") {
     created: item.created,
     kind: item.kind,
     href: item.kind === "post"
-      ? `/posts/${encodeURIComponent(item.category.slug)}/${encodeURIComponent(item.slug)}`
-      : `/notes/${item.nid}`,
+      ? postHref(item.category.slug, item.slug)
+      : noteHref(item),
     locked: item.kind === "note" && item.locked,
   });
   const posts = timeline.filter((item) => item.kind === "post");
@@ -949,7 +1089,14 @@ export async function getNavigationPanels(lang: ContentLang = "zh") {
       icon: topic.icon,
       count: topic.count,
       href: `/notes?topic=${encodeURIComponent(topic.slug)}`,
-      recent: topicNotes[index].data.slice(0, 5).map((note): NavigationEntry => ({ id: note.id, title: note.title, created: note.created, kind: "note", href: `/notes/${note.nid}`, locked: note.locked })),
+      recent: topicNotes[index].data.slice(0, 5).map((note): NavigationEntry => ({
+        id: note.id,
+        title: note.title,
+        created: note.created,
+        kind: "note",
+        href: noteHref(note),
+        locked: note.locked,
+      })),
     })),
     recentNotes: timeline.filter((item) => item.kind === "note").slice(0, 5).map(entry),
     recentPosts: posts.slice(0, 5).map(entry),

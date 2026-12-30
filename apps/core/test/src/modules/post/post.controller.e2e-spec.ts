@@ -356,7 +356,7 @@ describe('PostController (e2e)', async () => {
 
       expect(data.statusCode).toBe(200)
       const json = data.json()
-      expect(json.path).toBe('/category-1/post-1')
+      expect(json.path).toBe('/posts/category-1/post-1')
     })
 
     test('return 404 for non-existent slug', async () => {

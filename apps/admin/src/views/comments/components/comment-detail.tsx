@@ -33,37 +33,13 @@ import { CommentState } from '~/models/comment'
 import { useUserStore } from '~/stores/user'
 
 import { CommentMarkdownRender } from '../markdown-render'
+import { getCommentReferenceInfo } from './comment-reference'
 
 const getParentCommentPreview = (parent: CommentModel['parentCommentId']) => {
   if (!parent || typeof parent === 'string') {
     return null
   }
   return parent
-}
-
-const getReferenceLink = (row: CommentModel) => {
-  const ref = (row as any).ref
-  switch (row.refType) {
-    case 'posts': {
-      return ref?.category?.slug && ref?.slug
-        ? `${WEB_URL}/posts/${ref.category.slug}/${ref.slug}`
-        : ''
-    }
-    case 'notes': {
-      return ref?.nid !== undefined ? `${WEB_URL}/notes/${ref.nid}` : ''
-    }
-    case 'pages': {
-      return ref?.slug ? `${WEB_URL}/${ref.slug}` : ''
-    }
-    case 'recentlies': {
-      return ref?.id ? `${WEB_URL}/thinking/${ref.id}` : ''
-    }
-    case 'yuujinchou': {
-      return `${WEB_URL}/yuujinchou`
-    }
-    default:
-      return ''
-  }
 }
 
 interface LocalReply {
@@ -113,14 +89,11 @@ export const CommentDetail = defineComponent({
     const userStore = useUserStore()
     const user = computed(() => userStore.user)
 
-    const link = computed(() => getReferenceLink(props.comment))
-    const referenceTitle = computed(() => {
-      if (props.comment.refType === 'yuujinchou') {
-        return '友人帐'
-      }
-      const ref = props.comment.ref
-      return ref && typeof ref === 'object' ? ref.title || '' : ''
-    })
+    const referenceInfo = computed(() =>
+      getCommentReferenceInfo(props.comment, WEB_URL),
+    )
+    const link = computed(() => referenceInfo.value.link)
+    const referenceTitle = computed(() => referenceInfo.value.title)
     const isReply = computed(() => !!props.comment.parentCommentId)
     const isTrash = computed(() => props.currentTab === 2)
     const commentBody = computed(() =>

@@ -438,8 +438,59 @@ export class CommentService {
     ) {
       await this.commentModel.populate(nonYuujinchouDocs, {
         path: 'ref',
-        select: 'title _id slug nid categoryId content',
+        select: 'title _id slug nid categoryId content created',
       })
+
+      const noteRefIds = nonYuujinchouDocs
+        .filter(
+          (doc) =>
+            doc.refType === CollectionRefTypes.Note &&
+            doc.ref &&
+            typeof doc.ref === 'object',
+        )
+        .map((doc) =>
+          String((doc.ref as any)._id ?? (doc.ref as any).id ?? ''),
+        )
+        .filter(Boolean)
+
+      if (noteRefIds.length > 0) {
+        const noteModel = this.databaseService.getModelByRefType(
+          CollectionRefTypes.Note,
+        ) as any
+        if (noteModel && typeof noteModel.find === 'function') {
+          const lockedRows = await noteModel
+            .find(
+              { _id: { $in: noteRefIds }, password: { $nin: [null, ''] } },
+              '_id',
+            )
+            .lean()
+          const lockedIds = new Set(
+            lockedRows.map((row: any) => String(row._id)),
+          )
+          queryList.docs = queryList.docs.map((doc) => {
+            if (
+              doc.refType !== CollectionRefTypes.Note ||
+              !doc.ref ||
+              typeof doc.ref !== 'object'
+            ) {
+              return doc
+            }
+            const plainDoc =
+              typeof (doc as any).toObject === 'function'
+                ? (doc as any).toObject()
+                : { ...(doc as any) }
+            const plainRef =
+              typeof (plainDoc.ref as any)?.toObject === 'function'
+                ? (plainDoc.ref as any).toObject()
+                : { ...(plainDoc.ref as Record<string, unknown>) }
+            const refId = String(plainRef._id ?? plainRef.id ?? '')
+            delete plainRef.password
+            plainRef.hasPassword = lockedIds.has(refId)
+            plainDoc.ref = plainRef
+            return plainDoc
+          })
+        }
+      }
     }
 
     await this.fillAndReplaceAvatarUrl(queryList.docs)

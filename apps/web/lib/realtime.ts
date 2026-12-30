@@ -63,7 +63,34 @@ export function realtimeActions(message: unknown, context: RealtimeContext): Rea
     case "NOTE_CREATE": {
       if (!doc || doc.isPublished === false) return [];
       const nid = typeof doc.nid === "number" ? doc.nid : null;
-      return [{ type: "announce", copy: "NOTE_CREATE", icon: "note", title: string(doc.title), titleId: string(doc.id), href: nid === null ? "/notes" : `/notes/${nid}` }];
+      const rawSlug = string(doc.slug);
+      const normalizedSlug = rawSlug
+        ? rawSlug
+            .normalize("NFKD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .toLowerCase()
+            .trim()
+            .replace(/[^a-z0-9\s_-]+/g, "")
+            .replace(/[\s_]+/g, "-")
+            .replace(/-+/g, "-")
+            .replace(/^-+|-+$/g, "") || undefined
+        : undefined;
+      const created = string(doc.created);
+      const locked = Boolean(doc.password) || doc.locked === true;
+      let href = "/notes";
+      if (nid !== null) {
+        if (!locked && normalizedSlug && created) {
+          const date = new Date(created);
+          if (Number.isFinite(date.getTime())) {
+            href = `/notes/${date.getUTCFullYear()}/${date.getUTCMonth() + 1}/${date.getUTCDate()}/${encodeURIComponent(normalizedSlug)}`;
+          } else {
+            href = `/notes/${nid}`;
+          }
+        } else {
+          href = `/notes/${nid}`;
+        }
+      }
+      return [{ type: "announce", copy: "NOTE_CREATE", icon: "note", title: string(doc.title), titleId: string(doc.id), href }];
     }
     case "RECENTLY_CREATE":
     case "SAY_CREATE": {

@@ -13,6 +13,10 @@ import { EmailService } from '~/processors/helper/helper.email.service'
 import { EventManagerService } from '~/processors/helper/helper.event.service'
 import { InjectModel } from '~/transformers/model.transformer'
 import { scheduleManager } from '~/utils/schedule.util'
+import {
+  buildNotePublicPath,
+  buildPostPublicPath,
+} from '~/utils/url-slug.util'
 
 import { ConfigsService } from '../configs/configs.service'
 import { OwnerModel } from '../owner/owner.model'
@@ -177,9 +181,15 @@ export class CommentLifecycleService implements OnModuleInit {
 
     const refType = comment.refType
     const isYuujinchou = refType === CollectionRefTypes.Yuujinchou
-    const refDoc = isYuujinchou
+    const refQuery = isYuujinchou
       ? null
-      : await this.getModelByRefType(refType).findById(comment.ref)
+      : this.getModelByRefType(refType).findById(comment.ref)
+    const refDoc = !refQuery
+      ? null
+      : refType === CollectionRefTypes.Note &&
+          typeof refQuery.select === 'function'
+        ? await refQuery.select('+password')
+        : await refQuery
     const time = new Date(comment.created!)
     const parent: CommentModel | null = await this.commentModel
       .findOne({ _id: comment.parentCommentId })
@@ -228,7 +238,7 @@ export class CommentLifecycleService implements OnModuleInit {
             : comment.author) || '',
         owner: ownerInfo.name,
         link: await this.resolveUrlByType(refType, refDoc).then(
-          (url) => `${url}#comments-${comment.id}`,
+          (url) => `${url}#comment-${comment.id}`,
         ),
         time: parsedTime,
         mail:
@@ -327,14 +337,20 @@ export class CommentLifecycleService implements OnModuleInit {
     } = await this.configsService.waitForConfigReady()
     switch (type) {
       case CollectionRefTypes.Note: {
-        return new URL(`/notes/${model.nid}`, base).toString()
+        const notePath = buildNotePublicPath({
+          nid: model.nid,
+          slug: model.slug,
+          created: model.created,
+          locked: Boolean(model.password || model.hasPassword),
+        })
+        return new URL(notePath, base).toString()
       }
       case CollectionRefTypes.Page: {
-        return new URL(`/${model.slug}`, base).toString()
+        return new URL(`/${encodeURIComponent(model.slug)}`, base).toString()
       }
       case CollectionRefTypes.Post: {
         return new URL(
-          `/posts/${model.category.slug}/${model.slug}`,
+          buildPostPublicPath(model.category.slug, model.slug),
           base,
         ).toString()
       }

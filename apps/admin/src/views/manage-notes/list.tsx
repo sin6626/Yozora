@@ -34,20 +34,10 @@ import { useStoreRef } from '~/hooks/use-store-ref'
 import type { NoteModel } from '~/models/note'
 import { UIStore } from '~/stores/ui'
 import { formatNumber } from '~/utils/number'
+import { buildExternalUrl, buildNotePublicPath } from '~/utils/url-slug'
 
 import { HeaderActionButton } from '../../components/button/header-action-button'
 import { useLayout } from '../../layouts/content'
-
-const buildNotePublicPath = (
-  note: Pick<NoteModel, 'nid' | 'slug' | 'created'>,
-) => {
-  if (note.slug) {
-    const date = new Date(note.created)
-    return `/notes/${date.getUTCFullYear()}/${date.getUTCMonth() + 1}/${date.getUTCDate()}/${note.slug}`
-  }
-
-  return `/notes/${note.nid}`
-}
 
 const NoteItem = defineComponent({
   name: 'NoteItem',
@@ -134,7 +124,15 @@ const NoteItem = defineComponent({
 
         <div class="flex shrink-0 items-center">
           <a
-            href={`${WEB_URL}${buildNotePublicPath(row.value)}`}
+            href={buildExternalUrl(
+              WEB_URL,
+              buildNotePublicPath({
+                nid: row.value.nid,
+                slug: row.value.slug,
+                created: row.value.created,
+                locked: Boolean(row.value.hasPassword || row.value.password),
+              }),
+            )}
             target="_blank"
             rel="noopener noreferrer"
             aria-label="在新窗口打开日记"
@@ -353,7 +351,12 @@ export const ManageNoteListView = defineComponent({
                 <TableTitleLink
                   inPageTo={`/notes/edit?id=${row.id}`}
                   title={row.title}
-                  externalLinkTo={buildNotePublicPath(row)}
+                  externalLinkTo={buildNotePublicPath({
+                    nid: row.nid,
+                    slug: row.slug,
+                    created: row.created,
+                    locked: Boolean(row.hasPassword || row.password),
+                  })}
                   id={row.id}
                   withToken={isUnpublished || isSecret}
                 >

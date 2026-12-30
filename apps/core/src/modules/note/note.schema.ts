@@ -13,6 +13,7 @@ import { PagerSchema } from '~/shared/dto/pager.dto'
 import { WriteBaseSchema } from '~/shared/schema'
 import { ImageSchema } from '~/shared/schema/image.schema'
 import { CONTENT_FORMATS } from '~/shared/types/content-format.type'
+import { isValidUtcDateParts } from '~/utils/url-slug.util'
 
 /**
  * Coordinate schema
@@ -31,12 +32,18 @@ export const NoteSchema = WriteBaseSchema.extend({
     .transform((val) => (val.length === 0 ? '无题' : val))
     .default('无题'),
   slug: z.preprocess((val) => {
+    if (val === undefined) {
+      return undefined
+    }
+    if (val === null) {
+      return null
+    }
     if (typeof val !== 'string') {
       return val
     }
     const trimmed = val.trim()
-    return trimmed.length === 0 ? undefined : trimmed
-  }, z.string().optional()),
+    return trimmed.length === 0 ? null : trimmed
+  }, z.string().nullable().optional()),
   isPublished: z.boolean().default(true).optional(),
   password: z
     .string()
@@ -139,12 +146,16 @@ export const NidTypeSchema = z.object({
 
 export class NidType extends createZodDto(NidTypeSchema) {}
 
-export const NoteSlugDateParamsSchema = z.object({
-  year: zCoerceInt.min(1970),
-  month: zCoerceInt.min(1).max(12),
-  day: zCoerceInt.min(1).max(31),
-  slug: zNonEmptyString,
-})
+export const NoteSlugDateParamsSchema = z
+  .object({
+    year: zCoerceInt.min(1970).max(2100),
+    month: zCoerceInt.min(1).max(12),
+    day: zCoerceInt.min(1).max(31),
+    slug: zNonEmptyString,
+  })
+  .refine(({ year, month, day }) => isValidUtcDateParts(year, month, day), {
+    message: '无效的日历日期',
+  })
 
 export class NoteSlugDateParamsDto extends createZodDto(
   NoteSlugDateParamsSchema,

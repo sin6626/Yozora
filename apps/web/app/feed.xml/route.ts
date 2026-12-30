@@ -22,10 +22,11 @@ export async function GET() {
 <atom:link href="${escape(link("feed.xml"))}" rel="self" type="application/rss+xml"/>
 ${items.length ? `<lastBuildDate>${new Date(items[0].created).toUTCString()}</lastBuildDate>\n` : ""}${items.map((item, index) => {
     const url = link(...item.path);
+    const guid = link(...item.guidPath);
     return `<item>
 <title>${escape(item.title)}</title>
 <link>${escape(url)}</link>
-<guid isPermaLink="true">${escape(url)}</guid>
+<guid isPermaLink="true">${escape(guid)}</guid>
 <pubDate>${new Date(item.created).toUTCString()}</pubDate>
 <category>${escape(item.category)}</category>
 ${item.description ? `<description>${escape(item.description)}</description>\n` : ""}<content:encoded>${cdata(bodies[index])}</content:encoded>

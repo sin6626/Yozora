@@ -147,6 +147,12 @@ export class CategoryService implements OnApplicationBootstrap {
     if (!category) return
     if (category.slug === newSlug) return
 
+    await this.slugTrackerService.createTracker(
+      category.slug,
+      ArticleTypeEnum.Category,
+      documentId,
+    )
+
     const originalSlug = `/${category.slug}`
 
     const posts = await this.postService.model.find({
@@ -160,6 +166,24 @@ export class CategoryService implements OnApplicationBootstrap {
         post.id,
       )
     }
+  }
+
+  async findBySlugOrTracked(slug: string) {
+    const direct = await this.model
+      .findOne({ slug })
+      .sort({ created: -1 })
+      .lean()
+    if (direct) {
+      return direct
+    }
+    const tracked = await this.slugTrackerService.findTrackerBySlug(
+      slug,
+      ArticleTypeEnum.Category,
+    )
+    if (!tracked) {
+      return null
+    }
+    return this.model.findById(tracked.targetId).lean()
   }
   async update(id: string, partialDoc: Partial<CategoryModel>) {
     if (partialDoc?.slug) await this.trackerSlugChanges(id, partialDoc.slug)
@@ -186,6 +210,7 @@ export class CategoryService implements OnApplicationBootstrap {
     const res = await this.model.deleteOne({
       _id: category._id,
     })
+    await this.slugTrackerService.deleteAllTracker(id)
     if ((await this.model.countDocuments({})) === 0) {
       await this.createDefaultCategory()
     }

@@ -1,6 +1,8 @@
 import Link from "./locale-provider";
-import { notFound, unstable_rethrow } from "next/navigation";
-import { getMatchedNotes, getNotes, getTopics } from "../lib/blog-data";
+import { notFound, permanentRedirect, unstable_rethrow } from "next/navigation";
+import { getMatchedNotes, getNotes, getTopics, resolveTopicBySlug } from "../lib/blog-data";
+import { noteHref } from "../lib/content-urls";
+import { localizeHref } from "../lib/i18n/config";
 import { readText } from "../lib/search-params";
 import { ActiveFilter, Pagination, listHref } from "./list-filters";
 import Entry, { EntryTag } from "./entry";
@@ -11,7 +13,7 @@ import "./corners.css";
 import { getLocale, getT } from "../lib/i18n/server";
 import LoadError from "./load-error";
 
-type NoteEntryData = Awaited<ReturnType<typeof getNotes>>["data"][number];
+type NoteEntryData = Omit<Awaited<ReturnType<typeof getNotes>>["data"][number], "slug"> & { slug?: string };
 
 // 心里话的角落：日记的样子。左边是大号的日，右边是衬线标题、话题/心情/天气和正文开头。首页预览复用。
 // 话题标签在标题右边，心情、天气在下一行。
@@ -19,7 +21,7 @@ export async function NoteEntry({ note, headingLevel = 2 }: { note: NoteEntryDat
   const { list } = await getT();
   return (
     <Entry
-      href={`/notes/${note.nid}`}
+      href={noteHref(note)}
       title={note.title}
       created={note.created}
       headingLevel={headingLevel}
@@ -63,7 +65,13 @@ export default async function NoteList({ searchParams }: { searchParams: Promise
       if (!topics) throw new Error("话题读取失败");
       const slug = filter.slug;
       const current = topics.find((item) => item.slug === slug);
-      if (!current) notFound();
+      if (!current) {
+        const resolved = await resolveTopicBySlug(slug);
+        if (resolved && resolved.slug !== slug) {
+          permanentRedirect(localizeHref(listHref("/notes", { topic: resolved.slug }, page), locale));
+        }
+        notFound();
+      }
       result = await getMatchedNotes({ topicId: current.id }, page, locale);
     } else {
       result = filter.kind === "search" ? await getMatchedNotes({ keyword: filter.keyword }, page, locale) : await getNotes(page, locale);

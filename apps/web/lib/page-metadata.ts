@@ -1,7 +1,19 @@
 import "server-only";
 import type { Metadata } from "next";
 import { unstable_rethrow } from "next/navigation";
-import { getArticleTranslation, getCategories, getPage, getPost, getPublicNote, getSiteDescription, getSiteSettings, siteName } from "./blog-data";
+import {
+  getArticleTranslation,
+  getCategories,
+  getPage,
+  getPost,
+  getPublicNote,
+  getPublicNoteBySlugDate,
+  getSiteDescription,
+  getSiteSettings,
+  resolveCategoryBySlug,
+  siteName,
+} from "./blog-data";
+import { categoryHref, noteHref, pageHref, parseNoteDateParams, postHref } from "./content-urls";
 import { defaultLocale, localizeHref, ogLocale } from "./i18n/config";
 import { excerpt } from "./excerpt";
 import { ogSize } from "./og";
@@ -24,8 +36,15 @@ async function describe(title: string, description: string | null | undefined, t
   const text = description?.trim() || undefined;
   const name = (await getSiteSettings().catch(() => null))?.name ?? siteName;
   const locale = await getLocale();
+  const canonicalUrl = localizeHref(path, locale);
   const images = shareImage(locale, query, title);
-  return { title, description: text, openGraph: { url: localizeHref(path, locale), siteName: name, title, description: text, type, locale: ogLocale(locale), images }, twitter: { card: "summary_large_image", title, description: text, images } };
+  return {
+    title,
+    description: text,
+    alternates: { canonical: canonicalUrl },
+    openGraph: { url: canonicalUrl, siteName: name, title, description: text, type, locale: ogLocale(locale), images },
+    twitter: { card: "summary_large_image", title, description: text, images },
+  };
 }
 
 async function safe(load: () => Promise<Metadata | null>): Promise<Metadata> {
@@ -69,8 +88,10 @@ export async function postMetadata(params: Promise<{ category: string; slug: str
   return safe(async () => {
     const post = await getPost(reencode(category), reencode(slug));
     if (!post) return null;
+    const canonicalCategory = post.category?.slug ?? decodeURIComponent(category);
+    const canonicalSlug = post.slug || decodeURIComponent(slug);
     const { title, description } = await inLocale(post.id, post.title, post.summary || lead(post.text));
-    return describe(title, description, "article", `/posts/${reencode(category)}/${reencode(slug)}`, { type: "post", category: decodeURIComponent(category), slug: decodeURIComponent(slug) });
+    return describe(title, description, "article", postHref(canonicalCategory, canonicalSlug), { type: "post", category: canonicalCategory, slug: canonicalSlug });
   });
 }
 
@@ -82,7 +103,20 @@ export async function noteMetadata(params: Promise<{ nid: string }>) {
     const note = await getPublicNote(Number(nid));
     if (!note || note.locked) return null;
     const { title, description } = await inLocale(note.id, note.title, lead(note.text));
-    return describe(title, description, "article", `/notes/${nid}`, { type: "note", nid });
+    return describe(title, description, "article", noteHref(note), { type: "note", nid: String(note.nid) });
+  });
+}
+
+export async function noteDateMetadata(params: Promise<{ year: string; month: string; day: string; slug: string }>) {
+  const raw = await params;
+  return safe(async () => {
+    const parsed = parseNoteDateParams(raw);
+    if (!parsed) return null;
+    // 严格匿名读取：绝不读取访客解锁 Cookie，且拒绝未到 publicAt 的定时手记
+    const note = await getPublicNoteBySlugDate(parsed.year, parsed.month, parsed.day, parsed.slug);
+    if (!note || note.locked) return null;
+    const { title, description } = await inLocale(note.id, note.title, lead(note.text));
+    return describe(title, description, "article", noteHref(note), { type: "note", nid: String(note.nid) });
   });
 }
 
@@ -91,8 +125,9 @@ export async function pageMetadata(params: Promise<{ slug: string }>) {
   return safe(async () => {
     const page = await getPage(reencode(slug));
     if (!page) return null;
+    const canonicalSlug = page.slug || decodeURIComponent(slug);
     const { title, description } = await inLocale(page.id, page.title, page.subtitle);
-    return describe(title, description, "website", `/${reencode(slug)}`, { type: "page", slug: decodeURIComponent(slug) });
+    return describe(title, description, "website", pageHref(canonicalSlug), { type: "page", slug: canonicalSlug });
   });
 }
 
@@ -100,8 +135,16 @@ export async function categoryMetadata(params: Promise<{ slug: string }>) {
   const { slug } = await params;
   return safe(async () => {
     const decoded = decodeURIComponent(slug);
-    const category = (await getCategories(await getLocale())).find((item) => item.slug === decoded);
-    return category ? describe(category.name, (await getT()).posts.categoryDescription(category.name), "website", `/categories/${reencode(slug)}`) : null;
+    const locale = await getLocale();
+    const categories = await getCategories(locale);
+    let category = categories.find((item) => item.slug === decoded);
+    if (!category) {
+      const resolved = await resolveCategoryBySlug(decoded).catch(() => null);
+      if (resolved) {
+        category = categories.find((item) => item.id === resolved.id || item.slug === resolved.slug);
+      }
+    }
+    return category ? describe(category.name, (await getT()).posts.categoryDescription(category.name), "website", categoryHref(category.slug)) : null;
   });
 }
 

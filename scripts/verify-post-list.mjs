@@ -2,6 +2,10 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
+import { runTs } from './lib/i18n-source.mjs'
+
+const contentUrls = runTs('apps/web/lib/content-urls.ts')
+const i18nConfig = runTs('apps/web/lib/i18n/config.ts')
 import { i18nServer } from './lib/i18n-mock.mjs'
 
 const require = createRequire(new URL('../apps/web/package.json', import.meta.url))
@@ -30,8 +34,9 @@ const plain = (value) => JSON.parse(JSON.stringify(value))
 const module = { exports: {} }
 vm.runInNewContext(code, {
   module, exports: module.exports,
-  require: (id) => id.endsWith('.css') ? {} : id === '../lib/i18n/server' ? i18n : id === './load-error' ? { default: function LoadError() {} } : id === './locale-provider' ? { default: (props) => require('react').createElement('a', props) } : id === './post-sidebar' ? { default: function PostSidebar() {} } : id === './sidebar-search' ? { default: function SidebarSearch() {} } : id === './reveal' ? { default: ({ as: Tag = 'div', index, kind, ...props }) => require('react').createElement(Tag, props) } : id === './entry' ? { default: function Entry() {}, EntryTag: function EntryTag() {} } : id === '../lib/date' ? { formatDate: (v) => String(v) } : id === '../lib/search-params' ? { readText: (v, max = 50) => typeof v === 'string' ? v.trim().slice(0, max) : '' } : id === './list-filters' ? filtersModule.exports : id === '../lib/blog-data' ? {
+  require: (id) => id.endsWith('.css') ? {} : id === '../lib/content-urls' ? contentUrls : id === '../lib/i18n/config' ? i18nConfig : id === '../lib/i18n/server' ? i18n : id === './load-error' ? { default: function LoadError() {} } : id === './locale-provider' ? { default: (props) => require('react').createElement('a', props) } : id === './post-sidebar' ? { default: function PostSidebar() {} } : id === './sidebar-search' ? { default: function SidebarSearch() {} } : id === './reveal' ? { default: ({ as: Tag = 'div', index, kind, ...props }) => require('react').createElement(Tag, props) } : id === './entry' ? { default: function Entry() {}, EntryTag: function EntryTag() {} } : id === '../lib/date' ? { formatDate: (v) => String(v) } : id === '../lib/search-params' ? { readText: (v, max = 50) => typeof v === 'string' ? v.trim().slice(0, max) : '' } : id === './list-filters' ? filtersModule.exports : id === '../lib/blog-data' ? {
     getCategories: async () => (await api.category.getAllCategories()).data,
+    resolveCategoryBySlug: async () => null,
     getPosts: (page, id) => api.post.getList(page, 10, { categoryIds: id ? [id] : undefined }),
     getMatchedPosts: async (match, page) => {
       matched = [match, page]

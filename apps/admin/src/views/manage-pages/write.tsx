@@ -56,6 +56,7 @@ import {
   applyPageDraft,
   buildPageDraftData,
 } from '~/utils/write-draft-fields'
+import { buildExternalUrl, validatePageSlug } from '~/utils/url-slug'
 
 type PageReactiveType = WriteBaseType & {
   subtitle: string
@@ -188,8 +189,13 @@ const PageWriteView = defineComponent(() => {
         toast.error('标题为空')
         return null
       }
-      if (!data.slug) {
+      if (!data.slug || !data.slug.trim()) {
         toast.error('路径为空')
+        return null
+      }
+      const pageSlugCheck = validatePageSlug(data.slug)
+      if (pageSlugCheck.error || !pageSlugCheck.normalized) {
+        toast.error(pageSlugCheck.error || '路径无效，请更换其他路径')
         return null
       }
       const emptyBodyError = emptyPlatePublishError(
@@ -203,7 +209,7 @@ const PageWriteView = defineComponent(() => {
       return {
         ...toRaw(data),
         title: data.title.trim(),
-        slug: data.slug.trim(),
+        slug: pageSlugCheck.normalized,
         contentFormat: data.contentFormat,
         content: isRichFormat(data.contentFormat) ? data.content : undefined,
       }
@@ -236,7 +242,8 @@ const PageWriteView = defineComponent(() => {
       } else {
         data.text = result.text
         data.images = (result as any).images || []
-        serverDraft.syncMemory(submitSnapshot)
+        if (result.slug) data.slug = result.slug
+        serverDraft.syncMemory(serverDraft.getCurrentSnapshot())
         hasDraftConflict = Boolean((result as any).draftPublishConflict)
         if (hasDraftConflict) {
           toast.warning('修改已发布，但检测到草稿在发布期间已有更新版本，已保留新草稿')
@@ -262,7 +269,8 @@ const PageWriteView = defineComponent(() => {
       } else {
         data.text = result.text
         data.images = (result as any).images || []
-        serverDraft.syncMemory(submitSnapshot)
+        if (result.slug) data.slug = result.slug
+        serverDraft.syncMemory(serverDraft.getCurrentSnapshot())
         hasDraftConflict = Boolean((result as any).draftPublishConflict)
         if (hasDraftConflict) {
           if (result?.id) {
@@ -352,16 +360,28 @@ const PageWriteView = defineComponent(() => {
         }}
         saveConfirmFn={serverDraft.checkIsSynced}
         variant="post"
-        subtitleSlot={() => (
-          <div class="space-y-2">
-            <SlugInput
-              prefix={`${WEB_URL}/`}
-              value={data.slug}
-              onChange={(v) => {
-                data.slug = v
-              }}
-              placeholder="slug"
-            />
+        subtitleSlot={() => {
+          const slugCheck = validatePageSlug(data.slug)
+          return (
+            <div class="space-y-2">
+              <SlugInput
+                prefix={`${WEB_URL.replace(/\/+$/, '')}/`}
+                value={data.slug}
+                copyValue={
+                  slugCheck.normalized && !slugCheck.error
+                    ? buildExternalUrl(
+                        WEB_URL,
+                        `/${encodeURIComponent(slugCheck.normalized)}`,
+                      )
+                    : undefined
+                }
+                errorText={slugCheck.error}
+                hintText={slugCheck.hint}
+                onChange={(v) => {
+                  data.slug = v
+                }}
+                placeholder="slug"
+              />
             <input
               class={[
                 'w-full bg-transparent outline-none',
@@ -376,7 +396,8 @@ const PageWriteView = defineComponent(() => {
               }}
             />
           </div>
-        )}
+          )
+        }}
       />
 
       <TextBaseDrawer

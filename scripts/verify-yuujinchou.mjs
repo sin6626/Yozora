@@ -950,9 +950,11 @@ const yuujinchouAuth = loadTs("../apps/web/lib/yuujinchou-auth.ts", {
 // 10. Y04b: Sitemap 严格仅收公开角色且异常吞错绝不 500
 {
   const i18nConfig = loadTs("../apps/web/lib/i18n/config.ts");
+  const contentUrls = loadTs("../apps/web/lib/content-urls.ts");
   let rosterMode = "ok";
   const sitemapMod = loadTs("../apps/web/app/sitemap.ts", {
     "@/lib/blog-data": { getSiteUrl: async () => "https://sin6626.me", getNavigationData: async () => ({ pageMeta: [] }), getCategories: async () => [], getTimeline: async () => [] },
+    "@/lib/content-urls": contentUrls,
     "@/lib/i18n/config": i18nConfig,
     "@/lib/i18n/data": { getSiteLocales: async () => ["zh", "en"] },
     "@/lib/yuujinchou-data": {
@@ -1032,6 +1034,7 @@ const yuujinchouAuth = loadTs("../apps/web/lib/yuujinchou-auth.ts", {
   // page-metadata.ts: public 返回角色标题与 OG 图；locked 固定匿名「友人帐」+ noindex + 无 OG 图（不读 Cookie）
   const metaMod = loadTs("../apps/web/lib/page-metadata.ts", {
     "server-only": {}, "next/navigation": { unstable_rethrow: () => {} },
+    "./content-urls": loadTs("../apps/web/lib/content-urls.ts"),
     "./blog-data": { siteName: "Yozora", siteDescription: "desc", getArticleTranslation: async () => null, getCategories: async () => [], getNote: async () => null, getPage: async () => null, getPost: async () => null, getSiteDescription: async () => ({ text: "desc" }), getSiteSettings: async () => ({ name: "Yozora" }) },
     "./yuujinchou-data": {
       getPublicYuujinchouCharacter: async (slug) => (slug === "kuon-shin" ? pubView : null),

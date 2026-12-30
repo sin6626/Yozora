@@ -14,11 +14,14 @@ import { WEB_URL } from '~/constants/env'
 import { isRichFormat } from '~/shared/types/base'
 
 import { HeaderActionButton } from '../button/header-action-button'
+import { sanitizePreviewPayload } from './preview-payload'
 import { createPreviewRequest } from './preview-request'
 
 export type PreviewButtonExposed = {
   getWindow: () => Window | null
 }
+
+const HANDSHAKE_TIMEOUT_MS = 8000
 
 export const HeaderPreviewButton = defineComponent({
   props: {
@@ -37,6 +40,32 @@ export const HeaderPreviewButton = defineComponent({
     let previewWindowOrigin = ''
     let previewWindow: Window | null = null
     let previewReady = false
+    let handshakeTimer: ReturnType<typeof setTimeout> | null = null
+    let closedCheckTimer: ReturnType<typeof setInterval> | null = null
+
+    const clearTimers = () => {
+      if (handshakeTimer) {
+        clearTimeout(handshakeTimer)
+        handshakeTimer = null
+      }
+      if (closedCheckTimer) {
+        clearInterval(closedCheckTimer)
+        closedCheckTimer = null
+      }
+    }
+
+    const resetPreviewSession = (notifyDisconnected?: boolean) => {
+      clearTimers()
+      previewRequest.invalidate()
+      const wasActive = isInPreview
+      isInPreview = false
+      previewReady = false
+      previewWindowOrigin = ''
+      previewWindow = null
+      if (notifyDisconnected && wasActive) {
+        toast.info('预览窗口已关闭')
+      }
+    }
 
     expose({
       getWindow: () => previewWindow,
@@ -62,15 +91,31 @@ export const HeaderPreviewButton = defineComponent({
 
       const forkWindow = window.open(finalUrl)
       if (!forkWindow) {
-        toast.error('打开预览失败')
+        toast.error('打开预览失败，请检查浏览器是否拦截了弹窗')
         return
       }
 
+      clearTimers()
       previewRequest.invalidate()
       previewReady = false
       isInPreview = true
       previewWindowOrigin = url.origin
       previewWindow = forkWindow
+
+      handshakeTimer = setTimeout(() => {
+        if (!isInPreview || previewReady) return
+        if (previewWindow?.closed) {
+          resetPreviewSession(true)
+          return
+        }
+        toast.warning('预览窗口握手超时，请确认前台 /preview 已启用并允许当前后台来源')
+      }, HANDSHAKE_TIMEOUT_MS)
+
+      closedCheckTimer = setInterval(() => {
+        if (!previewWindow || previewWindow.closed) {
+          resetPreviewSession(true)
+        }
+      }, 2000)
     }
 
     const previewRequest = createPreviewRequest(
@@ -88,15 +133,25 @@ export const HeaderPreviewButton = defineComponent({
         return JSON.stringify({
           type: 'preview',
           key: PREVIEW_HASH,
-          data: { ...data, text, id: `preview-${data.id ?? 'new'}` },
+          data: sanitizePreviewPayload(data, text),
         })
       },
-      (message) => previewWindow?.postMessage(message, previewWindowOrigin),
+      (message) => {
+        if (!previewWindow || previewWindow.closed) {
+          resetPreviewSession(true)
+          return
+        }
+        previewWindow.postMessage(message, previewWindowOrigin)
+      },
       () => toast.error('预览转换失败，请修正内容后重试'),
     )
 
     const sendPreview = () => {
       if (!isInPreview || !previewReady || !previewWindow) return
+      if (previewWindow.closed) {
+        resetPreviewSession(true)
+        return
+      }
       void previewRequest.run(JSON.stringify(props.data))
     }
     const updatePreview = debounce(sendPreview, 100)
@@ -107,6 +162,10 @@ export const HeaderPreviewButton = defineComponent({
         if (event.source !== previewWindow || event.data !== 'ok') return
         if (previewReady) return
         previewReady = true
+        if (handshakeTimer) {
+          clearTimeout(handshakeTimer)
+          handshakeTimer = null
+        }
         sendPreview()
       }
       window.addEventListener('message', handler)
@@ -122,7 +181,7 @@ export const HeaderPreviewButton = defineComponent({
       { deep: true, flush: 'sync' },
     )
     onBeforeUnmount(() => {
-      previewRequest.invalidate()
+      resetPreviewSession(false)
       updatePreview.cancel()
     })
 

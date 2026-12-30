@@ -946,6 +946,7 @@ const plateText = loadAdmin('utils/plate-text.ts', {
         '~/utils/rich-content': richContent,
         '~/utils/write-guards': writeGuards,
         '~/utils/write-draft-fields': writeDraftFields,
+        '~/utils/url-slug': loadAdmin('utils/url-slug.ts'),
         '~/utils/time': { getDayOfYear: () => 1 },
         './hooks/use-memo-post-list': {
           useMemoPostList: () => ({

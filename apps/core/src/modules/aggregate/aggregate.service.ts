@@ -27,6 +27,7 @@ import {
 } from '~/utils/plate-content.util'
 import { getRedisKey } from '~/utils/redis.util'
 import { getShortDate } from '~/utils/time.util'
+import { buildPostPublicPath } from '~/utils/url-slug.util'
 
 import { AnalyzeService } from '../analyze/analyze.service'
 import type { CategoryModel } from '../category/category.model'
@@ -90,6 +91,7 @@ export class AggregateService {
       .sort({
         order: -1,
         modified: -1,
+        _id: 1,
       })
       .lean()
   }
@@ -169,7 +171,7 @@ export class AggregateService {
       this.noteService.model
         .find(
           publicNoteCondition(),
-          '_id nid title created modified mood weather bookmark',
+          '_id nid slug title created modified mood weather bookmark',
         )
         .sort({ created: -1 })
         .limit(limit)
@@ -260,7 +262,7 @@ export class AggregateService {
         .lean()
         .then((list) =>
           list.map((doc) => ({
-            url: new URL(`/${doc.slug}`, baseURL),
+            url: new URL(`/${encodeURIComponent(doc.slug)}`, baseURL),
             published_at: doc.modified
               ? new Date(doc.modified)
               : new Date(doc.created!),
@@ -268,25 +270,7 @@ export class AggregateService {
         ),
 
       this.noteService.model
-        .find({
-          isPublished: true,
-
-          $or: [
-            {
-              publicAt: {
-                $lte: new Date(),
-              },
-            },
-            {
-              publicAt: {
-                $exists: false,
-              },
-            },
-            {
-              publicAt: null,
-            },
-          ],
-        })
+        .find(publicNoteCondition())
         .lean()
         .then((list) =>
           list.map((doc) => {
@@ -310,7 +294,10 @@ export class AggregateService {
           list.map((doc) => {
             return {
               url: new URL(
-                `/posts/${(doc.category as CategoryModel).slug}/${doc.slug}`,
+                buildPostPublicPath(
+                  (doc.category as CategoryModel).slug,
+                  doc.slug,
+                ),
                 baseURL,
               ),
               published_at: doc.modified

@@ -2,6 +2,10 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
+import { runTs } from './lib/i18n-source.mjs'
+
+const contentUrls = runTs('apps/web/lib/content-urls.ts')
+const i18nConfig = runTs('apps/web/lib/i18n/config.ts')
 import { i18nServer } from './lib/i18n-mock.mjs'
 
 const require = createRequire(new URL('../apps/web/package.json', import.meta.url))
@@ -28,7 +32,7 @@ vm.runInNewContext(bodyCode, { module: articleBody, exports: articleBody.exports
 const module = { exports: {} }
 vm.runInNewContext(code, {
   module, exports: module.exports,
-  require: (id) => id.endsWith('.css') ? {} : id === '../lib/i18n/server' ? i18n : id === './load-error' ? { default: function LoadError() {} } : id === './locale-provider' ? { default: (props) => require('react').createElement('a', props) } : id === './article-aside' ? { default: () => null } : id === './article-toc' ? { default: () => null } : id === './back-link' ? { default: () => null } : id === './island-reading' ? { default: () => null } : id === '../lib/date' ? { formatDate: (v) => String(v) } : id === './notifications' ? { ArticleNotifications: () => null, ReadingCount: () => null, ReadCount: ({ count }) => `阅读 ${count}` } : id === './article-body' ? articleBody.exports : id === './comments' ? { default: () => null } : id === './article-ai' ? { loadArticleAi: async () => aiState, ArticleLanguages: () => null, ArticleAiNotes: () => null } : id === './article-stats' ? { default: ({ read }) => `阅读 ${read}` } : id === './post-copyright' ? { default: ({ license, link, author }) => `${license.text} ${link} ${author}` } : id === './post-outdated' ? { default: () => null } : id === '../lib/config' ? { getApiUrl: () => 'http://api.test' } : id === '../lib/blog-data' ? { getSiteContent: async () => ({ copyright: siteCopyright }), getSiteSettings: async () => ({ ownerName: 'Sin', siteUrl: 'https://example.test' }), getPost: async (...args) => { request = args; if (failure === 'missing') return null; if (failure) throw failure; return post } } : require(id),
+  require: (id) => id.endsWith('.css') ? {} : id === '../lib/content-urls' ? contentUrls : id === '../lib/i18n/config' ? i18nConfig : id === '../lib/i18n/server' ? i18n : id === './load-error' ? { default: function LoadError() {} } : id === './locale-provider' ? { default: (props) => require('react').createElement('a', props) } : id === './article-aside' ? { default: () => null } : id === './article-toc' ? { default: () => null } : id === './back-link' ? { default: () => null } : id === './island-reading' ? { default: () => null } : id === '../lib/date' ? { formatDate: (v) => String(v) } : id === './notifications' ? { ArticleNotifications: () => null, ReadingCount: () => null, ReadCount: ({ count }) => `阅读 ${count}` } : id === './article-body' ? articleBody.exports : id === './comments' ? { default: () => null } : id === './article-ai' ? { loadArticleAi: async () => aiState, ArticleLanguages: () => null, ArticleAiNotes: () => null } : id === './article-stats' ? { default: ({ read }) => `阅读 ${read}` } : id === './post-copyright' ? { default: ({ license, link, author }) => `${license.text} ${link} ${author}` } : id === './post-outdated' ? { default: () => null } : id === '../lib/config' ? { getApiUrl: () => 'http://api.test' } : id === '../lib/blog-data' ? { getSiteContent: async () => ({ copyright: siteCopyright }), getSiteSettings: async () => ({ ownerName: 'Sin', siteUrl: 'https://example.test' }), getPost: async (...args) => { request = args; if (failure === 'missing') return null; if (failure) throw failure; return post } } : require(id),
 })
 const render = (category = 'study%26think', slug = 'test') => module.exports.default({ params: Promise.resolve({ category, slug }) })
 const html = renderToStaticMarkup(await render())

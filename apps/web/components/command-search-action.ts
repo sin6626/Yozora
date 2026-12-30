@@ -1,6 +1,7 @@
 "use server";
 
 import { searchNotes, searchPosts } from "../lib/blog-data";
+import { noteHref, postHref } from "../lib/content-urls";
 import { getSiteLocales } from "../lib/i18n/data";
 
 export type SearchHit = { id: string; href: string; title: string; created: string; meta?: string };
@@ -17,9 +18,9 @@ export async function quickSearch(keyword: string, lang: string): Promise<Search
     const [posts, notes] = await Promise.all([searchPosts(query, contentLang), searchNotes(query, contentLang)]);
     return {
       posts: posts.data.flatMap((post) => post.category && post.slug
-        ? [{ id: post.id, href: `/posts/${encodeURIComponent(post.category.slug)}/${encodeURIComponent(post.slug)}`, title: post.title, created: post.created, meta: post.category.name }]
+        ? [{ id: post.id, href: postHref(post.category.slug, post.slug), title: post.title, created: post.created, meta: post.category.name }]
         : []),
-      notes: notes.data.map((note) => ({ id: note.id, href: `/notes/${note.nid}`, title: note.title, created: note.created })),
+      notes: notes.data.map((note) => ({ id: note.id, href: noteHref(note), title: note.title, created: note.created })),
       postTotal: posts.total,
       noteTotal: notes.total,
     };

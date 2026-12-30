@@ -1,6 +1,9 @@
-import { Injectable, Logger, type OnModuleInit } from '@nestjs/common'
+import { Injectable, Logger, type OnModuleInit, Optional } from '@nestjs/common'
 import slugify from 'slugify'
 
+import { BusinessEvents, EventScope } from '~/constants/business-event.constant'
+import { EventBusEvents } from '~/constants/event-bus.constant'
+import { EventManagerService } from '~/processors/helper/helper.event.service'
 import {
   type TaskExecuteContext,
   TaskQueueProcessor,
@@ -25,6 +28,8 @@ export class AiSlugBackfillService implements OnModuleInit {
     private readonly aiWriterService: AiWriterService,
     private readonly taskProcessor: TaskQueueProcessor,
     private readonly aiTaskService: AiTaskService,
+    @Optional()
+    private readonly eventManager?: EventManagerService,
   ) {
     this.logger = new Logger(AiSlugBackfillService.name)
   }
@@ -133,6 +138,7 @@ export class AiSlugBackfillService implements OnModuleInit {
 
         let processed = 0
         let skipped = 0
+        const updatedIds: string[] = []
 
         for (const note of notes) {
           this.checkAborted(context)
@@ -185,6 +191,7 @@ export class AiSlugBackfillService implements OnModuleInit {
             }
 
             processed++
+            updatedIds.push(String(note._id))
             await context.appendLog(
               'info',
               `nid:${note.nid} "${note.title}" → "${slug}"`,
@@ -211,6 +218,21 @@ export class AiSlugBackfillService implements OnModuleInit {
           'info',
           `Done: ${processed} processed, ${skipped} skipped, ${notes.length} total`,
         )
+
+        if (updatedIds.length > 0 && this.eventManager) {
+          await Promise.all([
+            this.eventManager.emit(EventBusEvents.CleanAggregateCache, null, {
+              scope: EventScope.TO_SYSTEM,
+            }),
+            this.eventManager.emit(
+              BusinessEvents.NOTE_UPDATE,
+              { backfilled: updatedIds.length, ids: updatedIds },
+              {
+                scope: EventScope.TO_SYSTEM_VISITOR,
+              },
+            ),
+          ])
+        }
       },
     })
   }

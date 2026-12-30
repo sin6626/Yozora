@@ -18,6 +18,7 @@ export interface NoteModel {
   modified: string
   publicAt?: Date
   password?: string | null
+  hasPassword?: boolean
   nid: number
   slug?: string
   hide: boolean

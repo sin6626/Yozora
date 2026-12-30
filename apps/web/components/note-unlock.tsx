@@ -2,7 +2,7 @@
 
 import { ArrowRight, LoaderCircle } from "lucide-react";
 import { useActionState, useId } from "react";
-import { unlockNote } from "./note-unlock-action";
+import { unlockNote, type UnlockNoteTarget } from "./note-unlock-action";
 import { useT } from "./locale-provider";
 import "lxgw-wenkai-webfont/lxgwwenkai-regular.css";
 import "./note-unlock.css";
@@ -11,11 +11,12 @@ type State = { ok: false; reason: "needPassword" | "wrongPassword" | "failed"; a
 
 // 加密手记的锁：月亮藏在云后面，一句文楷写的话，一条信纸横线写密码（同邮件订阅表单的样子）。
 // 密码对了，服务端函数写好会话 Cookie，Next 重新渲染整页，这里随之换成完整的手记；密码不对时横线轻轻一晃、清空重输。
-export default function NoteUnlock({ nid }: { nid: number }) {
+export default function NoteUnlock({ nid, dateSlug }: { nid?: number; dateSlug?: { year: number; month: number; day: number; slug: string } }) {
   const id = useId();
   const { notes: t, list } = useT();
+  const target: UnlockNoteTarget = dateSlug ?? { nid: nid ?? 0 };
   const [state, action, pending] = useActionState<State, FormData>(async (previous, data) => {
-    const result = await unlockNote(nid, String(data.get("password") ?? ""));
+    const result = await unlockNote(target, String(data.get("password") ?? ""));
     return result.ok ? result : { ...result, attempt: (previous && !previous.ok ? previous.attempt : 0) + 1 };
   }, null);
   const failed = state && !state.ok ? state : null;

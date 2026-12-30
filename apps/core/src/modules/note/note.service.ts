@@ -3,7 +3,6 @@ import type { DocumentType } from '@typegoose/typegoose'
 import dayjs from 'dayjs'
 import { omit } from 'es-toolkit/compat'
 import type { PaginateOptions, QueryFilter } from 'mongoose'
-import slugify from 'slugify'
 
 import {
   BizException,
@@ -26,6 +25,12 @@ import { isRichContent } from '~/utils/content.util'
 import { dbTransforms } from '~/utils/db-transform.util'
 import { scheduleManager } from '~/utils/schedule.util'
 import { getLessThanNow } from '~/utils/time.util'
+import {
+  buildNotePublicPath,
+  buildNoteSeoPath,
+  isValidUtcDateParts,
+  normalizeNoteSlug,
+} from '~/utils/url-slug.util'
 import { isDefined, isMongoId } from '~/utils/validator.util'
 
 import { AiSlugBackfillService } from '../ai/ai-writer/ai-slug-backfill.service'
@@ -105,10 +110,35 @@ export class NoteService {
     })
   }
 
+  // 后台列表用：批量附加脱敏后的 hasPassword 布尔标记（绝不下发明文 password），供前台链接拼接避开加锁手记 slug。
+  public async attachHasPasswordFlag<T extends object>(items: T[]): Promise<T[]> {
+    const idOf = (item: T) =>
+      String((item as { _id?: unknown })._id ?? (item as { id?: unknown }).id ?? '')
+    const ids = items.map(idOf).filter(isMongoId)
+    if (!ids.length) return items
+    const lockedIds = new Set(
+      (
+        await this.noteModel
+          .find({ _id: { $in: ids }, password: { $nin: [null, ''] } }, '_id')
+          .lean()
+      ).map((doc) => String(doc._id)),
+    )
+    return items.map((item) => {
+      const id = idOf(item)
+      const source =
+        typeof (item as { toObject?: unknown }).toObject === 'function'
+          ? (item as unknown as { toObject: () => Record<string, unknown> }).toObject()
+          : { ...(item as Record<string, unknown>) }
+      delete source.password
+      source.hasPassword = lockedIds.has(id)
+      return source as T
+    })
+  }
+
   // 时间线里的手记（aggregate 的 getTimeline 用）：列表规则同 listedNoteCondition，只取标题、日期和拼链接的字段，带密码的标 locked
   public async getTimelineNotes(condition: QueryFilter<NoteModel> = {}, sortBy: 1 | -1 = 1) {
     const notes = await this.noteModel
-      .find({ ...listedNoteCondition(), ...condition }, '_id nid title weather mood created modified bookmark')
+      .find({ ...listedNoteCondition(), ...condition }, '_id nid slug title weather mood created modified bookmark')
       .sort({ created: sortBy })
       .lean()
     return this.redactLockedNotes(notes)
@@ -122,13 +152,34 @@ export class NoteService {
   }
 
   private normalizeSlug(slug?: string | null) {
-    if (!slug) {
-      return undefined
+    return normalizeNoteSlug(slug)
+  }
+
+  private resolveSlugInput(slug: unknown): {
+    action: 'omit' | 'clear' | 'set'
+    value?: string
+  } {
+    if (slug === undefined) {
+      return { action: 'omit' }
     }
-
-    const normalized = slugify(slug, { lower: true, strict: true, trim: true })
-
-    return normalized || undefined
+    if (slug === null) {
+      return { action: 'clear' }
+    }
+    if (typeof slug !== 'string') {
+      throw new BizException(ErrorCodeEnum.InvalidSlug)
+    }
+    const trimmed = slug.trim()
+    if (!trimmed) {
+      return { action: 'clear' }
+    }
+    const normalized = this.normalizeSlug(trimmed)
+    if (!normalized) {
+      throw new BizException(
+        ErrorCodeEnum.InvalidSlug,
+        'slug 需包含有效的英文字母或数字',
+      )
+    }
+    return { action: 'set', value: normalized }
   }
 
   private getDateRange(year: number, month: number, day: number) {
@@ -138,33 +189,12 @@ export class NoteService {
     return { start, end }
   }
 
-  private isDateWithinRange(
-    date: Date | string,
-    year: number,
-    month: number,
-    day: number,
-  ) {
-    const { start, end } = this.getDateRange(year, month, day)
-    const value = new Date(date)
-    return value >= start && value < end
-  }
-
   public buildSeoPath(note: Pick<NoteModel, 'created' | 'slug'>) {
-    const normalizedSlug = this.normalizeSlug(note.slug)
-    if (!normalizedSlug || !note.created) {
-      return null
-    }
-
-    const date = new Date(note.created)
-    const year = date.getUTCFullYear()
-    const month = date.getUTCMonth() + 1
-    const day = date.getUTCDate()
-
-    return `/notes/${year}/${month}/${day}/${normalizedSlug}`
+    return buildNoteSeoPath(note)
   }
 
   public buildPublicPath(note: Pick<NoteModel, 'created' | 'slug' | 'nid'>) {
-    return this.buildSeoPath(note) ?? `/notes/${note.nid}`
+    return buildNotePublicPath(note)
   }
 
   private async ensureSlugAvailable(slug?: string, excludeId?: string) {
@@ -211,6 +241,10 @@ export class NoteService {
     slug: string,
     options?: { includeLocation?: boolean },
   ) {
+    if (!isValidUtcDateParts(year, month, day)) {
+      return null
+    }
+
     const normalizedSlug = this.normalizeSlug(slug)
     if (!normalizedSlug) {
       throw new BizException(ErrorCodeEnum.InvalidSlug)
@@ -251,10 +285,6 @@ export class NoteService {
       .lean({ getters: true, autopopulate: true })
 
     if (!trackedDocument) {
-      return null
-    }
-
-    if (!this.isDateWithinRange(trackedDocument.created!, year, month, day)) {
       return null
     }
 
@@ -345,12 +375,16 @@ export class NoteService {
     this.contentProjectionService.populateText(document)
 
     const { draftId, draftVersion } = document
-    const normalizedSlug = this.normalizeSlug(document.slug)
+    const slugResolution = this.resolveSlugInput(document.slug)
+    const normalizedSlug =
+      slugResolution.action === 'set' ? slugResolution.value : undefined
 
     await this.ensureSlugAvailable(normalizedSlug)
 
-    if (normalizedSlug) {
+    if (slugResolution.action === 'set' && normalizedSlug) {
       document.slug = normalizedSlug
+    } else {
+      delete (document as Partial<NoteModel>).slug
     }
 
     document.created = getLessThanNow(document.created)
@@ -437,11 +471,18 @@ export class NoteService {
 
     const { draftId, draftVersion } = data
     const hasSlugInput = Object.prototype.hasOwnProperty.call(data, 'slug')
-    const normalizedSlug = hasSlugInput
-      ? this.normalizeSlug(data.slug ?? undefined)
-      : undefined
+    const slugResolution = hasSlugInput
+      ? this.resolveSlugInput(data.slug)
+      : { action: 'omit' as const }
+    const normalizedSlug =
+      slugResolution.action === 'set' ? slugResolution.value : undefined
+    const shouldClearSlug = slugResolution.action === 'clear'
 
-    if (hasSlugInput && normalizedSlug && normalizedSlug !== oldDoc.slug) {
+    if (
+      slugResolution.action === 'set' &&
+      normalizedSlug &&
+      normalizedSlug !== oldDoc.slug
+    ) {
       await this.ensureSlugAvailable(normalizedSlug, id)
     }
 
@@ -456,7 +497,8 @@ export class NoteService {
         'slug',
       ] as (keyof NoteModel)[]
     ).some((key) => {
-      if (key === 'slug' && hasSlugInput) {
+      if (key === 'slug') {
+        if (slugResolution.action === 'omit') return false
         return normalizedSlug !== oldDoc.slug
       }
       return isDefined(data[key]) && data[key] !== oldDoc[key]
@@ -466,12 +508,14 @@ export class NoteService {
       isDefined(data[key as keyof NoteModel]),
     )
 
-    const updatedData = Object.assign(
+    const nextCreated = data.created ? getLessThanNow(data.created) : undefined
+
+    const setData: Record<string, unknown> = Object.assign(
       {},
       omit(data, NoteModel.protectedKeys.concat('slug' as any)),
-      data.created
+      nextCreated
         ? {
-            created: getLessThanNow(data.created),
+            created: nextCreated,
           }
         : {},
       hasFieldChanged
@@ -486,26 +530,34 @@ export class NoteService {
         : {},
       data.meta !== undefined
         ? {
-            meta: dbTransforms.json(data.meta),
+            meta: data.meta === null ? null : dbTransforms.json(data.meta),
           }
         : {},
-      hasSlugInput && normalizedSlug
+      slugResolution.action === 'set' && normalizedSlug
         ? {
             slug: normalizedSlug,
           }
         : {},
     )
     if (data.password === undefined) {
-      delete (updatedData as Record<string, unknown>).password
+      delete setData.password
     }
+
+    const updateQuery: Record<string, unknown> = shouldClearSlug
+      ? { $set: setData, $unset: { slug: 1 } }
+      : setData
 
     const updated = await this.noteModel
       .findOneAndUpdate(
         {
           _id: id,
         },
-        updatedData,
-        { new: true, timestamps: false },
+        updateQuery,
+        {
+          new: true,
+          timestamps: false,
+          ...(nextCreated ? { overwriteImmutable: true } : {}),
+        },
       )
       .lean({
         getters: true,
@@ -519,8 +571,11 @@ export class NoteService {
     await this.trackSeoPathChanges(
       oldDoc as NoteModel,
       {
-        created: (updatedData.created as Date | undefined) ?? oldDoc.created,
-        slug: hasSlugInput ? normalizedSlug : oldDoc.slug,
+        created: updated.created ?? oldDoc.created,
+        slug:
+          slugResolution.action === 'omit'
+            ? oldDoc.slug
+            : (updated.slug ?? normalizedSlug),
       } as Pick<NoteModel, 'created' | 'slug'>,
       id,
     )

@@ -131,10 +131,7 @@ export class CategoryController {
           .findById(query)
           .sort({ created: -1 })
           .lean()
-      : await this.categoryService.model
-          .findOne({ slug: query })
-          .sort({ created: -1 })
-          .lean()
+      : await this.categoryService.findBySlugOrTracked(query)
 
     if (!res) {
       throw new CannotFindException()

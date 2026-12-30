@@ -3,6 +3,7 @@ import Link from "./locale-provider";
 import { unstable_rethrow } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { getHomeFeed, getMurmurs, getNotes, getPosts } from "../lib/blog-data";
+import { noteHref } from "../lib/content-urls";
 import { murmurImageSources } from "../lib/murmur";
 import { formatDate } from "../lib/date";
 import { getLocale, getT } from "../lib/i18n/server";
@@ -152,7 +153,7 @@ async function HomeColumns({ posts, notes, murmurs, activity }: { posts: Posts |
                 <TimelineItem
                   key={note.id}
                   index={index}
-                  href={`/notes/${note.nid}`}
+                  href={noteHref(note)}
                   created={note.created}
                   title={note.title}
                   original={note.original}

@@ -1,8 +1,9 @@
 import { Sparkles } from "lucide-react";
 import { getArticleAi, getArticleTranslation, type TranslationLanguage } from "../lib/blog-data";
-import { htmlLang, languageName, localizeHref, type Locale } from "../lib/i18n/config";
+import { type Locale } from "../lib/i18n/config";
 import { getSiteLocales } from "../lib/i18n/data";
 import { getLocale, getT } from "../lib/i18n/server";
+import ArticleLanguageLink from "./article-language-link";
 
 // 文章、手记详情的 AI 摘要与翻译，跟着站点语言走：/en 等外文页面读后台已生成的翻译，没有翻译时显示中文原文并说明。
 // 语言版本只列站点开着的语言（关掉的语言的地址会跳回中文）
@@ -28,7 +29,7 @@ export async function ArticleLanguages({ href, ai }: { href: string; ai: Loaded 
   return (
     <nav className="article-languages" aria-label={t.alsoIn}>
       {(["zh", ...ai.languages] as Locale[]).map((lang) => (
-        <a key={lang} href={localizeHref(href, lang)} hrefLang={htmlLang(lang)} lang={htmlLang(lang)} aria-current={lang === current ? "page" : undefined}>{languageName(lang)}</a>
+        <ArticleLanguageLink key={lang} href={href} lang={lang} current={lang === current} />
       ))}
     </nav>
   );

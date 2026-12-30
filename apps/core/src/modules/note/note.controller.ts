@@ -202,6 +202,12 @@ export class NoteController {
             addedFields,
           ),
       )
+    } else if (
+      isAuthenticated &&
+      result.docs?.length &&
+      typeof this.noteService.attachHasPasswordFlag === 'function'
+    ) {
+      result.docs = await this.noteService.attachHasPasswordFlag(result.docs)
     }
     return result
   }
@@ -769,7 +775,7 @@ export class NoteController {
     const {
       size,
       page,
-      select = '_id title nid id created modified text',
+      select = '_id title nid slug id created modified text',
       sortBy,
       sortOrder,
     } = query

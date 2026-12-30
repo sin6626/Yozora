@@ -60,6 +60,11 @@ import {
   applyPostDraft,
   buildPostDraftData,
 } from '~/utils/write-draft-fields'
+import {
+  buildExternalUrl,
+  buildPostPublicPath,
+  validatePostSlug,
+} from '~/utils/url-slug'
 
 import { useMemoPostList } from './hooks/use-memo-post-list'
 
@@ -227,6 +232,11 @@ const PostWriteView = defineComponent(() => {
       toast.error('路径为空')
       return
     }
+    const postSlugCheck = validatePostSlug(data.slug)
+    if (postSlugCheck.error || !postSlugCheck.normalized) {
+      toast.error(postSlugCheck.error || '路径无效，请使用有效英文/数字 slug')
+      return
+    }
     if (!category.value.id) {
       toast.error('请选择分类')
       return
@@ -246,6 +256,7 @@ const PostWriteView = defineComponent(() => {
     const payload = {
       ...data,
       title: data.title.trim(),
+      slug: postSlugCheck.normalized,
       categoryId: category.value.id,
       summary: data.summary?.trim() || null,
       pin: data.pin || null,
@@ -267,7 +278,9 @@ const PostWriteView = defineComponent(() => {
       } else {
         data.text = result.text
         data.images = result.images || []
-        serverDraft.syncMemory(submitSnapshot)
+        if (result.slug) data.slug = result.slug
+        if ((result as any).created) data.created = (result as any).created
+        serverDraft.syncMemory(serverDraft.getCurrentSnapshot())
         if ((result as any).draftPublishConflict) {
           toast.warning('修改已发布，但检测到草稿在发布期间已有更新版本，已保留新草稿')
         } else {
@@ -287,7 +300,9 @@ const PostWriteView = defineComponent(() => {
       } else {
         data.text = result.text
         data.images = result.images || []
-        serverDraft.syncMemory(submitSnapshot)
+        if (result.slug) data.slug = result.slug
+        if ((result as any).created) data.created = (result as any).created
+        serverDraft.syncMemory(serverDraft.getCurrentSnapshot())
         await router.replace({ query: { id: result.id } })
         if ((result as any).draftPublishConflict) {
           toast.warning('文章已发布，但检测到草稿在发布期间已有更新版本，已保留新草稿')
@@ -388,20 +403,36 @@ const PostWriteView = defineComponent(() => {
         }}
         saveConfirmFn={serverDraft.checkIsSynced}
         variant="post"
-        subtitleSlot={() => (
-          <SlugInput
-            prefix={`${WEB_URL}/posts/${category.value.slug}/`}
-            value={data.slug}
-            onChange={(v) => {
-              data.slug = v
-            }}
-            placeholder="slug"
-          >
-            {(!data.title || !data.slug) && hasMarkdownContent(data.text) && (
-              <AiHelperButton reactiveData={data} />
-            )}
-          </SlugInput>
-        )}
+        subtitleSlot={() => {
+          const slugCheck = validatePostSlug(data.slug)
+          return (
+            <SlugInput
+              prefix={`${WEB_URL.replace(/\/+$/, '')}/posts/${encodeURIComponent(category.value.slug || '')}/`}
+              value={data.slug}
+              copyValue={
+                category.value.slug && slugCheck.normalized && !slugCheck.error
+                  ? buildExternalUrl(
+                      WEB_URL,
+                      buildPostPublicPath(
+                        category.value.slug,
+                        slugCheck.normalized,
+                      ),
+                    )
+                  : undefined
+              }
+              errorText={slugCheck.error}
+              hintText={slugCheck.hint}
+              onChange={(v) => {
+                data.slug = v
+              }}
+              placeholder="slug"
+            >
+              {(!data.title || !data.slug) && hasMarkdownContent(data.text) && (
+                <AiHelperButton reactiveData={data} />
+              )}
+            </SlugInput>
+          )
+        }}
       />
 
       <TextBaseDrawer

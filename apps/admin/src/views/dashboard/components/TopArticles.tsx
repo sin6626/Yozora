@@ -3,6 +3,8 @@ import { NScrollbar } from 'naive-ui'
 import { defineComponent, onMounted, ref } from 'vue'
 
 import { aggregateApi } from '~/api/aggregate'
+import { WEB_URL } from '~/constants/env'
+import { buildExternalUrl, buildPostPublicPath } from '~/utils/url-slug'
 
 import { ChartCard } from './ChartCard'
 
@@ -57,7 +59,10 @@ export const TopArticles = defineComponent({
                 key={item.id}
                 href={
                   item.category
-                    ? `/posts/${item.category.slug}/${item.slug}`
+                    ? buildExternalUrl(
+                        WEB_URL,
+                        buildPostPublicPath(item.category.slug, item.slug),
+                      )
                     : '#'
                 }
                 target="_blank"

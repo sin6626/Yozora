@@ -5,6 +5,9 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
+import { runTs } from './lib/i18n-source.mjs'
+
+const contentUrls = runTs('apps/web/lib/content-urls.ts')
 
 const require = createRequire(new URL('../apps/web/package.json', import.meta.url))
 const ts = require('typescript')
@@ -25,6 +28,7 @@ const stubs = {
   './safe-url': { safeUrl: (value) => value },
   './note-extras': { parseNoteMeta: () => ({ cover: null, banner: null }) },
   './thinking': { parseQuote: () => null },
+  './content-urls': contentUrls,
 }
 const module = { exports: {} }
 vm.runInNewContext(code, { module, exports: module.exports, require: (id) => stubs[id] ?? require(id), URL, console })

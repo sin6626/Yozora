@@ -32,6 +32,7 @@ const ts = require('typescript')
   const themeConfig = runTs('apps/web/lib/theme-config.ts', { './i18n/msg': loadI18n().msg })
   const noteExtras = runTs('apps/web/lib/note-extras.ts', { './safe-url': { safeUrl: (v) => v } })
   const i18nConfig = runTs('apps/web/lib/i18n/config.ts')
+  const contentUrls = runTs('apps/web/lib/content-urls.ts')
   const futurePublicAt = new Date(Date.now() + 3600_000).toISOString()
   const pastPublicAt = new Date(Date.now() - 3600_000).toISOString()
   const api = {
@@ -81,6 +82,7 @@ const ts = require('typescript')
         : id === './theme-config' ? themeConfig
         : id === './note-extras' ? noteExtras
         : id === './thinking' ? { parseQuote: () => null }
+        : id === './content-urls' ? contentUrls
         : id === './i18n/config' ? i18nConfig
         : id === './i18n/data' ? { getI18nBundle: async () => ({ messages: {}, site: {}, projects: {} }) }
         : id === './safe-url' ? { safeUrl: (v) => v }

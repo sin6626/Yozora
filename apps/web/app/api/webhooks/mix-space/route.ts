@@ -73,8 +73,19 @@ export async function POST(request: Request) {
   if (!event || !tags) {
     return Response.json({ error: "不支持的事件" }, { status: 400 });
   }
+  const objectIdRe = /^[a-f\d]{24}$/i;
+  const isValidObjectId = (value: unknown): value is string =>
+    typeof value === "string" && objectIdRe.test(value);
+  const batchEvents = new Set(["PAGE_UPDATE", "NOTE_UPDATE"]);
   const id = "id" in payload ? payload.id : "_id" in payload ? payload._id : undefined;
-  if (!idlessEvents.has(event) && (typeof id !== "string" || !/^[a-f\d]{24}$/i.test(id))) {
+  const ids = "ids" in payload ? payload.ids : undefined;
+  const hasValidSingleId = isValidObjectId(id);
+  const hasValidBatchIds =
+    batchEvents.has(event) &&
+    Array.isArray(ids) &&
+    ids.length > 0 &&
+    ids.every(isValidObjectId);
+  if (!idlessEvents.has(event) && !hasValidSingleId && !hasValidBatchIds) {
     return Response.json({ error: "内容 ID 无效" }, { status: 400 });
   }
   if (event === "OPTION_UPDATE" && "key" in payload && payload.key === "notebookOptions") {

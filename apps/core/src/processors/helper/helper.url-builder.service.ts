@@ -5,6 +5,10 @@ import { ConfigsService } from '~/modules/configs/configs.service'
 import type { NoteModel } from '~/modules/note/note.model'
 import type { PageModel } from '~/modules/page/page.model'
 import type { PostModel } from '~/modules/post/post.model'
+import {
+  buildNotePublicPath,
+  buildPostPublicPath,
+} from '~/utils/url-slug.util'
 import { isDefined } from '~/utils/validator.util'
 
 @Injectable()
@@ -31,13 +35,19 @@ export class UrlBuilderService {
 
   build(model: PostModel | NoteModel | PageModel) {
     if (this.isNoteModel(model)) {
-      return `/notes/${model.nid}`
+      return buildNotePublicPath({
+        nid: model.nid,
+        slug: model.slug,
+        created: model.created,
+        locked: Boolean((model as { password?: string | null }).password),
+      })
     } else if (this.isPostModel(model)) {
-      return `/posts/${
-        (model.category as CategoryModel).slug
-      }/${encodeURIComponent(model.slug)}`
+      return buildPostPublicPath(
+        (model.category as CategoryModel).slug,
+        model.slug,
+      )
     } else if (this.isPageModel(model)) {
-      return `/${model.slug}`
+      return `/${encodeURIComponent(model.slug)}`
     }
 
     return '/'

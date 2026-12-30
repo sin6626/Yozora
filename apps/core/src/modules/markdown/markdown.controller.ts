@@ -12,6 +12,10 @@ import { HTTPDecorators } from '~/common/decorators/http.decorator'
 import { ArticleTypeEnum } from '~/constants/article.constant'
 import { ContentProjectionService } from '~/processors/helper/helper.content-projection.service'
 import { MongoIdDto } from '~/shared/dto/id.dto'
+import {
+  buildNotePublicPath,
+  buildPostPublicPath,
+} from '~/utils/url-slug.util'
 
 import type { CategoryModel } from '../category/category.model'
 import type { MarkdownYAMLProperty } from './markdown.interface'
@@ -97,7 +101,10 @@ export class MarkdownController {
         categories: (post.category as CategoryModel).name,
         tags: post.tags,
         type: 'post',
-        permalink: `/posts/${(post.category as CategoryModel).slug}/${post.slug}`,
+        permalink: buildPostPublicPath(
+          (post.category as CategoryModel).slug,
+          post.slug,
+        ),
       }),
     )
     const convertNote = notes.map((note) =>
@@ -105,16 +112,21 @@ export class MarkdownController {
         mood: note.mood,
         weather: note.weather,
         id: note.nid,
-        permalink: `/notes/${note.nid}`,
+        permalink: buildNotePublicPath({
+          nid: note.nid,
+          slug: note.slug,
+          created: note.created,
+          locked: Boolean((note as { password?: string | null }).password),
+        }),
         type: 'note',
-        slug: note.nid,
+        slug: note.slug || note.nid,
       }),
     )
     const convertPage = pages.map((page) =>
       convertor(page!, {
         subtitle: page.subtitle,
         type: 'page',
-        permalink: `/${page.slug}`,
+        permalink: `/${encodeURIComponent(page.slug)}`,
       }),
     )
 
@@ -154,7 +166,12 @@ export class MarkdownController {
               arr.reduce((acc, cur: any) => {
                 return {
                   ...acc,
-                  [cur.meta.oid]: omit(id2DataMap[cur.meta.oid], 'text', '__v'),
+                  [cur.meta.oid]: omit(
+                    id2DataMap[cur.meta.oid],
+                    'text',
+                    '__v',
+                    'password',
+                  ),
                 }
               }, {}),
             ),

@@ -4,8 +4,10 @@ import slugify from 'slugify'
 
 import { BizException } from '~/common/exceptions/biz.exception'
 import { NoContentCanBeModifiedException } from '~/common/exceptions/no-content-canbe-modified.exception'
+import { ArticleTypeEnum } from '~/constants/article.constant'
 import { BusinessEvents, EventScope } from '~/constants/business-event.constant'
 import { ErrorCodeEnum } from '~/constants/error-code.constant'
+import { EventBusEvents } from '~/constants/event-bus.constant'
 import { FileReferenceType } from '~/modules/file/file-reference.model'
 import { FileReferenceService } from '~/modules/file/file-reference.service'
 import { EventManagerService } from '~/processors/helper/helper.event.service'
@@ -15,10 +17,12 @@ import { InjectModel } from '~/transformers/model.transformer'
 import { isRichContent } from '~/utils/content.util'
 import { dbTransforms } from '~/utils/db-transform.util'
 import { scheduleManager } from '~/utils/schedule.util'
+import { isReservedPageSlug } from '~/utils/url-slug.util'
 import { isDefined } from '~/utils/validator.util'
 
 import { DraftRefType } from '../draft/draft.model'
 import { DraftService } from '../draft/draft.service'
+import { SlugTrackerService } from '../slug-tracker/slug-tracker.service'
 import { PageModel } from './page.model'
 
 @Injectable()
@@ -32,7 +36,25 @@ export class PageService {
     private readonly contentProjectionService: ContentProjectionService,
     @Inject(forwardRef(() => DraftService))
     private readonly draftService: DraftService,
+    private readonly slugTrackerService?: SlugTrackerService,
   ) {}
+
+  private assertPageSlugAllowed(slug: string) {
+    const normalized = slugify(slug)
+    if (!normalized) {
+      throw new BizException(
+        ErrorCodeEnum.InvalidSlug,
+        '页面路径无效，请使用包含英文字母、数字或连字符的 slug',
+      )
+    }
+    if (isReservedPageSlug(normalized) || isReservedPageSlug(slug)) {
+      throw new BizException(
+        ErrorCodeEnum.SlugNotAvailable,
+        `页面路径「${slug}」为系统保留字，请更换其他 slug`,
+      )
+    }
+    return normalized
+  }
 
   public get model() {
     return this.pageModel
@@ -44,6 +66,7 @@ export class PageService {
     this.contentProjectionService.populateText(doc)
 
     const { draftId, draftVersion } = doc
+    const normalizedSlug = this.assertPageSlugAllowed(doc.slug)
     const count = await this.model.countDocuments({})
     if (count >= 10) {
       throw new BizException(ErrorCodeEnum.MaxCountLimit)
@@ -54,7 +77,7 @@ export class PageService {
     }
     const res = await this.model.create({
       ...doc,
-      slug: slugify(doc.slug),
+      slug: normalizedSlug,
       created: new Date(),
       meta: doc.meta
         ? (dbTransforms.json(doc.meta) as unknown as PageModel['meta'])
@@ -135,8 +158,8 @@ export class PageService {
     if (['text', 'title', 'subtitle'].some((key) => isDefined(doc[key]))) {
       doc.modified = new Date()
     }
-    if (doc.slug) {
-      doc.slug = slugify(doc.slug)
+    if (doc.slug !== undefined) {
+      doc.slug = this.assertPageSlugAllowed(doc.slug)
     }
 
     const newDoc = await this.model
@@ -145,7 +168,7 @@ export class PageService {
         {
           ...omit(doc, PageModel.protectedKeys),
           ...(doc.meta !== undefined
-            ? { meta: dbTransforms.json(doc.meta) }
+            ? { meta: doc.meta === null ? null : dbTransforms.json(doc.meta) }
             : {}),
         },
         { new: true },
@@ -154,6 +177,19 @@ export class PageService {
 
     if (!newDoc) {
       throw new NoContentCanBeModifiedException()
+    }
+
+    if (
+      oldDoc.slug &&
+      newDoc.slug &&
+      oldDoc.slug !== newDoc.slug &&
+      this.slugTrackerService
+    ) {
+      await this.slugTrackerService.createTracker(
+        oldDoc.slug,
+        ArticleTypeEnum.Page,
+        id,
+      )
     }
 
     // 处理草稿：仅在草稿类型与预期版本匹配时原子标记为已发布
@@ -202,6 +238,73 @@ export class PageService {
       : newDoc
   }
 
+  async findBySlug(slug: string) {
+    const direct = await this.model.findOne({ slug }).lean({ getters: true })
+    if (direct) {
+      return direct
+    }
+    if (!this.slugTrackerService) {
+      return null
+    }
+    const tracked = await this.slugTrackerService.findTrackerBySlug(
+      slug,
+      ArticleTypeEnum.Page,
+    )
+    if (!tracked) {
+      return null
+    }
+    return this.model.findById(tracked.targetId).lean({ getters: true })
+  }
+
+  async reorder(seq: Array<{ id: string; order: number }>) {
+    const orders = seq.map(($) => $.order)
+    const uniq = new Set(orders)
+    if (uniq.size !== orders.length) {
+      throw new BizException(ErrorCodeEnum.InvalidOrderValue)
+    }
+
+    const ids = seq.map(($) => $.id)
+    if (ids.length > 0 && typeof this.model.find === 'function') {
+      const conflicting = await this.model
+        .find({
+          _id: { $nin: ids },
+          order: { $in: orders },
+        })
+        .select('_id order')
+        .lean()
+      if (conflicting.length > 0) {
+        throw new BizException(
+          ErrorCodeEnum.InvalidOrderValue,
+          'order 值与未包含在本次重排中的其他页面冲突',
+        )
+      }
+    }
+
+    await Promise.all(
+      seq.map(({ id, order }) =>
+        this.model.updateOne({ _id: id }, { $set: { order } }),
+      ),
+    )
+
+    const eventTasks: Promise<unknown>[] = [
+      this.eventManager.emit(EventBusEvents.CleanAggregateCache, null, {
+        scope: EventScope.TO_SYSTEM,
+      }),
+    ]
+    if (ids.length > 0) {
+      eventTasks.push(
+        this.eventManager.emit(
+          BusinessEvents.PAGE_UPDATE,
+          { reordered: true, ids },
+          {
+            scope: EventScope.TO_SYSTEM_VISITOR,
+          },
+        ),
+      )
+    }
+    await Promise.all(eventTasks)
+  }
+
   async deleteById(id: string) {
     await Promise.all([
       this.model.deleteOne({
@@ -212,6 +315,7 @@ export class PageService {
         id,
         FileReferenceType.Page,
       ),
+      this.slugTrackerService?.deleteAllTracker(id),
     ])
     this.eventManager.emit(
       BusinessEvents.PAGE_DELETE,

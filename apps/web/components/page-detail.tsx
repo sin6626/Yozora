@@ -1,5 +1,7 @@
-import { notFound, unstable_rethrow } from "next/navigation";
+import { notFound, permanentRedirect, unstable_rethrow } from "next/navigation";
 import { getPage } from "../lib/blog-data";
+import { pageHref } from "../lib/content-urls";
+import { localizeHref } from "../lib/i18n/config";
 import ArticleBody from "./article-body";
 import IslandReading from "./island-reading";
 import { ArticleNotifications } from "./notifications";
@@ -8,17 +10,19 @@ import "./post-detail.css";
 import { Suspense } from "react";
 import Comments from "./comments";
 import { ArticleAiNotes, loadArticleAi } from "./article-ai";
-import { getT } from "../lib/i18n/server";
+import { getLocale, getT } from "../lib/i18n/server";
 import LoadError from "./load-error";
 import BackLink from "./back-link";
 
 // 后台“页面”（如关于我、关于本站），地址是 /<slug>。
 export default async function PageDetail({ params }: { params: Promise<{ slug: string }> }) {
   const route = await params;
-  const t = await getT();
+  const [t, locale] = await Promise.all([getT(), getLocale()]);
+  let decodedSlug: string;
   let slug: string;
   try {
-    slug = encodeURIComponent(decodeURIComponent(route.slug));
+    decodedSlug = decodeURIComponent(route.slug);
+    slug = encodeURIComponent(decodedSlug);
   } catch {
     notFound();
   }
@@ -30,6 +34,9 @@ export default async function PageDetail({ params }: { params: Promise<{ slug: s
     return <LoadError what={t.pages.title} href={`/${slug}`} />;
   }
   if (!page) notFound();
+  if (page.slug && page.slug !== decodedSlug) {
+    permanentRedirect(localizeHref(pageHref(page.slug), locale));
+  }
   // 外文页面读后台已有的译文（和文章、手记一样），没有译文时显示中文原文并说明
   const ai = await loadArticleAi(page.id);
   const body = ai.translation ?? page;

@@ -35,6 +35,7 @@ import {
   stripAuthorNotesFromPlateContent,
   stripLegacyPlateTagsFromText,
 } from '~/utils/plate-content.util'
+import { buildPostPublicPath } from '~/utils/url-slug.util'
 
 import type { CategoryModel } from '../category/category.model'
 import { PostModel, relatedPostsPopulate } from './post.model'
@@ -290,17 +291,23 @@ export class PostController {
   }
 
   @Get('/get-url/:slug')
-  async getBySlug(@Param('slug') slug: string) {
+  async getBySlug(
+    @Param('slug') slug: string,
+    @IsAuthenticated() isAuthenticated: boolean,
+  ) {
     if (typeof slug !== 'string') {
       throw new CannotFindException()
     }
-    const doc = await this.postService.model.findOne({ slug })
-    if (!doc) {
+    const condition = isAuthenticated ? { slug } : { slug, isPublished: true }
+    const doc = await this.postService.model
+      .findOne(condition)
+      .populate('category')
+    if (!doc || !doc.category) {
       throw new CannotFindException()
     }
 
     return {
-      path: `/${(doc.category as CategoryModel).slug}/${doc.slug}`,
+      path: buildPostPublicPath((doc.category as CategoryModel).slug, doc.slug),
     }
   }
 

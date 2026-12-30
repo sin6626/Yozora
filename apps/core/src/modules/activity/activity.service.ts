@@ -795,6 +795,7 @@ export class ActivityService implements OnModuleInit, OnModuleDestroy {
         .project({
           title: 1,
           nid: 1,
+          slug: 1,
           id: 1,
           created: 1,
           modified: 1,

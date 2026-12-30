@@ -1,4 +1,4 @@
-import { modelOptions, prop } from '@typegoose/typegoose'
+import { index, modelOptions, prop } from '@typegoose/typegoose'
 import { SLUG_TRACKER_COLLECTION_NAME } from '~/constants/db.constant'
 
 @modelOptions({
@@ -9,6 +9,7 @@ import { SLUG_TRACKER_COLLECTION_NAME } from '~/constants/db.constant'
     customName: SLUG_TRACKER_COLLECTION_NAME,
   },
 })
+@index({ slug: 1, type: 1 }, { unique: true })
 export class SlugTrackerModel {
   @prop({ required: true })
   slug: string
@@ -18,4 +19,7 @@ export class SlugTrackerModel {
 
   @prop({ required: true })
   targetId: string
+
+  @prop({ default: () => new Date() })
+  updatedAt?: Date
 }

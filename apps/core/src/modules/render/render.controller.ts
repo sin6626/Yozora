@@ -16,6 +16,10 @@ import { BizException } from '~/common/exceptions/biz.exception'
 import { ErrorCodeEnum } from '~/constants/error-code.constant'
 import { MongoIdDto } from '~/shared/dto/id.dto'
 import { getShortDateTime } from '~/utils/time.util'
+import {
+  buildNotePublicPath,
+  buildPostPublicPath,
+} from '~/utils/url-slug.util'
 import dayjs from 'dayjs'
 import ejs from 'ejs'
 import { isNil } from 'es-toolkit/compat'
@@ -70,13 +74,19 @@ export class RenderEjsController {
     const relativePath = (() => {
       switch (type) {
         case 'posts':
-          return `/posts/${((document as PostModel).category as any).slug}/${
-            (document as PostModel).slug
-          }`
+          return buildPostPublicPath(
+            ((document as PostModel).category as any).slug,
+            (document as PostModel).slug,
+          )
         case 'notes':
-          return `/notes/${(document as NoteModel).nid}`
+          return buildNotePublicPath({
+            nid: (document as NoteModel).nid,
+            slug: (document as NoteModel).slug,
+            created: (document as NoteModel).created,
+            locked: !isNil((document as NoteModel).password),
+          })
         case 'pages':
-          return `/${(document as PageModel).slug}`
+          return `/${encodeURIComponent((document as PageModel).slug)}`
       }
     })()
 

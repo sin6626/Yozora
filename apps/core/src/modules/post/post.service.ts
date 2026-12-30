@@ -324,17 +324,22 @@ export class PostService implements OnApplicationBootstrap {
     Object.assign(
       oldDocument,
       omit(data, PostModel.protectedKeys),
-      data.created
-        ? {
-            created: getLessThanNow(data.created),
-          }
-        : {},
       data.meta !== undefined
         ? {
-            meta: dbTransforms.json(data.meta),
+            meta: data.meta === null ? null : dbTransforms.json(data.meta),
           }
         : {},
     )
+    if (data.created) {
+      const nextCreated = getLessThanNow(data.created)
+      if (typeof (oldDocument as any).set === 'function') {
+        ;(oldDocument as any).set('created', nextCreated, {
+          overwriteImmutable: true,
+        })
+      } else {
+        oldDocument.created = nextCreated
+      }
+    }
 
     await oldDocument.save()
 

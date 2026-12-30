@@ -1,6 +1,7 @@
 import Link from "./locale-provider";
 import { unstable_rethrow } from "next/navigation";
 import { getTimeline } from "../lib/blog-data";
+import { noteHref, postHref } from "../lib/content-urls";
 import { formatDate } from "../lib/date";
 import { htmlLang } from "../lib/i18n/config";
 import { getLocale, getT } from "../lib/i18n/server";
@@ -13,8 +14,8 @@ import "./timeline.css";
 type Item = Awaited<ReturnType<typeof getTimeline>>[number];
 
 const href = (item: Item) => item.kind === "post"
-  ? `/posts/${encodeURIComponent(item.category.slug)}/${encodeURIComponent(item.slug)}`
-  : `/notes/${item.nid}`;
+  ? postHref(item.category.slug, item.slug)
+  : noteHref(item);
 
 // 时间线的三个子页：全部（/timeline）、只看文章（/timeline/posts）、只看手记（/timeline/notes）
 const views = [
