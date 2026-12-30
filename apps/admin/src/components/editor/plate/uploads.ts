@@ -70,18 +70,96 @@ export const VIDEO_UPLOAD_MAX_BYTES = 80 * 1024 * 1024
  * 写作页和译文编辑都要传给 PlateEditor：不传的话 Suzuri 默认把图片读成 data:、音视频存成 blob:，关掉页面就没了。
  * pending 是这个编辑器还没传完的个数；cancel() 取消进行中的上传（换文档时调用，组件卸载时自动调用），取消的不会插进正文。
  */
+function combineAbortSignals(
+  own: AbortSignal,
+  external?: AbortSignal,
+): AbortSignal {
+  if (!external) return own
+  if (typeof AbortSignal.any === 'function') {
+    return AbortSignal.any([external, own])
+  }
+  const merged = new AbortController()
+  const abortFrom = (source: AbortSignal) => {
+    if (!merged.signal.aborted) {
+      merged.abort(source.reason)
+    }
+  }
+  if (external.aborted) {
+    abortFrom(external)
+    return merged.signal
+  }
+  if (own.aborted) {
+    abortFrom(own)
+    return merged.signal
+  }
+  const onExternal = () => {
+    own.removeEventListener('abort', onOwn)
+    abortFrom(external)
+  }
+  const onOwn = () => {
+    external.removeEventListener('abort', onExternal)
+    abortFrom(own)
+  }
+  external.addEventListener('abort', onExternal, { once: true })
+  own.addEventListener('abort', onOwn, { once: true })
+  return merged.signal
+}
+
+function waitTurn(prev: Promise<void>, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason)
+      return
+    }
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }
+    const onAbort = () => {
+      if (settled) return
+      settled = true
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    prev.then(finish, finish)
+  })
+}
+
 export function usePlateUploads() {
   const pending = ref(0)
   let controller = new AbortController()
-  const track = async <T>(job: (signal: AbortSignal) => Promise<T>) => {
-    const signal = controller.signal
+  let activeTail: Promise<void> | null = null
+
+  const track = async <T>(
+    job: (signal: AbortSignal) => Promise<T>,
+    externalSignal?: AbortSignal,
+  ) => {
+    const signal = combineAbortSignals(controller.signal, externalSignal)
+    signal.throwIfAborted()
     pending.value++
     allPending.value++
+    const prev = activeTail
+    let releaseTurn!: () => void
+    const currentTurn = new Promise<void>((resolve) => {
+      releaseTurn = resolve
+    })
+    activeTail = currentTurn
     try {
+      if (prev) {
+        await waitTurn(prev, signal)
+        signal.throwIfAborted()
+      }
       const result = await job(signal)
       signal.throwIfAborted()
       return result
     } finally {
+      if (activeTail === currentTurn) {
+        activeTail = null
+      }
+      releaseTurn()
       pending.value--
       allPending.value--
     }
@@ -92,26 +170,34 @@ export function usePlateUploads() {
   }
   if (getCurrentInstance()) onBeforeUnmount(cancel)
 
-  const uploadImage: SuzuriUploadHandler = (file) =>
+  const uploadImage: SuzuriUploadHandler = (file, options) =>
     track(async (signal) => {
       const [{ url }, size] = await Promise.all([
-        filesApi.upload(file, 'image', signal),
+        filesApi.upload(file, 'image', signal, options?.onProgress),
         naturalSize(file),
       ])
+      signal.throwIfAborted()
       return { url: persistentUrl(url, 'image'), ...size }
-    })
+    }, options?.signal)
 
   const uploadLivePhoto: SuzuriLivePhotoUploadHandler = ({
     file,
     kind,
+    onProgress,
     signal,
   }) =>
-    track(async (own) => {
-      // 编辑器自己的取消（关掉对话框、换了文件）和换文档/卸载都会停下转换与上传
-      const abort = signal ? AbortSignal.any([signal, own]) : own
+    track(async (abort) => {
+      // 编辑器自己的取消（关掉对话框、换了文件、点 Cancel）和换文档/卸载都会停下转换与上传
       if (kind === 'cover') {
         const cover = await prepareCover(file, abort)
-        const { url } = await filesApi.upload(cover.file, 'image', abort)
+        abort.throwIfAborted()
+        const { url } = await filesApi.upload(
+          cover.file,
+          'image',
+          abort,
+          onProgress,
+        )
+        abort.throwIfAborted()
         return {
           url: persistentUrl(url, 'image'),
           naturalWidth: cover.width,
@@ -119,31 +205,47 @@ export function usePlateUploads() {
         }
       }
       const clip = await prepareClip(file, abort)
-      const { url } = await filesApi.upload(clip, 'file', abort)
+      abort.throwIfAborted()
+      const { url } = await filesApi.upload(clip, 'file', abort, onProgress)
+      abort.throwIfAborted()
       return { url: persistentUrl(url, 'video') }
-    })
+    }, signal)
 
-  const uploadVideo: SuzuriVideoUploadHandler = async (file) => {
+  const uploadVideo: SuzuriVideoUploadHandler = async (file, options) => {
+    const signal = combineAbortSignals(controller.signal, options?.signal)
+    signal.throwIfAborted()
     if (file.size > VIDEO_UPLOAD_MAX_BYTES) {
       throw new Error('视频文件超过 80MB 上限，请压缩后再上传')
     }
-    return track(async (signal) => {
-      const { url } = await filesApi.upload(file, 'video', signal)
+    return track(async (activeSignal) => {
+      const { url } = await filesApi.upload(
+        file,
+        'video',
+        activeSignal,
+        options?.onProgress,
+      )
+      activeSignal.throwIfAborted()
       return {
         url: persistentUrl(url, 'video'),
         title: titleFromFilename(file.name),
       }
-    })
+    }, options?.signal)
   }
 
-  const uploadAudio: SuzuriAudioUploadHandler = (file) =>
+  const uploadAudio: SuzuriAudioUploadHandler = (file, options) =>
     track(async (signal) => {
-      const { url } = await filesApi.upload(file, 'file', signal)
+      const { url } = await filesApi.upload(
+        file,
+        'file',
+        signal,
+        options?.onProgress,
+      )
+      signal.throwIfAborted()
       return {
         url: persistentUrl(url, 'audio'),
         title: titleFromFilename(file.name),
       }
-    })
+    }, options?.signal)
 
   const downloadLivePhoto: SuzuriLivePhotoDownloadHandler = async ({
     url,

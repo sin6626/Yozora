@@ -6,6 +6,7 @@ import type {
   SuzuriLinkCardResolver,
   SuzuriLivePhotoDownloadHandler,
   SuzuriLivePhotoUploadHandler,
+  SuzuriNotifyHandler,
   SuzuriPlaceholders,
   SuzuriToolbarVariant,
   SuzuriUploadHandler,
@@ -24,11 +25,13 @@ import { toMarkdown } from '@suzuri/editor/schema'
 import { createElement, lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { defineComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { toast } from 'vue-sonner'
 
 import type { PlateInitialValue } from './initial-value'
 
 import { prepareInitialValue } from './initial-value'
 import { DEFAULT_AI_DIALOGUE_PARTICIPANTS } from '../../../../../../shared/ai-dialogue-participants'
+import { consumeRecentHttpErrorToast } from '~/utils/request'
 import { hasMarkdownContent } from '~/utils/rich-content'
 
 import '@fontsource-variable/noto-serif-sc'
@@ -56,6 +59,13 @@ export function resolveSuzuriPlaceholders(
     heading: placeholders?.heading ?? DEFAULT_SUZURI_PLACEHOLDERS.heading,
     caption: placeholders?.caption ?? DEFAULT_SUZURI_PLACEHOLDERS.caption,
   }
+}
+
+const handleSuzuriNotify: SuzuriNotifyHandler = ({ type, message }) => {
+  if (type === 'error' && consumeRecentHttpErrorToast(message)) {
+    return
+  }
+  toast[type](message)
 }
 
 const defaultExcalidrawRenderer: SuzuriExcalidrawEditorRenderer = (ctx) =>
@@ -161,6 +171,7 @@ export const PlateEditor = defineComponent({
           onUploadAudio: props.onUploadAudio,
           onSaveExcalidraw: props.onSaveExcalidraw,
           onResolveLinkCard: props.onResolveLinkCard,
+          onNotify: handleSuzuriNotify,
           renderExcalidrawEditor:
             props.renderExcalidrawEditor ?? defaultExcalidrawRenderer,
           onChange: ({ envelope }) => {

@@ -32,9 +32,37 @@ export class BusinessError extends Error {
 
 const _uuid = uuid()
 
+export const DEFAULT_REQUEST_TIMEOUT_MS = 60_000
+
+export function getRequestUuid(): string {
+  return _uuid
+}
+
+export function buildApiUrl(
+  path: string,
+  params?: Record<string, string | number | boolean | undefined>,
+  baseURL: string = API_URL,
+): string {
+  const trimmedBase = baseURL.replace(/\/+$/, '')
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`
+  const fullPath = `${trimmedBase}${normalizedPath}`
+
+  if (!params) return fullPath
+
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined) {
+      search.set(key, String(value))
+    }
+  }
+  const query = search.toString()
+  if (!query) return fullPath
+  return `${fullPath}${fullPath.includes('?') ? '&' : '?'}${query}`
+}
+
 export const $api = ofetch.create({
   baseURL: API_URL,
-  timeout: 60_000,
+  timeout: DEFAULT_REQUEST_TIMEOUT_MS,
   credentials: 'include',
 
   onRequest({ options }) {
@@ -66,7 +94,7 @@ export type RequestOptions<T = unknown> = Omit<FetchOptions<'json'>, 'body'> & {
  * 1. camelCase 转换
  * 2. 解包后端包装的数组响应 { data: [...] } -> [...]
  */
-function transformResponse<T>(data: unknown, bypass?: boolean): T {
+export function transformResponse<T>(data: unknown, bypass?: boolean): T {
   if (bypass || !data || typeof data !== 'object') {
     return data as T
   }
@@ -150,6 +178,47 @@ export const request = {
 // Alias for compatibility
 export const apiClient = request
 
+let recentHttpErrorToast: { message: string; at: number } | null = null
+
+export function consumeRecentHttpErrorToast(message: string): boolean {
+  if (!recentHttpErrorToast) return false
+  const matched =
+    recentHttpErrorToast.message === message &&
+    Date.now() - recentHttpErrorToast.at < 1500
+  if (matched) {
+    recentHttpErrorToast = null
+  }
+  return matched
+}
+
+export function handleHttpError(
+  status: number,
+  data?: { message?: string | string[] },
+): never {
+  if (status === 401) {
+    router.push(
+      `/login?from=${encodeURIComponent(router.currentRoute.value.fullPath)}`,
+    )
+    throw new SystemError('未授权，请重新登录', 401)
+  }
+
+  if (status >= 500) {
+    toast.error('服务器错误，请稍后重试')
+    recentHttpErrorToast = { message: '服务器错误', at: Date.now() }
+    throw new SystemError('服务器错误', status)
+  }
+
+  const rawMessage = data?.message
+  const hasMessage = Array.isArray(rawMessage)
+    ? rawMessage.length > 0
+    : Boolean(rawMessage)
+  const message = hasMessage ? rawMessage! : '请求失败'
+  const displayMsg = Array.isArray(message) ? message.join(', ') : message
+  toast.error(displayMsg)
+  recentHttpErrorToast = { message: displayMsg, at: Date.now() }
+  throw new BusinessError(message, status, data)
+}
+
 export function handleResponseError({
   response,
 }: {
@@ -160,23 +229,5 @@ export function handleResponseError({
     throw new SystemError('网络错误')
   }
 
-  const status = response.status
-
-  if (status === 401) {
-    router.push(
-      `/login?from=${encodeURIComponent(router.currentRoute.value.fullPath)}`,
-    )
-    throw new SystemError('未授权，请重新登录', 401)
-  }
-
-  if (status >= 500) {
-    toast.error('服务器错误，请稍后重试')
-    throw new SystemError('服务器错误', status)
-  }
-
-  const data = response._data
-  const message = data?.message || '请求失败'
-  const displayMsg = Array.isArray(message) ? message.join(', ') : message
-  toast.error(displayMsg)
-  throw new BusinessError(message, status, data)
+  handleHttpError(response.status, response._data)
 }

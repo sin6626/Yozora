@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import vm from 'node:vm'
 import { verifyAdminPlateDraftRecovery } from './lib/verify-admin-plate-recovery.mjs'
+import { verifyAdminPlateUploadXhr } from './lib/verify-admin-plate-upload-xhr.mjs'
 
 const admin = new URL('../apps/admin/', import.meta.url)
 const require = createRequire(new URL('../apps/web/package.json', import.meta.url))
@@ -176,60 +177,14 @@ assert.deepEqual(await uploads.resolveLinkCard('https://example.com'), {
   themeColor: '#336699',
 })
 
-// filesApi.upload 支持 video 类型并放宽视频上传超时（300s），同时透传外部取消信号
-{
-  const postCalls = []
-  const fakeRequest = {
-    post: async (url, options) => {
-      postCalls.push({ url, options })
-      if (options.signal?.aborted) throw options.signal.reason
-      return { url: 'https://cdn.example/media/video/demo.mp4', name: 'demo.mp4' }
-    },
-    get: async () => [],
-    put: async () => ({}),
-    patch: async () => undefined,
-    delete: async () => undefined,
-  }
-  const filesSource = readFileSync(new URL('src/api/files.ts', admin), 'utf8').replaceAll(
-    'import.meta.env.DEV',
-    'false',
-  )
-  const filesCode = ts.transpileModule(filesSource, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText
-  const filesMod = { exports: {} }
-  vm.runInNewContext(filesCode, {
-    module: filesMod,
-    exports: filesMod.exports,
-    require: (id) => (id === '~/utils/request' ? { request: fakeRequest } : require(id)),
-    FormData,
-    Headers,
-    AbortController,
-    AbortSignal,
-    DOMException,
-    setTimeout,
-    clearTimeout,
-  })
-  const { filesApi: realFilesApi, VIDEO_UPLOAD_TIMEOUT_MS } = filesMod.exports
-  assert.equal(VIDEO_UPLOAD_TIMEOUT_MS, 300_000, '视频上传超时常量为 5 分钟')
-  const dummyBlob = new Blob(['video'], { type: 'video/mp4' })
-  await realFilesApi.upload(dummyBlob, 'video')
-  assert.equal(postCalls[0].url, '/files/upload')
-  assert.deepEqual({ ...postCalls[0].options.params }, { type: 'video' })
-  assert.equal(postCalls[0].options.timeout, 300_000, 'video 上传显式放宽 timeout 到 300_000ms')
-
-  await realFilesApi.upload(dummyBlob, 'image')
-  assert.deepEqual({ ...postCalls[1].options.params }, { type: 'image' })
-  assert.equal(postCalls[1].options.timeout, undefined, '非 video 上传沿用默认超时')
-
-  const extAbort = new AbortController()
-  extAbort.abort(new DOMException('cancelled', 'AbortError'))
-  await assert.rejects(
-    realFilesApi.upload(dummyBlob, 'video', extAbort.signal),
-    /cancelled/,
-    'video 上传在带 300s 超时保护时仍立即响应外部 AbortSignal',
-  )
-}
+// filesApi.upload 假 XMLHttpRequest 探针 + usePlateUploads 进度/取消/串行队列 + PlateEditor onNotify 桥接与防双弹
+await verifyAdminPlateUploadXhr({
+  admin,
+  require: adminRequire,
+  schema,
+  ts,
+  vue,
+})
 
 // helperApi.linkMeta 正确透传并规范化 themeColor，丢弃非法色值
 {
@@ -873,8 +828,12 @@ assert.equal(formatChangeNotice({ contentFormat: 'plate' }, { contentFormat: 'pl
         },
         onBeforeUnmount: () => {},
       },
+      'vue-sonner': {
+        toast: { success: () => {}, info: () => {}, error: () => {} },
+      },
       './initial-value': { prepareInitialValue },
       '../../../../../../shared/ai-dialogue-participants': sharedParticipantsMod,
+      '~/utils/request': { consumeRecentHttpErrorToast: () => false },
       '~/utils/rich-content': richHelpers,
       '@fontsource-variable/noto-serif-sc': {},
       './plate-editor.css': {},
