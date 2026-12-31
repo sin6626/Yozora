@@ -546,9 +546,13 @@ export class CommentService {
       (comment.rootCommentId || comment._id).toString(),
     )
 
-    const replies = rootIds.length
-      ? await this.commentModel
-          .find({
+    // 首屏回复窗口下推到 DB 层：先按 rootCommentId 聚合统计可见回复总数，
+    // 短楼（<= 20）批量查全，长楼（> 20）仅按正逆序各 limit(3) 取首尾窗口，绝不重读整楼回复。
+    const replyCountByRootId = new Map<string, number>()
+    if (rootIds.length) {
+      const countRows = (await this.commentModel.aggregate([
+        {
+          $match: {
             $and: [
               {
                 rootCommentId: {
@@ -558,30 +562,135 @@ export class CommentService {
               { parentCommentId: { $ne: null } },
               ...filters,
             ],
-          })
-          .sort({ created: 1 })
-          .lean()
-      : []
+          },
+        },
+        {
+          $group: {
+            _id: '$rootCommentId',
+            total: { $sum: 1 },
+          },
+        },
+      ])) as Array<{ _id: unknown; total: number }>
 
-    const repliesByRootId = new Map<string, CommentModel[]>()
-    for (const reply of replies as CommentModel[]) {
-      const key = String(reply.rootCommentId)
-      const current = repliesByRootId.get(key) || []
-      current.push(reply)
-      repliesByRootId.set(key, current)
+      for (const row of countRows) {
+        const key = String(row._id)
+        replyCountByRootId.set(
+          key,
+          (replyCountByRootId.get(key) ?? 0) + row.total,
+        )
+      }
+    }
+
+    const shortRootIds: string[] = []
+    const longRootIds: string[] = []
+    for (const rootId of rootIds) {
+      const total = replyCountByRootId.get(rootId) ?? 0
+      if (total === 0) continue
+      if (total <= COMMENT_REPLY_THRESHOLD) {
+        shortRootIds.push(rootId)
+      } else {
+        longRootIds.push(rootId)
+      }
+    }
+
+    const shortRepliesByRootId = new Map<string, CommentModel[]>()
+    if (shortRootIds.length) {
+      const shortReplies = (await this.commentModel
+        .find({
+          $and: [
+            {
+              rootCommentId: {
+                $in: this.buildMixedIdCandidates(shortRootIds),
+              },
+            },
+            { parentCommentId: { $ne: null } },
+            ...filters,
+          ],
+        })
+        .sort({ created: 1, _id: 1 })
+        .lean()) as CommentModel[]
+
+      for (const reply of shortReplies) {
+        const key = String(reply.rootCommentId)
+        const current = shortRepliesByRootId.get(key) || []
+        current.push(reply)
+        shortRepliesByRootId.set(key, current)
+      }
+    }
+
+    const longWindowByRootId = new Map<
+      string,
+      ReturnType<CommentService['buildReplyWindow']>
+    >()
+    if (longRootIds.length) {
+      await Promise.all(
+        longRootIds.map(async (rootId) => {
+          const total = replyCountByRootId.get(rootId) ?? 0
+          const threadFilter = {
+            $and: [
+              {
+                rootCommentId: {
+                  $in: this.buildMixedIdCandidates([rootId]),
+                },
+              },
+              { parentCommentId: { $ne: null } },
+              ...filters,
+            ],
+          }
+          const [head, tailDesc] = (await Promise.all([
+            this.commentModel
+              .find(threadFilter)
+              .sort({ created: 1, _id: 1 })
+              .limit(COMMENT_REPLY_EDGE_SIZE)
+              .lean(),
+            this.commentModel
+              .find(threadFilter)
+              .sort({ created: -1, _id: -1 })
+              .limit(COMMENT_REPLY_EDGE_SIZE)
+              .lean(),
+          ])) as [CommentModel[], CommentModel[]]
+          const tail = [...tailDesc].reverse()
+          const selected = [...head]
+          const idOf = (r: CommentModel & { _id?: { toString?: () => string } }) =>
+            r.id ?? r._id?.toString?.() ?? ''
+          const seen = new Set(head.map(idOf))
+          for (const reply of tail) {
+            const rid = idOf(reply)
+            if (!seen.has(rid)) {
+              selected.push(reply)
+              seen.add(rid)
+            }
+          }
+          const lastHead = head.at(-1) as
+            | (CommentModel & { _id?: { toString?: () => string } })
+            | undefined
+          longWindowByRootId.set(rootId, {
+            replies: selected,
+            replyWindow: {
+              total,
+              returned: selected.length,
+              threshold: COMMENT_REPLY_THRESHOLD,
+              hasHidden: total > selected.length,
+              hiddenCount: Math.max(0, total - selected.length),
+              nextCursor: lastHead ? idOf(lastHead) : undefined,
+            },
+          })
+        }),
+      )
     }
 
     const docs = comments.docs.map((comment: any) => {
       const rootId = String(comment.rootCommentId || comment._id)
-      const threadReplies = repliesByRootId.get(rootId) || []
-      const { replies, replyWindow } = this.buildReplyWindow(threadReplies)
+      const windowResult =
+        longWindowByRootId.get(rootId) ??
+        this.buildReplyWindow(shortRepliesByRootId.get(rootId) || [])
 
       return {
         ...comment,
         rootCommentId: comment.rootCommentId ?? null,
         parentCommentId: comment.parentCommentId ?? null,
-        replies,
-        replyWindow,
+        replies: windowResult.replies,
+        replyWindow: windowResult.replyWindow,
       }
     })
 
@@ -610,26 +719,29 @@ export class CommentService {
       commentShouldAudit: boolean
     },
   ) {
-    const replies = (await this.commentModel
-      .find({
-        $and: [
-          {
-            rootCommentId: {
-              $in: this.buildMixedIdCandidates([rootCommentId]),
-            },
+    const safeSize = Math.max(1, Math.min(50, Math.trunc(size || COMMENT_THREAD_BATCH_SIZE)))
+    const baseFilter = {
+      $and: [
+        {
+          rootCommentId: {
+            $in: this.buildMixedIdCandidates([rootCommentId]),
           },
-          { parentCommentId: { $ne: null } },
-          ...this.createPublicQueryFilters({
-            isAuthenticated,
-            commentShouldAudit,
-          }),
-        ],
-      })
-      .sort({ created: 1 })
-      .lean()) as CommentModel[]
+        },
+        { parentCommentId: { $ne: null } },
+        ...this.createPublicQueryFilters({
+          isAuthenticated,
+          commentShouldAudit,
+        }),
+      ],
+    }
 
-    const total = replies.length
+    const total = await this.commentModel.countDocuments(baseFilter)
     if (total <= COMMENT_REPLY_THRESHOLD) {
+      const replies = (await this.commentModel
+        .find(baseFilter)
+        .sort({ created: 1, _id: 1 })
+        .limit(COMMENT_REPLY_THRESHOLD)
+        .lean()) as CommentModel[]
       await this.fillAndReplaceAvatarUrl(replies)
       return {
         replies,
@@ -638,32 +750,109 @@ export class CommentService {
       }
     }
 
-    const headSize = Math.min(COMMENT_REPLY_EDGE_SIZE, total)
-    const tailStart = Math.max(headSize, total - COMMENT_REPLY_EDGE_SIZE)
-    const middleStart = headSize
-    const middleEnd = tailStart
+    // 将游标、边界与条数上限全部下推到数据库查询，不再每页全量拉整楼回复再内存 slice。
+    const [headEndArr, tailStartArr] = await Promise.all([
+      this.commentModel
+        .find(baseFilter)
+        .sort({ created: 1, _id: 1 })
+        .skip(COMMENT_REPLY_EDGE_SIZE - 1)
+        .limit(1)
+        .select('_id created')
+        .lean(),
+      this.commentModel
+        .find(baseFilter)
+        .sort({ created: -1, _id: -1 })
+        .skip(COMMENT_REPLY_EDGE_SIZE - 1)
+        .limit(1)
+        .select('_id created')
+        .lean(),
+    ])
 
-    let startIndex = middleStart
+    const headEnd = headEndArr[0] as { _id: unknown; created: Date } | undefined
+    const tailStart = tailStartArr[0] as { _id: unknown; created: Date } | undefined
+    if (!headEnd || !tailStart) {
+      return { replies: [], remaining: 0, done: true }
+    }
+
+    const comparePoint = (
+      a: { created: Date; _id: unknown },
+      b: { created: Date; _id: unknown },
+    ) => {
+      const ta = new Date(a.created).valueOf()
+      const tb = new Date(b.created).valueOf()
+      if (ta !== tb) return ta - tb
+      const idA = String(a._id)
+      const idB = String(b._id)
+      return idA < idB ? -1 : idA > idB ? 1 : 0
+    }
+
+    let startPoint = headEnd
     if (cursor) {
-      const cursorIndex = replies.findIndex((reply) => reply.id === cursor)
-      if (cursorIndex >= middleStart) {
-        startIndex = cursorIndex + 1
+      // 同 rootCommentId 下按混合 ID 候选查找游标锚点（不绑 baseFilter，兼容游标回复已被删/待审场景）；
+      // 若游标非法或库中彻底不存在，直接返回 done=true，严禁回退到 headEnd 导致客户端死循环。
+      const cursorCandidates = this.buildMixedIdCandidates([cursor])
+      const cursorDoc = cursorCandidates.length
+        ? ((await this.commentModel
+            .findOne({
+              rootCommentId: {
+                $in: this.buildMixedIdCandidates([rootCommentId]),
+              },
+              parentCommentId: { $ne: null },
+              _id: { $in: cursorCandidates },
+            })
+            .select('_id created')
+            .lean()) as { _id: unknown; created: Date } | null)
+        : null
+      if (!cursorDoc) {
+        return { replies: [], remaining: 0, done: true }
+      }
+      if (comparePoint(cursorDoc, headEnd) > 0) {
+        startPoint = cursorDoc
       }
     }
 
-    const nextReplies = replies.slice(
-      startIndex,
-      Math.min(startIndex + size, middleEnd),
-    )
+    if (comparePoint(startPoint, tailStart) >= 0) {
+      return { replies: [], remaining: 0, done: true }
+    }
+
+    const rangeFilter: Record<string, any> = {
+      $and: [
+        baseFilter,
+        {
+          $or: [
+            { created: { $gt: startPoint.created } },
+            { created: startPoint.created, _id: { $gt: startPoint._id } },
+          ],
+        },
+        {
+          $or: [
+            { created: { $lt: tailStart.created } },
+            { created: tailStart.created, _id: { $lt: tailStart._id } },
+          ],
+        },
+      ],
+    }
+
+    const fetched = (await this.commentModel
+      .find(rangeFilter)
+      .sort({ created: 1, _id: 1 })
+      .limit(safeSize + 1)
+      .lean()) as CommentModel[]
+
+    const hasMore = fetched.length > safeSize
+    const nextReplies = hasMore ? fetched.slice(0, safeSize) : fetched
+    const remaining = hasMore
+      ? Math.max(0, (await this.commentModel.countDocuments(rangeFilter)) - nextReplies.length)
+      : 0
+
     await this.fillAndReplaceAvatarUrl(nextReplies)
 
-    const consumedEnd = startIndex + nextReplies.length
-
+    const last = nextReplies.at(-1) as (CommentModel & { _id?: { toString?: () => string } }) | undefined
     return {
       replies: nextReplies,
-      nextCursor: nextReplies.at(-1)?.id,
-      remaining: Math.max(0, middleEnd - consumedEnd),
-      done: consumedEnd >= middleEnd,
+      nextCursor: last?.id ?? last?._id?.toString?.(),
+      remaining,
+      done: !hasMore,
     }
   }
 

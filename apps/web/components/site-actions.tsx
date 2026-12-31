@@ -3,7 +3,7 @@
 import { Toast } from "@base-ui/react/toast";
 import { Bell, Heart } from "lucide-react";
 import { useState } from "react";
-import { useLocale, useT } from "./locale-provider";
+import { useT } from "./locale-provider";
 import SubscribePopover from "./subscribe-popover";
 import "./site-actions.css";
 
@@ -12,6 +12,44 @@ type FloatingHeart = { id: number; x: number; rise: number; rotate: number; size
 
 const likedKey = "site-liked-on";
 const today = () => new Date().toLocaleDateString("sv");
+
+export type SiteLikeOutcome = {
+  markLikedToday: boolean;
+  increment: boolean;
+  text: string;
+  hearts: number;
+};
+
+/**
+ * 区分“成功点赞”“明确业务重复（400 / 12003）”与“系统故障（5xx / 429 等）”：
+ * 仅前两者才记录本地当天已赞，5xx/限流/异常绝不锁死当天重试。
+ */
+export function resolveSiteLikeOutcome(
+  response: { ok: boolean; status: number },
+  body: { code?: number; message?: string } | null,
+  options: { thanks: string; oncePerDay: string; network: string },
+): SiteLikeOutcome {
+  if (response.ok) {
+    return { markLikedToday: true, increment: true, text: options.thanks, hearts: 10 };
+  }
+  const isAlreadyLiked =
+    body?.code === 12003 ||
+    (response.status === 400 && body?.message === "一天一次就够啦");
+  if (isAlreadyLiked) {
+    return {
+      markLikedToday: true,
+      increment: false,
+      text: options.oncePerDay,
+      hearts: 4,
+    };
+  }
+  return {
+    markLikedToday: false,
+    increment: false,
+    text: options.network,
+    hearts: 0,
+  };
+}
 
 // 一次点击飘出一串大小、方向、快慢都不同的爱心；第二次以后少一些。编号自增，连点时也不会重复。
 let heartId = 0;
@@ -53,7 +91,6 @@ function LikeToasts() {
 
 function Actions({ apiUrl, likes, subscribeTypes }: Props) {
   const t = useT().siteActions;
-  const locale = useLocale();
   const [count, setCount] = useState(likes);
   const [hearts, setHearts] = useState<FloatingHeart[]>([]);
   const [pending, setPending] = useState(false);
@@ -79,17 +116,21 @@ function Actions({ apiUrl, likes, subscribeTypes }: Props) {
     setPending(true);
     try {
       const response = await fetch(`${apiUrl}/like_this`, { method: "POST" });
-      try {
-        localStorage.setItem(likedKey, today());
-      } catch {}
-      if (response.ok) {
-        setCount((value) => (value ?? 0) + 1);
-        celebrate(t.thanks, 10);
-      } else {
-        // Core 拒绝（今天点过）时返回中文说明，只有中文页面直接用它
-        const body = await response.json().catch(() => null) as { message?: string } | null;
-        celebrate((locale === "zh" && body?.message) || t.oncePerDay, 4);
+      const body = response.ok ? null : await response.json().catch(() => null) as { code?: number; message?: string } | null;
+      const outcome = resolveSiteLikeOutcome(response, body, {
+        thanks: t.thanks,
+        oncePerDay: t.oncePerDay,
+        network: t.network,
+      });
+      if (outcome.markLikedToday) {
+        try {
+          localStorage.setItem(likedKey, today());
+        } catch {}
       }
+      if (outcome.increment) {
+        setCount((value) => (value ?? 0) + 1);
+      }
+      celebrate(outcome.text, outcome.hearts);
     } catch {
       celebrate(t.network, 0);
     } finally {

@@ -1,12 +1,8 @@
-import {
-  BadRequestException,
-  Get,
-  HttpCode,
-  Post,
-  UseInterceptors,
-} from '@nestjs/common'
+import { Get, HttpCode, Post, UseInterceptors } from '@nestjs/common'
 import { ApiController } from '~/common/decorators/api-controller.decorator'
 import { Auth } from '~/common/decorators/auth.decorator'
+import { BizException } from '~/common/exceptions/biz.exception'
+import { ErrorCodeEnum } from '~/constants/error-code.constant'
 import { InjectModel } from '~/transformers/model.transformer'
 import { PKG } from '~/utils/pkg.util'
 import dayjs from 'dayjs'
@@ -61,29 +57,34 @@ export class AppController {
   @HttpCache.disable
   @HttpCode(204)
   async likeThis(@IpLocation() { ip }: IpRecord) {
+    if (!ip) {
+      throw new BizException(ErrorCodeEnum.CannotGetIp)
+    }
     const redis = this.redisService.getClient()
+    const likeKey = getRedisKey(RedisKeys.LikeSite)
 
-    const isLikedBefore = await redis.sismember(
-      getRedisKey(RedisKeys.LikeSite),
-      ip,
-    )
-    if (isLikedBefore) {
-      throw new BadRequestException('一天一次就够啦')
-    } else {
-      redis.sadd(getRedisKey(RedisKeys.LikeSite), ip)
+    // 原子去重：仅 SADD 返回 1 时才执行计数自增；重复返回标准 12003 业务码；写库失败回滚 SREM 并透传真实 5xx 错误。
+    const added = await redis.sadd(likeKey, ip)
+    if (added === 0) {
+      throw new BizException(ErrorCodeEnum.AlreadySupported, '一天一次就够啦')
     }
 
-    await this.optionModel.updateOne(
-      {
-        name: 'like',
-      },
-      {
-        $inc: {
-          value: 1,
+    try {
+      await this.optionModel.updateOne(
+        {
+          name: 'like',
         },
-      },
-      { upsert: true },
-    )
+        {
+          $inc: {
+            value: 1,
+          },
+        },
+        { upsert: true },
+      )
+    } catch (error) {
+      await redis.srem(likeKey, ip).catch(() => {})
+      throw error
+    }
   }
 
   @Get('/like_this')

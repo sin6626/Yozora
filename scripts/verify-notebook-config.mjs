@@ -488,6 +488,7 @@ try {
       "next/navigation": { unstable_rethrow: () => {} },
       "next/cache": { revalidateTag: (...args) => mxRevalidateCalls.push(args) },
       "../../../../lib/webhook-events": webhookEvents,
+      "../../../../lib/i18n/config": { invalidateProxyLocalesCache: () => {} },
       "../../../../lib/notebook-data": mxWhData,
       "../../../../lib/yuujinchou-data": { invalidateYuujinchouConfigAndCache: () => {} },
     },
@@ -637,6 +638,10 @@ try {
   const raceDataA = makeDataMod(raceGlobal);
   const raceDataB = makeDataMod(raceGlobal);
   let releaseSlowCore;
+  let markSlowCoreStarted;
+  const slowCoreStarted = new Promise((resolve) => {
+    markSlowCoreStarted = resolve;
+  });
   let raceCoreCalls = 0;
   globalThis.fetch = () => {
     raceCoreCalls++;
@@ -649,6 +654,7 @@ try {
               { status: 200 },
             ),
           );
+        markSlowCoreStarted();
       });
     }
     return Promise.resolve(
@@ -659,6 +665,7 @@ try {
     );
   };
   const slowCfgPromise = raceDataA.resolveNotebookRuntimeConfig();
+  await slowCoreStarted;
   raceDataB.invalidateNotebookConfigAndCache();
   releaseSlowCore();
   const slowCfgRes = await slowCfgPromise;

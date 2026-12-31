@@ -2,6 +2,7 @@ import { Body, Delete, Get, Param, Post, Put, Query } from '@nestjs/common'
 
 import { ApiController } from '~/common/decorators/api-controller.decorator'
 import { Auth } from '~/common/decorators/auth.decorator'
+import { HttpCache } from '~/common/decorators/cache.decorator'
 import { HTTPDecorators } from '~/common/decorators/http.decorator'
 import { IsAuthenticated } from '~/common/decorators/role.decorator'
 import type { IpRecord } from '~/common/decorators/ip.decorator'
@@ -93,18 +94,16 @@ export class RecentlyController {
    * 表态：点赞，点踩
    */
   @Get('/attitude/:id')
+  @HttpCache.disable
   async attitude(
     @Param() { id }: MongoIdDto,
     @Query() { attitude }: RecentlyAttitudeDto,
     @IpLocation() { ip }: IpRecord,
   ) {
-    const result = await this.recentlyService.updateAttitude({
+    return await this.recentlyService.updateAttitude({
       attitude,
       id,
       ip,
     })
-    return {
-      code: result,
-    }
   }
 }

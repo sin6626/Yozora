@@ -8,12 +8,45 @@ import { useT } from "./locale-provider";
 type Attitude = "up" | "down";
 const noSubscribe = () => () => {};
 
+export type AttitudeServerPayload = {
+  code?: number;
+  up?: number;
+  down?: number;
+  attitude?: Attitude | null;
+};
+
+export function applyAttitudeResponse(
+  current: { mine: Attitude | null; up: number; down: number },
+  requested: Attitude,
+  body: AttitudeServerPayload,
+): { mine: Attitude | null; up: number; down: number } {
+  const hasAuthoritativeCounts = typeof body.up === "number" && typeof body.down === "number";
+  const nextMine: Attitude | null =
+    body.attitude === "up" || body.attitude === "down" || body.attitude === null
+      ? body.attitude
+      : body.code === -1
+        ? null
+        : requested;
+  if (hasAuthoritativeCounts) {
+    return {
+      mine: nextMine,
+      up: Math.max(0, body.up!),
+      down: Math.max(0, body.down!),
+    };
+  }
+  const next = { mine: current.mine, up: current.up, down: current.down };
+  if (current.mine) next[current.mine] = Math.max(0, next[current.mine] - 1);
+  next.mine = nextMine;
+  if (next.mine) next[next.mine] += 1;
+  return next;
+}
+
 // 思考（Core 的“动态”）的赞/踩：两个小图标，票数为 0 时只有图标。直接从浏览器请求 Core（按访客 IP 记录）：
-// 再点同一个是取消，点另一个是改投；Core 返回 1 表示已投、-1 表示已取消。上次的选择记在本地，只用于按钮高亮。
-// 投票后先就地更新，再让列表缓存失效并刷新，拿到服务端的真实票数后丢掉本地推算（列表缓存里的旧票数不能在本地再加减，否则会出现负数）。
+// 再点同一个是取消，点另一个是改投；服务端原子迁移并返回权威 up / down / attitude，前端直接以服务端为准，失败则明确提示而不吞错。
 export default function RecentlyAttitude({ apiUrl, id, up, down }: { apiUrl: string; id: string; up: number; down: number }) {
   const router = useRouter();
-  const t = useT().thinking;
+  const messages = useT();
+  const t = messages.thinking;
   const key = `attitude:${id}`;
   const stored = useSyncExternalStore(noSubscribe, () => localStorage.getItem(key) as Attitude | null, () => null);
   const [local, setLocal] = useState<{ base: { up: number; down: number }; mine: Attitude | null; up: number; down: number } | null>(null);
@@ -21,21 +54,36 @@ export default function RecentlyAttitude({ apiUrl, id, up, down }: { apiUrl: str
   if (local && (local.base.up !== up || local.base.down !== down)) setLocal(null);
   const current = local ?? { mine: stored, up, down };
   const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
 
   async function vote(attitude: Attitude) {
+    if (pending) return;
     setPending(true);
+    setError("");
     try {
-      const response = await fetch(`${apiUrl}/recently/attitude/${id}?attitude=${attitude === "up" ? 0 : 1}`);
-      const body = response.ok ? await response.json().catch(() => null) as { code?: number } | null : null;
-      if (!body) return;
-      const next = { base: { up, down }, mine: current.mine, up: current.up, down: current.down };
-      if (current.mine) next[current.mine] = Math.max(0, next[current.mine] - 1);
-      next.mine = body.code === -1 ? null : attitude;
-      if (next.mine) next[next.mine] += 1;
-      if (next.mine) localStorage.setItem(key, next.mine);
-      else localStorage.removeItem(key);
-      setLocal(next);
+      const response = await fetch(`${apiUrl}/recently/attitude/${id}?attitude=${attitude === "up" ? 0 : 1}`, {
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        setError(t.voteFailed);
+        return;
+      }
+      const body = await response.json().catch(() => null) as AttitudeServerPayload | null;
+      if (!body || (typeof body.code !== "number" && typeof body.up !== "number")) {
+        setError(t.voteFailed);
+        return;
+      }
+      const resolved = applyAttitudeResponse(current, attitude, body);
+      try {
+        if (resolved.mine) localStorage.setItem(key, resolved.mine);
+        else localStorage.removeItem(key);
+      } catch {
+        // ignore storage errors
+      }
+      setLocal({ base: { up, down }, ...resolved });
       router.refresh();
+    } catch {
+      setError(t.voteNetwork);
     } finally {
       setPending(false);
     }
@@ -49,6 +97,7 @@ export default function RecentlyAttitude({ apiUrl, id, up, down }: { apiUrl: str
       <button className="thinking-action" type="button" aria-label={`${t.down} ${current.down}`} aria-pressed={current.mine === "down"} disabled={pending} onClick={() => vote("down")}>
         <ThumbsDown size={15} aria-hidden="true" />{current.down > 0 && current.down}
       </button>
+      {error && <span className="post-meta" role="alert">{error}</span>}
     </>
   );
 }

@@ -1,7 +1,13 @@
 import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import { coreFetch } from "../api";
-import { defaultLocale, isLanguageCode, siteLocales } from "./config";
+import {
+  defaultLocale,
+  getProxyLocalesState,
+  isLanguageCode,
+  setProxyLocalesCache,
+  siteLocales,
+} from "./config";
 
 // 后台控制的 AI i18n（2026-11-05，docs/site-text-translation-plan.md）：Core 公开的两个接口，
 // 用普通 fetch 直接读、不经 SDK——SDK 会把返回的键名改成驼峰，而这里的键是界面文字条目名、中文原文、作品 id，不能动。
@@ -21,17 +27,55 @@ async function fetchCore(path: string): Promise<unknown> {
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const strings = (value: unknown) => Object.fromEntries(isObject(value) ? Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string") : []);
 
-async function loadLanguages() {
+const LAST_KNOWN_BUNDLES_KEY = Symbol.for("yozora.i18n.lastKnownBundles");
+
+function getLastKnownBundleMap(): Record<string, I18nBundle> {
+  const g = globalThis as Record<PropertyKey, unknown>;
+  let map = g[LAST_KNOWN_BUNDLES_KEY] as Record<string, I18nBundle> | undefined;
+  if (!map) {
+    map = {};
+    g[LAST_KNOWN_BUNDLES_KEY] = map;
+  }
+  return map;
+}
+
+type CachedLanguages = {
+  locales: string[];
+  fetchedAt: number;
+};
+
+async function loadLanguages(): Promise<CachedLanguages> {
   "use cache";
   cacheLife(lifetime);
   cacheTag("i18n");
+  // 仅在真正发生成功网络拉取时记录单调起点 fetchedAt（缓存命中与失败均不续新）
+  const startedAt = performance.now();
   const data = await fetchCore("/ai/i18n");
-  return siteLocales(isObject(data) && data.enabled === true && Array.isArray(data.languages) ? data.languages : []);
+  return {
+    locales: siteLocales(isObject(data) && data.enabled === true && Array.isArray(data.languages) ? data.languages : []),
+    fetchedAt: startedAt,
+  };
 }
 
-// 开着的语言：中文在最前。读不到 Core 时只有中文（不缓存这次失败，下次再读）
+// 开着的语言：中文在最前。
+// - 每次必先 await loadLanguages()，确保 RootLayout 预渲染外壳 100% 绑定 cacheTag("i18n") 且零 Date.now()；
+// - 比较 loadLanguages() 的真实成功起点 fetchedAt 与共享缓存的真实成功起点 fetchedAt，仅采用更新的成功快照：
+//   * i18n 标签刚刷出新值时不会被旧 60s 窗口覆盖，并同步刷新共享缓存；
+//   * 无 Webhook 时 proxy 60s 窗口拉回更新的语言列表后，布局与菜单立即同步可见；
+// - 读不到 Core 时沿用最近一次成功的语言列表（从未成功过时回退仅中文），不缓存临时失败。
 export async function getSiteLocales(): Promise<string[]> {
-  return loadLanguages().catch(() => [defaultLocale]);
+  const startGen = getProxyLocalesState().generation;
+  try {
+    const cached = await loadLanguages();
+    const latestShared = getProxyLocalesState();
+    if (latestShared.locales && latestShared.fetchedAt > cached.fetchedAt) {
+      return latestShared.locales;
+    }
+    setProxyLocalesCache(cached.locales, true, cached.fetchedAt, startGen);
+    return cached.locales;
+  } catch {
+    return getProxyLocalesState().locales ?? [defaultLocale];
+  }
 }
 
 // site：站点文案按位置（hero.title、hero.description.0、footer.motto、seo.description……），带着它翻译的那句中文；
@@ -60,8 +104,15 @@ async function loadBundle(lang: string): Promise<I18nBundle> {
 }
 
 // 一种语言的全部译文：界面文字（条目名 → 译文）、站点文案（位置 → 中文和译文）、作品（id → 名字和介绍）。
-// 只有 Core 已经翻好、通过校验的；中文、读不到时是空的（页面显示中文）
+// 只有 Core 已经翻好、通过校验的；上游短暂 5xx/超时时保留最近一次成功词典，绝不瞬间清空界面译文。
 export async function getI18nBundle(lang: string): Promise<I18nBundle> {
   if (lang === defaultLocale || !isLanguageCode(lang)) return empty;
-  return loadBundle(lang).catch(() => empty);
+  const lastKnown = getLastKnownBundleMap();
+  try {
+    const bundle = await loadBundle(lang);
+    lastKnown[lang] = bundle;
+    return bundle;
+  } catch {
+    return lastKnown[lang] ?? empty;
+  }
 }

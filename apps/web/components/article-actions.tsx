@@ -109,12 +109,13 @@ function TocButton() {
 
 function LikeButton({ like }: { like: Like }) {
   const t = useT().articleActions;
-  const { liked, likes, thumbsUp } = useArticleLike({ apiUrl: like.apiUrl, id: like.id, type: like.type, like: like.count });
+  const { liked, pending, likes, thumbsUp } = useArticleLike({ apiUrl: like.apiUrl, id: like.id, type: like.type, like: like.count });
   return (
     <button
       type="button"
       className="article-action is-like"
       onClick={thumbsUp}
+      disabled={liked || pending}
       aria-pressed={liked}
       aria-label={liked ? t.liked(likes) : t.like(likes)}
       title={liked ? t.thanks : t.likeTitle}

@@ -10,7 +10,7 @@ type Props = { apiUrl: string; id: string; type: "post" | "note"; like: number }
 // 文末的“喜欢”按钮（点赞逻辑在 lib/use-article-like.ts，和侧栏操作栏的心形共用），并在浏览器里上报阅读。
 // 阅读上报直接发到 Core；Core 不去重，这里每个浏览器标签页只报一次。
 export default function ArticleStats({ apiUrl, id, type, like }: Props) {
-  const { liked, likes, message, thumbsUp } = useArticleLike({ apiUrl, id, type, like });
+  const { liked, pending, likes, message, thumbsUp } = useArticleLike({ apiUrl, id, type, like });
   const t = useT().article;
 
   useEffect(() => {
@@ -28,7 +28,7 @@ export default function ArticleStats({ apiUrl, id, type, like }: Props) {
 
   return (
     <>
-      <button className="like-button" type="button" onClick={thumbsUp} aria-pressed={liked} disabled={liked}>
+      <button className="like-button" type="button" onClick={thumbsUp} aria-pressed={liked} disabled={liked || pending}>
         <Heart size={18} aria-hidden="true" />
         <span>{liked ? t.thanks : t.likeThis}</span>
         <span className="like-count">{likes}</span>

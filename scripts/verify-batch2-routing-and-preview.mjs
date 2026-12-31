@@ -739,6 +739,7 @@ const realtimeMod = runTs('apps/web/lib/realtime.ts')
     'next/navigation': { unstable_rethrow: () => {} },
     '../../../../lib/notebook-data': { invalidateNotebookConfigAndCache: () => {} },
     '../../../../lib/yuujinchou-data': { invalidateYuujinchouConfigAndCache: () => {} },
+    '../../../../lib/i18n/config': { invalidateProxyLocalesCache: () => {} },
     '../../../../lib/webhook-events': webhookEvents,
   })
   const prevSecret = process.env.MIX_SPACE_WEBHOOK_SECRET
@@ -762,17 +763,25 @@ const realtimeMod = runTs('apps/web/lib/realtime.ts')
     const id1 = '507f1f77bcf86cd799439061'
     const id2 = '507f1f77bcf86cd799439062'
 
-    // PageService.reorder 批量事件 → 200 并失效 blog:pages
+    // PageService.reorder 批量事件 → 200 并失效 blog:pages 及对应文档 blog:ai:<id>
+    const beforeReorder = revalidatedTags.length
     const reorderRes = await sendWebhook('PAGE_UPDATE', { reordered: true, ids: [id1, id2] })
     assert.equal(reorderRes.status, 200)
     assert.deepEqual(plain(await reorderRes.json()), { event: 'PAGE_UPDATE', revalidated: true })
-    assert.equal(revalidatedTags.at(-1)?.tag, 'blog:pages')
+    assert.deepEqual(
+      revalidatedTags.slice(beforeReorder).map((item) => item.tag),
+      ['blog:pages', `blog:ai:${id1}`, `blog:ai:${id2}`],
+    )
 
-    // AiSlugBackfillService 批量事件 → 200 并失效 blog:notes
+    // AiSlugBackfillService 批量事件 → 200 并失效 blog:notes 及对应文档 blog:ai:<id>
+    const beforeBackfill = revalidatedTags.length
     const backfillRes = await sendWebhook('NOTE_UPDATE', { backfilled: 2, ids: [id1, id2] })
     assert.equal(backfillRes.status, 200)
     assert.deepEqual(plain(await backfillRes.json()), { event: 'NOTE_UPDATE', revalidated: true })
-    assert.equal(revalidatedTags.at(-1)?.tag, 'blog:notes')
+    assert.deepEqual(
+      revalidatedTags.slice(beforeBackfill).map((item) => item.tag),
+      ['blog:notes', `blog:ai:${id1}`, `blog:ai:${id2}`],
+    )
 
     // 非法批量载荷（空 ids、非法 hex、非批量事件传 ids）一律 400 且不清缓存
     const countBefore = revalidatedTags.length

@@ -143,7 +143,10 @@ async function localeState(locale: Locale) {
     const text = bundles[index].messages["locale.switched"];
     return [lang, usable(template, text) ? text : template];
   }));
-  return { locales, translations: bundles[locales.indexOf(locale)]?.messages ?? {}, switched };
+  const currentIndex = locales.indexOf(locale);
+  // 若当前路由 locale 刚被 proxy 放行而 locales 列表尚未包含，兜底显式加载其 bundle，绝不返回空词典。
+  const currentBundle = currentIndex >= 0 ? bundles[currentIndex] : await getI18nBundle(locale);
+  return { locales, translations: currentBundle.messages, switched };
 }
 
 export default async function RootLayout({ children }: LayoutProps<"/[locale]">) {

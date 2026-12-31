@@ -1,5 +1,16 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { defaultLocale, isKnownLanguage, isLocale, localeCookie, localizeHref, pickLocale, siteLocales, splitLocale } from "./lib/i18n/config";
+import {
+  defaultLocale,
+  getProxyLocalesStore,
+  isKnownLanguage,
+  isLocale,
+  localeCookie,
+  localizeHref,
+  pickLocale,
+  setProxyLocalesCache,
+  siteLocales,
+  splitLocale,
+} from "./lib/i18n/config";
 
 // 站点语言的入口（2026-10-30 参照 Shiro；2026-11-05 起开哪些语言由后台“设置 → AI → i18n 语言”决定）：页面都在 app/[locale] 下。
 // - 开着的语言 /en/… 原样放行；/zh/… 跳到不带前缀的地址（中文只有一个地址）。
@@ -41,27 +52,74 @@ const rewriteMark = "x-locale-rewrite";
 const notebookFailureHeader = "x-yozora-notebook-proxy-token";
 const isNotebookPath = (p: string) => p === "/notebook" || p.startsWith("/notebook/");
 
-// 问一次 Core 开着哪些语言（GET /ai/i18n）。Core 没有这个接口（404）就是只有中文；
-// 读失败（Core 重启、5xx、超时）沿用上次读到的，从没读到过就先只有中文。检查在 scripts/verify-i18n.mjs
+// 问一次 Core 开着哪些语言（GET /ai/i18n）：与 lib/api.ts coreFetch 一致，内网优先（带内部密钥）、公网兜底。
+// Core 没有这个接口（404）就是只有中文；读失败（Core 重启、5xx、超时）沿用上次读到的，从没读到过就先只有中文。检查在 scripts/verify-i18n.mjs
 export async function readLocales(previous: string[] | null, load: typeof fetch = fetch): Promise<{ locales: string[]; ok: boolean }> {
-  try {
-    const response = await load(`${process.env.MIX_SPACE_API_URL?.replace(/\/$/, "")}/ai/i18n`, { cache: "no-store", signal: AbortSignal.timeout(3000) });
-    if (!response.ok && response.status !== 404) throw new Error(`Core /ai/i18n 返回 ${response.status}`);
-    const data = response.ok ? await response.json() : null;
-    return { locales: siteLocales(data?.enabled === true && Array.isArray(data.languages) ? data.languages : []), ok: true };
-  } catch {
-    return { locales: previous ?? [defaultLocale], ok: false };
+  const internalUrl = process.env.MIX_SPACE_INTERNAL_API_URL?.trim().replace(/\/$/, "");
+  const publicUrl = process.env.MIX_SPACE_API_URL?.trim().replace(/\/$/, "");
+  const internalKey = process.env.YOZORA_INTERNAL_KEY?.trim();
+  const candidates = internalUrl && internalUrl !== publicUrl
+    ? [
+        { url: `${internalUrl}/ai/i18n`, headers: internalKey ? { "x-yozora-internal-key": internalKey } : undefined },
+        ...(publicUrl ? [{ url: `${publicUrl}/ai/i18n`, headers: undefined }] : []),
+      ]
+    : [{ url: `${publicUrl ?? ""}/ai/i18n`, headers: undefined }];
+
+  for (const candidate of candidates) {
+    try {
+      const response = await load(candidate.url, {
+        cache: "no-store",
+        headers: candidate.headers,
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!response.ok && response.status !== 404) throw new Error(`Core /ai/i18n 返回 ${response.status}`);
+      const data = response.ok ? await response.json() : null;
+      return { locales: siteLocales(data?.enabled === true && Array.isArray(data.languages) ? data.languages : []), ok: true };
+    } catch {
+      // 内网候选失败时尝试回退公网候选；全失败后沿用上次读到的。
+    }
   }
+  return { locales: previous ?? [defaultLocale], ok: false };
 }
 
-// 每分钟最多问一次；读失败时 10 秒后再试。
-// ponytail: 进程内缓存，后台改了语言最多一分钟后生效；要立即生效再接 Webhook
-let known: { locales: string[]; until: number } | null = null;
-async function enabledLocales() {
-  if (known && Date.now() < known.until) return known.locales;
-  const { locales, ok } = await readLocales(known?.locales ?? null);
-  known = { locales, until: Date.now() + (ok ? 60_000 : 10_000) };
-  return locales;
+// 每分钟最多问一次（全用单调时钟 performance.now()）；读失败时 10 秒后再试；
+// 同代并发合流，请求期间如发生 Webhook 失效（generation 递增）则丢弃慢旧响应、不回写缓存并立即重读。
+export async function enabledLocales(load: typeof fetch = fetch, now?: number, _retry = 0): Promise<string[]> {
+  const store = getProxyLocalesStore();
+  const currentNow = now ?? performance.now();
+  if (store.locales && currentNow < store.until) return store.locales;
+  if (store.inFlight && store.inFlight.generation === store.generation) {
+    return store.inFlight.promise;
+  }
+  const startGen = store.generation;
+  const startedAt = currentNow;
+  let settled = false;
+  const entry = {
+    generation: startGen,
+    promise: null as unknown as Promise<string[]>,
+  };
+  entry.promise = (async (): Promise<string[]> => {
+    try {
+      const { locales, ok } = await readLocales(store.locales, load);
+      if (store.generation !== startGen) {
+        // 请求期间发生了 Webhook 失效：丢弃慢旧响应（绝不回写），立刻发起新代重读
+        if (store.inFlight === entry) store.inFlight = null;
+        if (_retry < 2) {
+          return enabledLocales(load, now === undefined ? undefined : Math.max(now, store.fetchedAt), _retry + 1);
+        }
+        return store.locales ?? locales;
+      }
+      setProxyLocalesCache(locales, ok, startedAt, startGen);
+      return store.locales ?? locales;
+    } finally {
+      settled = true;
+      if (store.inFlight === entry) {
+        store.inFlight = null;
+      }
+    }
+  })();
+  if (!settled) store.inFlight = entry;
+  return entry.promise;
 }
 
 const acceptChHeader = "Sec-CH-UA-Platform-Version, Sec-CH-UA-Model, Sec-CH-UA-Full-Version-List";

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import { forwardRef, Inject, Injectable } from '@nestjs/common'
 import { mongo } from 'mongoose'
 
@@ -209,7 +211,13 @@ export class RecentlyService {
           return {}
         })(),
       },
-
+      // 先按游标排序并限量（含 size + 1 哨兵），仅对当前页最终条目做评论关联，避免全表 $lookup。
+      {
+        $sort: {
+          _id: -1,
+        },
+      },
+      { $limit: size },
       {
         $lookup: {
           from: 'comments',
@@ -249,12 +257,6 @@ export class RecentlyService {
           comment: 0,
         },
       },
-      {
-        $sort: {
-          _id: -1,
-        },
-      },
-      { $limit: size },
     ])
     return this.attachRefs(result, includeHidden)
   }
@@ -359,15 +361,60 @@ export class RecentlyService {
     return docs?.forOwner
   }
 
+  // 原子状态迁移 Lua：在 Redis 单线程内完成读旧态 + 比较 + 写新态/删键，杜绝并发取消/切换导致双减或错票。
+  private static readonly ATTITUDE_TRANSITION_LUA = `
+local prev = redis.call('HGET', KEYS[1], ARGV[1])
+local nextAtt = tonumber(ARGV[2])
+local nextJson = ARGV[3]
+if prev then
+  local prevAtt = tonumber(string.match(prev, '"attitude"%s*:%s*(%d+)'))
+  if prevAtt ~= nil and prevAtt == nextAtt then
+    redis.call('HDEL', KEYS[1], ARGV[1])
+    return {'cancel', tostring(prevAtt), prev}
+  end
+  redis.call('HSET', KEYS[1], ARGV[1], nextJson)
+  return {'switch', prevAtt ~= nil and tostring(prevAtt) or '', prev}
+end
+redis.call('HSET', KEYS[1], ARGV[1], nextJson)
+return {'add', '', ''}
+`
+
+  // 条件 CAS 回滚 Lua：仅当 Redis 当前值仍等于本次正向操作写入的精确状态时才回滚，绝不覆盖并发新请求已落库的投票。
+  private static readonly ATTITUDE_ROLLBACK_LUA = `
+local cur = redis.call('HGET', KEYS[1], ARGV[1])
+local expectedMode = ARGV[2]
+local expectedVal = ARGV[3]
+local prevJson = ARGV[4]
+if expectedMode == 'deleted' then
+  if not cur then
+    if prevJson ~= '' then
+      redis.call('HSET', KEYS[1], ARGV[1], prevJson)
+    end
+    return 1
+  end
+  return 0
+end
+if cur == expectedVal then
+  if prevJson ~= '' then
+    redis.call('HSET', KEYS[1], ARGV[1], prevJson)
+  else
+    redis.call('HDEL', KEYS[1], ARGV[1])
+  end
+  return 1
+end
+return 0
+`
+
   // The blog reads the thinking list from Core on every request, so clear Core's HTTP cache before replying;
-  // otherwise the page refresh right after a vote shows the counts cached before it
+  // otherwise the page refresh right after a vote shows the counts cached before it.
+  // cleanCatch 失败时不得覆盖或阻断已落库的权威投票结果。
   async updateAttitude(input: {
     id: string
     attitude: RecentlyAttitudeEnum
     ip: string
   }) {
     const result = await this.saveAttitude(input)
-    await this.redisService.cleanCatch()
+    await this.redisService.cleanCatch().catch(() => {})
     return result
   }
 
@@ -383,53 +430,100 @@ export class RecentlyService {
     if (!ip) {
       throw new BizException(ErrorCodeEnum.CannotGetIp)
     }
-    const model = await this.model.findById(id)
+    const exists = await this.model.exists({ _id: id })
 
-    if (!model) {
+    if (!exists) {
       throw new CannotFindException()
     }
 
-    const attitudePath = {
+    const attitudePath: Record<RecentlyAttitudeEnum, 'up' | 'down'> = {
       [RecentlyAttitudeEnum.Up]: 'up',
       [RecentlyAttitudeEnum.Down]: 'down',
     }
 
     const redis = this.redisService.getClient()
-    const key = `${id}:${ip}`
-    const currentAttitude = await redis.hget(
-      getRedisKey(RedisKeys.RecentlyAttitude),
-      key,
-    )
+    const hashKey = getRedisKey(RedisKeys.RecentlyAttitude)
+    const fieldKey = `${id}:${ip}`
+    const opId = randomUUID()
+    const nextJson = JSON.stringify({
+      attitude,
+      date: new Date().toISOString(),
+      opId,
+    })
 
-    if (currentAttitude) {
-      const { attitude: prevAttitude } = JSON.parse(currentAttitude)
-      // 之前是点了赞，现在还是点赞，取消之前的点赞
-      if (prevAttitude === attitude) {
-        model.$inc(attitudePath[prevAttitude], -1)
-        await redis.hdel(getRedisKey(RedisKeys.RecentlyAttitude), key)
-        // 之前点了赞，现在点了踩，取消之前的点赞，并且踩 +1
-      } else {
-        model.$inc(attitudePath[prevAttitude], -1)
-        model.$inc(attitudePath[attitude], 1)
-        await redis.hset(
-          getRedisKey(RedisKeys.RecentlyAttitude),
-          key,
-          JSON.stringify({ attitude, date: new Date().toISOString() }),
-        )
+    const [action, prevAttRaw, prevJson] = (await redis.eval(
+      RecentlyService.ATTITUDE_TRANSITION_LUA,
+      1,
+      hashKey,
+      fieldKey,
+      String(attitude),
+      nextJson,
+    )) as ['add' | 'cancel' | 'switch', string, string]
+
+    const inc: Record<string, number> = {}
+    if (action === 'cancel') {
+      inc[attitudePath[attitude]] = -1
+    } else if (action === 'switch') {
+      const prevAtt = Number(prevAttRaw) as RecentlyAttitudeEnum
+      if (prevAtt in attitudePath && prevAtt !== attitude) {
+        inc[attitudePath[prevAtt]] = -1
       }
-
-      await model.save()
-
-      return prevAttitude === attitude ? -1 : 1
+      inc[attitudePath[attitude]] = 1
+    } else {
+      inc[attitudePath[attitude]] = 1
     }
 
-    model.$inc(attitudePath[attitude], 1)
-    await redis.hset(
-      getRedisKey(RedisKeys.RecentlyAttitude),
-      key,
-      JSON.stringify({ attitude, date: new Date().toISOString() }),
-    )
-    await model.save()
-    return 1
+    const rollbackRedis = async () => {
+      try {
+        await redis.eval(
+          RecentlyService.ATTITUDE_ROLLBACK_LUA,
+          1,
+          hashKey,
+          fieldKey,
+          action === 'cancel' ? 'deleted' : 'set',
+          action === 'cancel' ? '' : nextJson,
+          prevJson ?? '',
+        )
+      } catch {
+        // best-effort CAS compensation
+      }
+    }
+
+    let updated: { up?: number; down?: number } | null
+    try {
+      updated = await this.model
+        .findByIdAndUpdate(id, { $inc: inc }, { new: true })
+        .select('up down')
+        .lean()
+    } catch (error) {
+      await rollbackRedis()
+      throw error
+    }
+
+    if (!updated) {
+      await rollbackRedis()
+      throw new CannotFindException()
+    }
+
+    const up = Math.max(0, updated.up ?? 0)
+    const down = Math.max(0, updated.down ?? 0)
+    // 原子非负夹紧（$max 仅在字段 < 0 时提升至 0，绝不用旧快照 $set 覆盖并发增量）
+    if ((updated.up ?? 0) < 0 || (updated.down ?? 0) < 0) {
+      await this.model
+        .updateOne({ _id: id }, { $max: { up: 0, down: 0 } })
+        .catch(() => {})
+    }
+
+    return {
+      code: action === 'cancel' ? -1 : 1,
+      up,
+      down,
+      attitude:
+        action === 'cancel'
+          ? null
+          : attitude === RecentlyAttitudeEnum.Up
+            ? ('up' as const)
+            : ('down' as const),
+    }
   }
 }

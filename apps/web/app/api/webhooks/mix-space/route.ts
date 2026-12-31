@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { revalidateTag } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
+import { invalidateProxyLocalesCache } from "../../../../lib/i18n/config";
 import { invalidateNotebookConfigAndCache } from "../../../../lib/notebook-data";
 import { invalidateYuujinchouConfigAndCache } from "../../../../lib/yuujinchou-data";
 import { allTags, eventTags, idlessEvents } from "../../../../lib/webhook-events";
@@ -63,6 +64,7 @@ export async function POST(request: Request) {
   if (event === "CONTENT_REFRESH") {
     invalidateNotebookConfigAndCache();
     invalidateYuujinchouConfigAndCache();
+    invalidateProxyLocalesCache();
     return revalidate(event, allTags);
   }
   if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
@@ -96,5 +98,27 @@ export async function POST(request: Request) {
     invalidateYuujinchouConfigAndCache();
     return revalidate(event, ["yuujinchou"]);
   }
-  return revalidate(event, tags);
+  if (event === "OPTION_UPDATE" || event === "I18N_UPDATE") {
+    invalidateProxyLocalesCache();
+  }
+  // 原文修改或删除时同步失效对应文档的 AI 摘要与译文标签（blog:ai:<id>），避免旧摘要滞留 1 小时。
+  const aiContentMutationEvents = new Set([
+    "POST_UPDATE",
+    "POST_DELETE",
+    "NOTE_UPDATE",
+    "NOTE_DELETE",
+    "PAGE_UPDATE",
+    "PAGE_DELETE",
+  ]);
+  const extraTags: string[] = [];
+  if (aiContentMutationEvents.has(event)) {
+    if (hasValidSingleId) {
+      extraTags.push(`blog:ai:${id}`);
+    } else if (hasValidBatchIds) {
+      for (const docId of ids as string[]) {
+        extraTags.push(`blog:ai:${docId}`);
+      }
+    }
+  }
+  return revalidate(event, extraTags.length ? [...tags, ...extraTags] : tags);
 }

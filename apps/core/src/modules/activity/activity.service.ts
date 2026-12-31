@@ -307,23 +307,20 @@ export class ActivityService implements OnModuleInit, OnModuleDestroy {
         .then((res) => res[0])
     }
 
-    try {
-      const mapping = {
-        post: ArticleTypeEnum.Post,
-        note: ArticleTypeEnum.Note,
-      }
+    const mapping = {
+      post: ArticleTypeEnum.Post,
+      note: ArticleTypeEnum.Note,
+    }
 
-      // TODO 改成 reader 维度
-      const res = await this.countingService.updateLikeCountWithIp(
-        mapping[type],
-        id,
-        ip,
-      )
-      if (!res) {
-        throw new BizException(ErrorCodeEnum.AlreadySupported)
-      }
-    } catch (error: any) {
-      throw new BizException(ErrorCodeEnum.AlreadySupported, error?.message)
+    // 仅在原子去重明确返回 false（同一 IP 已点赞）时返回 12003；
+    // Redis/DB 故障与文档不存在等异常必须原样透传，严禁吞成 AlreadySupported。
+    const res = await this.countingService.updateLikeCountWithIp(
+      mapping[type],
+      id,
+      ip,
+    )
+    if (!res) {
+      throw new BizException(ErrorCodeEnum.AlreadySupported)
     }
 
     const refModel = await this.databaseService

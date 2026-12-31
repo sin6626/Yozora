@@ -23,12 +23,15 @@ const calls = []
 let failInvalidation = false
 let notebookInvalidates = 0
 let yuujinchouInvalidates = 0
+let proxyLocalesInvalidates = 0
 const module = { exports: {} }
 vm.runInNewContext(code, {
   module, exports: module.exports, Buffer, process, Response,
   require: (id) => id.endsWith('/lib/webhook-events')
     ? webhookEvents
-    : id.endsWith('/lib/notebook-data')
+    : id.endsWith('/lib/i18n/config')
+      ? { invalidateProxyLocalesCache: () => { proxyLocalesInvalidates++ } }
+      : id.endsWith('/lib/notebook-data')
       ? { invalidateNotebookConfigAndCache: () => { notebookInvalidates++ } }
       : id.endsWith('/lib/yuujinchou-data')
         ? { invalidateYuujinchouConfigAndCache: () => { yuujinchouInvalidates++ } }
@@ -70,9 +73,10 @@ try {
     const body = JSON.stringify(event === 'POST_UPDATE' ? { _id: id, title: '中文正文 🐈' } : { id })
     const before = calls.length
     assert.equal((await expectStatus(event, body, 200)).revalidated, true)
-    assert.equal(calls.length, before + 2)
-    assert.equal(calls[before][0], 'blog:posts')
-    assert.equal(calls[before + 1][0], 'blog:categories')
+    const expectedTags = event === 'POST_CREATE'
+      ? ['blog:posts', 'blog:categories']
+      : ['blog:posts', 'blog:categories', `blog:ai:${id}`]
+    assert.deepEqual(calls.slice(before).map(([tag]) => tag), expectedTags)
     assert.equal(calls[before][1].expire, 0)
   }
   const tagsFor = async (event, body) => {
@@ -81,8 +85,8 @@ try {
     return calls.slice(before).map(([tag, options]) => (assert.equal(options.expire, 0), tag))
   }
   for (const action of ['CREATE', 'UPDATE', 'DELETE']) {
-    assert.deepEqual(await tagsFor(`NOTE_${action}`, JSON.stringify({ id })), ['blog:notes'])
-    assert.deepEqual(await tagsFor(`PAGE_${action}`, JSON.stringify({ _id: id, title: '关于' })), ['blog:pages'])
+    assert.deepEqual(await tagsFor(`NOTE_${action}`, JSON.stringify({ id })), action === 'CREATE' ? ['blog:notes'] : ['blog:notes', `blog:ai:${id}`])
+    assert.deepEqual(await tagsFor(`PAGE_${action}`, JSON.stringify({ _id: id, title: '关于' })), action === 'CREATE' ? ['blog:pages'] : ['blog:pages', `blog:ai:${id}`])
     assert.deepEqual(await tagsFor(`CATEGORY_${action}`, JSON.stringify({ _id: id, name: '技术' })), ['blog:categories'])
     assert.deepEqual(await tagsFor(`TOPIC_${action}`, JSON.stringify({ id })), ['blog:notes'])
     assert.deepEqual(await tagsFor(`PROJECT_${action}`, JSON.stringify({ id })), ['blog:projects'])
@@ -96,6 +100,7 @@ try {
     assert.deepEqual(await tagsFor(`TRANSLATION_${action}`, JSON.stringify({ id, refId: id, lang: 'en' })), ['blog:ai', 'blog:posts', 'blog:notes', 'blog:pages'])
   }
   assert.deepEqual(await tagsFor('OPTION_UPDATE', JSON.stringify({ id, key: 'seo' })), ['blog:navigation', 'blog:links', 'i18n'])
+  assert.equal(proxyLocalesInvalidates, 1, 'OPTION_UPDATE must invalidate proxy locales cache')
   assert.equal(notebookInvalidates, 0, 'non-notebook OPTION_UPDATE must not invalidate notebook config/cache')
   await expectStatus('OPTION_UPDATE', JSON.stringify({ id: 'bad', key: 'notebookOptions' }), 400)
   assert.equal(notebookInvalidates, 0, 'invalid OPTION_UPDATE id must be rejected before invalidation')
@@ -106,10 +111,12 @@ try {
   assert.equal(yuujinchouInvalidates, 1, 'OPTION_UPDATE(yuujinchouOptions) must invalidate yuujinchou config and cache')
   // AI i18n 译文更新：载荷只有 { langs }，没有内容 ID
   assert.deepEqual(await tagsFor('I18N_UPDATE', JSON.stringify({ langs: ['en'] })), ['i18n'])
+  assert.equal(proxyLocalesInvalidates, 2, 'I18N_UPDATE must invalidate proxy locales cache')
   assert.deepEqual(await tagsFor('OWNER_UPDATE', JSON.stringify({ id })), ['blog:navigation'])
   assert.deepEqual((await tagsFor('CONTENT_REFRESH', '"restore_done"')).sort(), ['activity-sky', 'blog:ai', 'blog:categories', 'blog:comments', 'blog:links', 'blog:murmurs', 'blog:navigation', 'blog:notes', 'blog:pages', 'blog:posts', 'blog:projects', 'blog:recently', 'blog:says', 'blog:theme', 'i18n', 'notebook', 'yuujinchou'])
   assert.equal(notebookInvalidates, 2, 'CONTENT_REFRESH must also invalidate notebook config and cache')
   assert.equal(yuujinchouInvalidates, 2, 'CONTENT_REFRESH must also invalidate yuujinchou config and cache')
+  assert.equal(proxyLocalesInvalidates, 3, 'CONTENT_REFRESH must also invalidate proxy locales cache')
   for (const event of ['READER_CREATE', 'LINK_APPLY', 'VISITOR_ONLINE', 'OPTION_CREATE']) await expectStatus(event, JSON.stringify({ id }), 400)
   await expectStatus('NOTE_UPDATE', JSON.stringify({ id: 'bad' }), 400)
   await expectStatus('NOTE_UPDATE', JSON.stringify({ langs: ['en'] }), 400)

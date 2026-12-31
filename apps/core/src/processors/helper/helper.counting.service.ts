@@ -1,6 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common'
+import { BizException } from '~/common/exceptions/biz.exception'
 import type { ArticleTypeEnum } from '~/constants/article.constant'
 import { RedisKeys } from '~/constants/cache.constant'
+import { ErrorCodeEnum } from '~/constants/error-code.constant'
 import { getRedisKey } from '~/utils/redis.util'
 import { DatabaseService } from '../database/database.service'
 import { RedisService } from '../redis/redis.service'
@@ -32,24 +34,34 @@ export class CountingService {
     id: string,
     ip: string,
   ): Promise<boolean> {
-    const redis = this.redisService.getClient()
-    const isLikeBefore = await this.getThisRecordIsLiked(id, ip)
+    if (!this.checkIdAndIp(id, ip)) {
+      throw new BizException(ErrorCodeEnum.CannotGetIp)
+    }
 
     const model = this.databaseService.getModelByRefType(type)
     const doc = await model.findById(id)
 
     if (!doc) {
-      throw '无法更新喜欢计数，文档不存在'
+      throw new BizException(ErrorCodeEnum.EntryNotFound)
     }
 
-    if (isLikeBefore) {
+    const redis = this.redisService.getClient()
+    const likeKey = getRedisKey(RedisKeys.Like, doc.id)
+    // 原子去重：仅 Redis SADD 返回 1（首次写入该 IP）时才执行数据库自增，避免并发请求重复计数。
+    const added = await redis.sadd(likeKey, ip)
+    if (added === 0) {
       this.logger.debug(`已经增加过计数了，${id}`)
       return false
     }
-    await Promise.all([
-      redis.sadd(getRedisKey(RedisKeys.Like, doc.id), ip),
-      doc.updateOne({ $inc: { 'count.like': 1 } }),
-    ])
+
+    try {
+      await doc.updateOne({ $inc: { 'count.like': 1 } })
+    } catch (error) {
+      // 写库失败时回滚去重标记，确保用户可重试且不永久丢赞。
+      await redis.srem(likeKey, ip).catch(() => {})
+      throw error
+    }
+
     this.logger.debug(`增加喜欢计数，(${doc.title}`)
     return true
   }
@@ -66,7 +78,7 @@ export class CountingService {
 
   async getThisRecordIsLiked(id: string, ip: string) {
     if (!this.checkIdAndIp(id, ip)) {
-      throw '无法获取到 IP'
+      throw new BizException(ErrorCodeEnum.CannotGetIp)
     }
 
     const redis = this.redisService.getClient()

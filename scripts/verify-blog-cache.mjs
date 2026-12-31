@@ -29,6 +29,11 @@ let projectList = [project]
 let themeSnippet = null
 let detailError
 const api = {
+  ai: {
+    getSummary: async () => null,
+    getAvailableLanguages: async () => [],
+    getTranslation: async () => null,
+  },
   aggregate: {
     getTimeline: async () => ({ data: { posts: [{ id: 'rel-a', title: 'A', slug: 'a', created: '2026-10-21', category }, { id: 'rel-b', title: '新标题 B', slug: 'b', created: '2026-10-20', category }], notes: [] } }),
     getAggregateData: async () => ({ categories: invalidNavigation ? null : [category], pageMeta: [{ id: 'page-id', title: '关于我', slug: 'about' }], user: { privateField: 'not for cache' } }) },
@@ -160,12 +165,12 @@ assert.deepEqual(plain(tagged.pagination), { total: 1, size: 10, currentPage: 1,
 assert.equal((await cache.getMatchedPosts({ tag: 'missing' }, 1)).pagination.total, 0, '标签下没有文章时 Core 返回 404，当作没有结果')
 const searchedPosts = await cache.getMatchedPosts({ keyword: '前端' }, 1)
 assert.deepEqual(plain(calls.filter((call) => call[0] === 'search').at(-1)), ['search', 'post', '前端', { page: 1, size: 10 }])
-assert.deepEqual(searchedPosts.data.map((entry) => entry.id), ['post-id'], '搜索结果按页直接向 Core 请求并命中完整条目')
+assert.deepEqual(plain(searchedPosts.data.map((entry) => entry.id)), ['post-id'], '搜索结果按页直接向 Core 请求并命中完整条目')
 const topicNotes = await cache.getMatchedNotes({ topicId: 't1' }, 1)
 assert.equal(topicNotes.data[0].nid, 5)
 assert.equal((await cache.getMatchedNotes({ keyword: '近况' }, 2)).data.length, 0, '超出页数时这一页为空（列表页据此 404）')
-// 只剩 Next 拼出来的和站点级的：AI 摘要、全部条目索引、话题、标签、话题下的手记等；列表、详情、搜索、筛选结果本身每次现取
-assert.equal(lifetimes.length, 18)
+// 只剩 Next 拼出来的和站点级的：AI 摘要（仅当页命中时按需调用，空页与索引构建不触发）、索引、话题、标签、话题下的手记等；列表、详情、搜索、筛选结果本身每次现取
+assert.equal(lifetimes.length, 16)
 assert.ok(lifetimes.every(p => p.revalidate >= 300 && p.expire === p.revalidate), "缓存不留过期窗口（见 scripts/verify-cache-life.mjs）")
 post.contentFormat = 'lexical'
 assert.equal((await cache.getPost('technology', 'lexical')).content, undefined, '旧 Lexical 文章不再缓存 content，走 Markdown 兜底')

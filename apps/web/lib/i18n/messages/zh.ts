@@ -592,6 +592,8 @@ const zh = {
     earlier: "更早的",
     up: "赞",
     down: "踩",
+    voteFailed: "表态失败，请稍后重试。",
+    voteNetwork: "网络有点问题，表态没有提交成功。",
   },
   timeline: {
     title: "时间线",

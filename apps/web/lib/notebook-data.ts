@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { cacheLife, cacheTag } from "next/cache";
 import { connection } from "next/server";
 import {
   NotebookError,
@@ -51,6 +52,7 @@ type InFlightCoreConfig = { generation: number; promise: Promise<CoreNotebookCon
 
 type NotebookGlobalStore = {
   generation: number;
+  lastSharedEpoch: string | null;
   local: LocalSnapshotCache | null;
   remote: RemoteSnapshotCache | null;
   remoteFailure: RemoteFailureCache | null;
@@ -97,6 +99,7 @@ function getStore(): NotebookGlobalStore {
   if (!store) {
     store = {
       generation: 0,
+      lastSharedEpoch: null,
       local: null,
       remote: null,
       remoteFailure: null,
@@ -111,6 +114,7 @@ function getStore(): NotebookGlobalStore {
     g[STORE_KEY] = store;
   } else {
     store.generation ??= 0;
+    store.lastSharedEpoch ??= null;
     store.local ??= null;
     store.remote ??= null;
     store.remoteFailure ??= null;
@@ -174,6 +178,7 @@ export function verifyNotebookProxyFailureToken(token: string | null | undefined
 export function invalidateNotebookCache(): void {
   const store = getStore();
   store.generation += 1;
+  store.lastSharedEpoch = null;
   store.local = null;
   store.remote = null;
   store.remoteFailure = null;
@@ -185,6 +190,7 @@ export function invalidateNotebookConfigAndCache(): void {
   store.configGeneration += 1;
   store.coreConfigCache = null;
   store.coreConfigFailure = null;
+  store.lastKnownCoreConfig = null;
   store.inFlightCoreConfig = null;
   invalidateNotebookCache();
 }
@@ -243,14 +249,47 @@ function parseCoreNotebookConfig(raw: unknown): CoreNotebookConfigRaw | null {
   return { repo, ref, token, webhookSecret, updatedAt };
 }
 
+// 跨副本共享失效代际令牌：绑定到 Next.js `"use cache"` + `cacheTag("notebook")`。
+// 将本进程 generation 与跨副本观测到的 lastSharedEpoch 解耦：
+// - 本副本 Webhook 清理时重置 lastSharedEpoch = null，之后首个 RSC 仅把新 epoch 记为基线而绝不自驱逐；
+// - 无 Next cache 上下文（如 proxy.ts / 离线脚本）仅检本进程 generation，绝不改写 lastSharedEpoch；
+// - 远端副本观测到 E1 -> E2 时，先清配置与快照并递增代际再记录 E2；若等待期间本进程已被本地失效，丢弃晚到的旧 epoch。
+async function cachedNotebookSharedEpoch(): Promise<string> {
+  "use cache";
+  cacheLife({ stale: 60, revalidate: 3600, expire: 3600 });
+  cacheTag("notebook");
+  return `${Date.now()}:${randomBytes(6).toString("hex")}`;
+}
+
+async function syncNotebookSharedEpoch(store: NotebookGlobalStore): Promise<void> {
+  const genBefore = store.generation;
+  const cfgGenBefore = store.configGeneration;
+  let shared: string;
+  try {
+    shared = await cachedNotebookSharedEpoch();
+  } catch {
+    return;
+  }
+  if (typeof shared !== "string" || !shared) return;
+  if (store.generation !== genBefore || store.configGeneration !== cfgGenBefore) return;
+  if (store.lastSharedEpoch === null) {
+    store.lastSharedEpoch = shared;
+    return;
+  }
+  if (store.lastSharedEpoch !== shared) {
+    invalidateNotebookConfigAndCache();
+    store.lastSharedEpoch = shared;
+  }
+}
+
 async function fetchCoreNotebookConfig(): Promise<CoreNotebookConfigRaw | null> {
   const internalBase = getCoreInternalConfigBaseUrl();
   const internalKey = process.env.YOZORA_INTERNAL_KEY?.trim();
   if (!internalBase || !internalKey) return null;
 
   const store = getStore();
+  await syncNotebookSharedEpoch(store);
   const now = performance.now();
-
   if (store.coreConfigCache && now < store.coreConfigCache.expiresAt) {
     return store.coreConfigCache.value;
   }
@@ -427,8 +466,8 @@ async function readLocalSnapshot(dir: string): Promise<NotebookSnapshot> {
 async function readRemoteSnapshot(repo: string, ref: string, token: string): Promise<NotebookSnapshot> {
   const key = `${repo}@${ref}:${createHash("sha256").update(token).digest("hex").slice(0, 8)}`;
   const store = getStore();
+  await syncNotebookSharedEpoch(store);
   const now = performance.now();
-
   if (store.remote && store.remote.key === key && now < store.remote.expiresAt) {
     return store.remote.snapshot;
   }

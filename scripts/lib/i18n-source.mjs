@@ -22,6 +22,7 @@ export function runTs(path, requireMap = {}) {
     Headers,
     Response,
     Buffer,
+    performance,
     fetch: (...args) => globalThis.fetch(...args),
     console,
   })

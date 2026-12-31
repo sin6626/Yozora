@@ -167,12 +167,41 @@ export async function getCategories(lang: ContentLang = "zh") {
   }));
 }
 
+// 受限并发映射：防止列表摘要补齐与多楼回复续载同时发出数十条并发请求冲击 Core。
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (!items.length) return [];
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const worker = async () => {
+    while (true) {
+      const idx = cursor;
+      cursor += 1;
+      if (idx >= items.length) return;
+      results[idx] = await mapper(items[idx], idx);
+    }
+  };
+  await Promise.all(Array.from({ length: limit }, worker));
+  return results;
+}
+
 // 列表里每条的摘要按这个顺序取，保证不冷清（用户 2026-10-29 定）：AI 摘要 → 自己写的摘要 → 正文开头。
-// AI 摘要只读后台已生成的（getArticleAi，1 小时缓存，与详情页共用），读不到就往下退。
+// 列表场景只读 AI 摘要，绝不附带请求详情页才需要的可用语言列表（getAvailableLanguages）。
+// strict=true 用于 "use cache" 内部（如 getHomeFeed / getFeedItems）：明确 404 返 null，超时/5xx 抛出绝不把缺失摘要写进缓存。
 export type ListExcerpt = { text: string; source: "ai" | "summary" | "text" } | null;
-async function listExcerpt(id: string, summary: string | null | undefined, text: string | null | undefined, lang: ContentLang): Promise<ListExcerpt> {
-  const ai = await getArticleAi(id, lang).catch(() => null);
-  if (ai?.summary) return { text: ai.summary, source: "ai" };
+async function listExcerpt(
+  id: string,
+  summary: string | null | undefined,
+  text: string | null | undefined,
+  lang: ContentLang,
+  strict = false,
+): Promise<ListExcerpt> {
+  const aiSummary = strict ? await cachedArticleSummary(id, lang) : await getArticleSummary(id, lang);
+  if (aiSummary) return { text: aiSummary, source: "ai" };
   if (summary?.trim()) return { text: summary.trim(), source: "summary" };
   const body = excerpt(text, 120);
   return body ? { text: body, source: "text" } : null;
@@ -182,13 +211,13 @@ async function listExcerpt(id: string, summary: string | null | undefined, text:
 const postSelect = ["title", "summary", "text", "created", "categoryId", "slug", "pin", "tags", "count"] satisfies NonNullable<NonNullable<Parameters<ReturnType<typeof getApiClient>["post"]["getList"]>[2]>["select"]>;
 type ListedPost = Awaited<ReturnType<ReturnType<typeof getApiClient>["post"]["getList"]>>["data"][number];
 
-async function postEntry(post: ListedPost, lang: ContentLang) {
+async function postEntry(post: ListedPost, lang: ContentLang, strict = false) {
   return {
     id: post.id,
     title: post.title,
     slug: post.slug,
     summary: post.summary,
-    excerpt: await listExcerpt(post.id, post.summary, post.text, lang),
+    excerpt: await listExcerpt(post.id, post.summary, post.text, lang, strict),
     stats: { minutes: readingMinutes(post.text), reads: post.count?.read ?? 0, likes: post.count?.like ?? 0 },
     tags: (post.tags ?? []).slice(0, 3),
     created: post.created,
@@ -219,7 +248,7 @@ export async function getPosts(page: number, categoryId?: string, lang: ContentL
     // text 只在服务端用来算摘录和阅读时长，不返回给页面
     select: postSelect,
   });
-  return { data: await Promise.all(data.map((post) => postEntry(post, lang))), pagination: { ...pagination } };
+  return { data: await mapWithConcurrency(data, 5, (post) => postEntry(post, lang)), pagination: { ...pagination } };
 }
 
 // 标签、话题、搜索的结果和普通列表一样每页 10 条（Core 的分页字段同名，列表组件不用区分）
@@ -232,16 +261,16 @@ function paginate<T>(items: T[], page: number) {
   };
 }
 
-// Core 的标签、话题、搜索接口只给 id 和标题，结果要完整条目（摘要、统计），所以先取全部文章做成索引再按 id 挑出来。
-// ponytail: 每次缓存过期都把全部文章取一遍（每页 50 篇），文章上千篇时改成让 Core 直接按标签分页、搜索返回正文片段。
-async function getPostIndex(lang: ContentLang) {
+// Core 的标签、话题、搜索接口只给 id 和标题，结果要完整条目（摘要、统计），所以先取全部文章的轻量投影索引；
+// 严禁在全站索引构建期逐篇发 AI 摘要/语言请求，改为筛选分页后仅对当前页候选（<= 10 条）按需限流补全摘要。
+async function getPostIndex(lang: ContentLang): Promise<ListedPost[]> {
   "use cache";
   cacheLife({ stale: 60, revalidate: 300, expire: 300 });
-  cacheTag("blog:posts", "blog:categories", "blog:ai");
+  cacheTag("blog:posts", "blog:categories");
   const client = getApiClient(lang);
   const first = await client.post.getList(1, 50, { select: postSelect });
-  const rest = await Promise.all(Array.from({ length: first.pagination.totalPage - 1 }, (_, i) => client.post.getList(i + 2, 50, { select: postSelect })));
-  return Promise.all([first, ...rest].flatMap(({ data }) => data).map((post) => postEntry(post, lang)));
+  const rest = await Promise.all(Array.from({ length: Math.max(0, first.pagination.totalPage - 1) }, (_, i) => client.post.getList(i + 2, 50, { select: postSelect })));
+  return [first, ...rest].flatMap(({ data }) => data);
 }
 
 function pick<T extends { id: string }>(index: T[], ids: string[]) {
@@ -278,7 +307,11 @@ export async function getMatchedPosts(match: PostMatch, page: number, lang: Cont
       orNotFound((await getLiveApiClient()).category.getTagByName(match.tag)).then((result) => (result?.data ?? []).map(({ id }) => id)),
       getPostIndex(lang),
     ]);
-    return paginate(pick(index, ids), page);
+    const sliced = paginate(pick(index, ids), page);
+    return {
+      data: await mapWithConcurrency(sliced.data, 5, (post) => postEntry(post, lang)),
+      pagination: sliced.pagination,
+    };
   }
 
   const [{ data, pagination }, index, names] = await Promise.all([
@@ -287,16 +320,16 @@ export async function getMatchedPosts(match: PostMatch, page: number, lang: Cont
     localizedNames(lang),
   ]);
   const byId = new Map(index.map((entry) => [entry.id, entry]));
-  const items = data.map((post) => {
+  const items = await mapWithConcurrency(data, 5, async (post) => {
     const cached = byId.get(post.id);
-    if (cached) return cached;
+    if (cached) return postEntry(cached, lang);
     const translatedTitle = names?.titles[post.id];
     return {
       id: post.id,
       title: translatedTitle ?? post.title,
       slug: post.slug,
       summary: null,
-      excerpt: null,
+      excerpt: await listExcerpt(post.id, null, null, lang),
       stats: { minutes: 0, reads: 0, likes: 0 },
       tags: [] as string[],
       created: post.created,
@@ -354,7 +387,7 @@ type ListedNote = Awaited<ReturnType<ReturnType<typeof getApiClient>["note"]["ge
 // 正文要到详情页输密码才能读。SDK 的类型里没有这个字段。RSS、站点地图不收它们。
 const isLocked = (note: object) => (note as { locked?: boolean }).locked === true;
 
-async function noteEntry(note: ListedNote, lang: ContentLang) {
+async function noteEntry(note: ListedNote, lang: ContentLang, strict = false) {
   const locked = isLocked(note);
   return {
     id: note.id,
@@ -370,7 +403,7 @@ async function noteEntry(note: ListedNote, lang: ContentLang) {
     original: lang !== "zh" && !(note as { isTranslated?: boolean }).isTranslated,
     // 上锁的不给摘要（AI 摘要也不去读）和阅读时长（会透露篇幅）
     locked,
-    excerpt: locked ? null : await listExcerpt(note.id, null, note.text, lang),
+    excerpt: locked ? null : await listExcerpt(note.id, null, note.text, lang, strict),
     stats: locked ? null : { minutes: readingMinutes(note.text), reads: note.count?.read ?? 0, likes: note.count?.like ?? 0 },
   };
 }
@@ -378,7 +411,7 @@ async function noteEntry(note: ListedNote, lang: ContentLang) {
 // 外文页面由 Core 把已有译文换进标题、正文、心情、天气和话题名。
 export async function getNotes(page: number, lang: ContentLang = "zh") {
   const { data, pagination } = await (await getLiveApiClient(lang)).note.getList(page, 10, { select: noteSelect });
-  return { data: await Promise.all(data.map((note) => noteEntry(note, lang))), pagination: { ...pagination } };
+  return { data: await mapWithConcurrency(data, 5, (note) => noteEntry(note, lang)), pagination: { ...pagination } };
 }
 
 // RSS（feed.xml）：最新 10 篇文章 + 手记按发布时间合并取 10 条（和 Shiro 读的 Core /aggregate/feed 同样多）。
@@ -437,19 +470,20 @@ export async function getFeedItems() {
   return Promise.all(items.map(async ({ id, summary, text, ...item }) => ({
     ...item,
     text: text ?? "",
-    description: (await listExcerpt(id, summary, text, "zh"))?.text ?? "",
+    // getFeedItems 在 "use cache" 内：传 strict=true 防止临时超时/5xx 把缺 AI 摘要写进 5 分钟缓存
+    description: (await listExcerpt(id, summary, text, "zh", true))?.text ?? "",
   })));
 }
 
-// 同 getPostIndex：公开列表里的全部手记（带密码的只有标题、标 locked；搜索结果里没有它们，Core 搜索不收）。
-async function getNoteIndex(lang: ContentLang) {
+// 同 getPostIndex：公开列表里的全部手记轻量投影（绝不在全站索引期发 AI 请求）。
+async function getNoteIndex(lang: ContentLang): Promise<ListedNote[]> {
   "use cache";
   cacheLife({ stale: 60, revalidate: 300, expire: 300 });
-  cacheTag("blog:notes", "blog:ai");
+  cacheTag("blog:notes");
   const client = getApiClient(lang);
   const first = await client.note.getList(1, 50, { select: noteSelect });
-  const rest = await Promise.all(Array.from({ length: first.pagination.totalPage - 1 }, (_, i) => client.note.getList(i + 2, 50, { select: noteSelect })));
-  return Promise.all([first, ...rest].flatMap(({ data }) => data).map((note) => noteEntry(note, lang)));
+  const rest = await Promise.all(Array.from({ length: Math.max(0, first.pagination.totalPage - 1) }, (_, i) => client.note.getList(i + 2, 50, { select: noteSelect })));
+  return [first, ...rest].flatMap(({ data }) => data);
 }
 
 // 手记的筛选：话题或搜索（同一时间只生效一个）。均直接按 Core 真实分页请求，避免 50 条截断并保留权威 total / totalPage。
@@ -462,7 +496,7 @@ export async function getMatchedNotes(match: NoteMatch, page: number, lang: Cont
       getNoteIndex(lang),
     ]);
     const byId = new Map(index.map((entry) => [entry.id, entry]));
-    const items = await Promise.all(data.map((note) => byId.get(note.id) ?? noteEntry(note, lang)));
+    const items = await mapWithConcurrency(data, 5, (note) => noteEntry(byId.get(note.id) ?? note, lang));
     return {
       data: items,
       pagination: normalizePagination(pagination, page, items.length),
@@ -475,9 +509,9 @@ export async function getMatchedNotes(match: NoteMatch, page: number, lang: Cont
     localizedNames(lang),
   ]);
   const byId = new Map(index.map((entry) => [entry.id, entry]));
-  const items = data.map((note) => {
+  const items = await mapWithConcurrency(data, 5, async (note) => {
     const cached = byId.get(note.id);
-    if (cached) return cached;
+    if (cached) return noteEntry(cached, lang);
     const locked = isLocked(note);
     const translatedTitle = names?.titles[note.id];
     return {
@@ -492,7 +526,7 @@ export async function getMatchedNotes(match: NoteMatch, page: number, lang: Cont
       bookmark: false,
       original: lang !== "zh" && !translatedTitle,
       locked,
-      excerpt: null,
+      excerpt: locked ? null : await listExcerpt(note.id, null, null, lang),
       stats: null,
     };
   });
@@ -685,7 +719,10 @@ export async function getTimeline(lang: ContentLang = "zh") {
   "use cache";
   cacheLife({ stale: 300, revalidate: 300, expire: 300 });
   cacheTag("blog:posts", "blog:notes", "blog:categories", "blog:ai");
-  const [{ data }, names] = await Promise.all([getApiClient().aggregate.getTimeline({ sort: "desc" }), localizedNames(lang)]);
+  const [{ data }, names] = await Promise.all([
+    getApiClient().aggregate.getTimeline({ sort: "desc" }),
+    strictLocalizedNames(lang),
+  ]);
   const title = (id: string, original: string) => names?.titles[id] ?? original;
   // 外文页面没有译文、仍是中文原题的条目标 zh-CN（展示组件放到 lang 上）
   const titleLang = (id: string) => (lang !== "zh" && !names?.titles[id] ? ("zh-CN" as const) : undefined);
@@ -738,8 +775,12 @@ export async function getRecentActivity(lang: ContentLang = "zh") {
 }
 
 // Core /activity/recent 的回答整理成“最近发生的事”（现取的 getRecentActivity 和首页缓存的 getHomeFeed 共用）
-async function activityItems(data: unknown, lang: ContentLang) {
-  const [timeline, names] = await Promise.all([getTimeline(lang), localizedNames(lang)]);
+// strict=true 用于 getHomeFeed ("use cache")：译名表临时超时/5xx 不吞错，防止中文残缺态写入 5 分钟首页缓存。
+async function activityItems(data: unknown, lang: ContentLang, strict = false) {
+  const [timeline, names] = await Promise.all([
+    getTimeline(lang),
+    strict ? strictLocalizedNames(lang) : localizedNames(lang),
+  ]);
   const postById = new Map<string, Extract<(typeof timeline)[number], { kind: "post" }>>();
   const postBySlug = new Map<string, Extract<(typeof timeline)[number], { kind: "post" }>>();
   const publicNoteById = new Map<string, Extract<(typeof timeline)[number], { kind: "note" }>>();
@@ -919,10 +960,10 @@ export async function getHomeFeed(lang: ContentLang = "zh") {
   cacheLife({ stale: 300, revalidate: 300, expire: 300 });
   cacheTag("blog:posts", "blog:notes", "blog:murmurs", "blog:comments", "blog:recently", "blog:ai", "blog:categories");
   const [posts, notes, murmurs, activity] = await Promise.all([
-    getApiClient(lang).post.getList(1, 5, { select: postSelect }).then(({ data }) => Promise.all(data.map((post) => postEntry(post, lang)))),
-    getApiClient(lang).note.getList(1, 5, { select: noteSelect }).then(({ data }) => Promise.all(data.map((note) => noteEntry(note, lang)))),
+    getApiClient(lang).post.getList(1, 5, { select: postSelect }).then(({ data }) => mapWithConcurrency(data, 5, (post) => postEntry(post, lang, true))),
+    getApiClient(lang).note.getList(1, 5, { select: noteSelect }).then(({ data }) => mapWithConcurrency(data, 5, (note) => noteEntry(note, lang, true))),
     getApiClient().murmur.getList(1, 6).then(({ data }) => data.map(murmurEntry)),
-    getApiClient().activity.getRecentActivities().then((data) => activityItems(data, lang)),
+    getApiClient().activity.getRecentActivities().then((data) => activityItems(data, lang, true)),
   ]);
   return { posts, notes, murmurs, activity };
 }
@@ -1016,10 +1057,14 @@ async function hydrateCommentThreads(
   pages: RawCommentThread[],
   readers: CommentReadersMap,
 ) {
-  const threads = await Promise.all(pages.map(async (thread) => {
+  // 限制同时续载折叠楼中楼的并发数，并记录 seenCursors + 空页即停防环。
+  const threads = await mapWithConcurrency(pages, 6, async (thread) => {
     const replies: RawCommentReply[] = [...thread.replies];
-    for (let cursor = thread.replyWindow?.hiddenCount ? thread.replyWindow.nextCursor : undefined; cursor;) {
+    const seenCursors = new Set<string>();
+    for (let cursor = thread.replyWindow?.hiddenCount ? thread.replyWindow.nextCursor : undefined; cursor && !seenCursors.has(cursor);) {
+      seenCursors.add(cursor);
       const more = await comment.getThreadReplies(thread.id, { cursor, size: 50 });
+      if (!more.replies.length) break;
       replies.push(...(more.replies as RawCommentReply[]));
       Object.assign(readers, more.readers);
       cursor = more.done ? undefined : more.nextCursor;
@@ -1027,7 +1072,7 @@ async function hydrateCommentThreads(
     const seen = new Set<string>();
     const ordered = replies.filter(({ id }) => !seen.has(id) && seen.add(id)).sort((a, b) => Date.parse(a.created) - Date.parse(b.created));
     return { thread, replies: ordered };
-  }));
+  });
   return threads.map(({ thread, replies }) => ({
     ...mapCommentView(thread, readers),
     replies: replies.map((reply) => mapCommentView(reply, readers)),
@@ -1085,26 +1130,41 @@ export const getComments = cache((refId: string) => loadComments(refId));
 export { loadComments as loadCommentsWithLimit };
 
 // AI 摘要与翻译：只读取后台已生成的内容（onlyDb），前端从不触发生成，费用完全由后台控制。
-// 摘要经 AI_SUMMARY_*、翻译经 TRANSLATION_* 事件立即失效；没勾时缓存 1 小时。站点原文是中文，翻译只列出非中文的语言
-// （站点有没有开这种语言由用的地方再看）。
+// 摘要与可用语言拆分成独立缓存函数（均挂 blog:ai 与 blog:ai:${id}）：
+// - 列表只读摘要，不发多余的 availableLanguages 请求；
+// - 缓存内部只将明确的 404 归一为 null / []，上游超时或 5xx 直接抛出绝不落入 1 小时负缓存，由外层安全降级。
 export type TranslationLanguage = Locale;
 const isTranslationLanguage = (value: unknown): value is TranslationLanguage => isLanguageCode(value) && value !== "zh";
 
-export async function getArticleAi(id: string, lang: ContentLang = "zh") {
+async function cachedArticleSummary(id: string, lang: ContentLang = "zh"): Promise<string | null> {
   "use cache";
   cacheLife({ stale: 300, revalidate: 3600, expire: 3600 });
   cacheTag("blog:ai", `blog:ai:${id}`);
-  const ai = getApiClient().ai;
-  const [summary, languages] = await Promise.all([
-    ai.getSummary({ articleId: id, lang, onlyDb: true }).catch(() => null),
-    ai.getAvailableLanguages(id).catch(() => []),
-  ]);
+  const summary = await orNotFound(getApiClient().ai.getSummary({ articleId: id, lang, onlyDb: true }));
+  return typeof summary?.summary === "string" && summary.summary.trim() ? summary.summary.trim() : null;
+}
+
+async function cachedArticleLanguages(id: string): Promise<TranslationLanguage[]> {
+  "use cache";
+  cacheLife({ stale: 300, revalidate: 3600, expire: 3600 });
+  cacheTag("blog:ai", `blog:ai:${id}`);
+  const languages = await orNotFound(getApiClient().ai.getAvailableLanguages(id));
+  if (!languages) return [];
   // Core 返回 { data: [...] }，SDK 类型写的是数组，两种都兼容。
   const list: unknown = Array.isArray(languages) ? languages : (languages as { data?: unknown })?.data;
-  return {
-    summary: typeof summary?.summary === "string" && summary.summary.trim() ? summary.summary.trim() : null,
-    languages: Array.isArray(list) ? list.filter(isTranslationLanguage) : [],
-  };
+  return Array.isArray(list) ? list.filter(isTranslationLanguage) : [];
+}
+
+export async function getArticleSummary(id: string, lang: ContentLang = "zh"): Promise<string | null> {
+  return cachedArticleSummary(id, lang).catch(() => null);
+}
+
+export async function getArticleAi(id: string, lang: ContentLang = "zh") {
+  const [summary, languages] = await Promise.all([
+    cachedArticleSummary(id, lang).catch(() => null),
+    cachedArticleLanguages(id).catch((): TranslationLanguage[] => []),
+  ]);
+  return { summary, languages };
 }
 
 // 站点内容的语言：中文是原文，后台“i18n 语言”里开着的语言读 Core 里已有的译文。
@@ -1127,9 +1187,10 @@ export async function getLocalizedNames(lang: TranslationLanguage): Promise<Loca
   cacheLife({ stale: 300, revalidate: 300, expire: 300 });
   cacheTag("blog:posts", "blog:notes", "blog:categories", "blog:pages", "blog:ai");
   const client = getApiClient(lang);
-  const all = async <T>(load: (page: number) => Promise<{ data: T[]; pagination: { totalPage: number } }>) => {
+  const all = async <T>(load: (page: number) => Promise<{ data: T[]; pagination?: { totalPage?: number } }>) => {
     const first = await load(1);
-    const rest = await Promise.all(Array.from({ length: Math.max(0, first.pagination.totalPage - 1) }, (_, index) => load(index + 2)));
+    const totalPage = first.pagination?.totalPage ?? 1;
+    const rest = await Promise.all(Array.from({ length: Math.max(0, totalPage - 1) }, (_, index) => load(index + 2)));
     return [first, ...rest].flatMap((result) => result.data);
   };
   const [posts, notes, sourceNotes, { data: categories }, pages] = await Promise.all([
@@ -1139,7 +1200,11 @@ export async function getLocalizedNames(lang: TranslationLanguage): Promise<Loca
     client.category.getAllCategories(),
     all((page) => getApiClient().page.getList(page, 50, { select: ["title", "subtitle"] })),
   ]);
-  const pageTranslations = await Promise.all(pages.map(async (page) => ({ page, translation: await getArticleTranslation(page.id, lang).catch(() => null) })));
+  // getArticleTranslation 仅把 404 转成 null，5xx/超时继续抛出以防把残缺译名表写进缓存；外层 localizedNames 负责降级。
+  const pageTranslations = await mapWithConcurrency(pages, 5, async (page) => ({
+    page,
+    translation: await getArticleTranslation(page.id, lang),
+  }));
   // 仅登记确认已翻译的标题/副标题：未翻译条目不写入 titles，让外文页面准确标出 lang="zh-CN"。
   const translatedArticles = [...posts, ...notes].flatMap((item) =>
     (item as { isTranslated?: boolean }).isTranslated === true && item.title ? [[item.id, item.title] as const] : [],
@@ -1165,7 +1230,8 @@ export async function getLocalizedNames(lang: TranslationLanguage): Promise<Loca
   };
 }
 
-// 中文不需要对照表
+// 中文不需要对照表；"use cache" 内部必须用不吞错的 strictLocalizedNames，避免超时把中文原题写进外文缓存。
+const strictLocalizedNames = (lang: ContentLang) => (lang === "zh" ? Promise.resolve(null) : getLocalizedNames(lang));
 const localizedNames = (lang: ContentLang) => (lang === "zh" ? Promise.resolve(null) : getLocalizedNames(lang).catch(() => null));
 
 export async function getArticleTranslation(id: string, lang: TranslationLanguage) {
@@ -1292,7 +1358,10 @@ export async function getNotesByTopic(topicId: string, lang: ContentLang = "zh")
   "use cache";
   cacheLife({ stale: 60, revalidate: 300, expire: 300 });
   cacheTag("blog:notes", "blog:ai");
-  const [{ data, pagination }, names] = await Promise.all([getApiClient().note.getNoteByTopicId(topicId, 1, 50, { sortBy: "created", sortOrder: -1 }), localizedNames(lang)]);
+  const [{ data, pagination }, names] = await Promise.all([
+    getApiClient().note.getNoteByTopicId(topicId, 1, 50, { sortBy: "created", sortOrder: -1 }),
+    strictLocalizedNames(lang),
+  ]);
   return {
     total: pagination.total,
     data: data.map((note) => {
@@ -1320,11 +1389,12 @@ export async function getNavigationPanels(lang: ContentLang = "zh") {
   "use cache";
   cacheLife({ stale: 60, revalidate: 300, expire: 300 });
   cacheTag("blog:posts", "blog:notes", "blog:categories", "blog:navigation", "blog:ai");
+  // 不在 "use cache" 内部吞掉 getTopics / getNotesByTopic 异常，避免把缺话题的残缺面板写进 5 分钟缓存（外层 navigation.tsx 已有降级）。
   const [site, categories, timeline, topics] = await Promise.all([
     getApiClient().proxy.aggregate.site_info.get<{ postCount?: number; noteCount?: number; totalWordCount?: number; firstPublishDate?: string }>(),
     getCategories(lang),
     getTimeline(lang),
-    getTopics(lang).catch(() => []),
+    getTopics(lang),
   ]);
   const entry = (item: Awaited<ReturnType<typeof getTimeline>>[number]): NavigationEntry => ({
     id: item.id,
@@ -1339,7 +1409,7 @@ export async function getNavigationPanels(lang: ContentLang = "zh") {
   });
   const posts = timeline.filter((item) => item.kind === "post");
   const notes = timeline.filter((item) => item.kind === "note");
-  const topicNotes = await Promise.all(topics.map((topic) => getNotesByTopic(topic.id, lang).catch(() => ({ data: [] }))));
+  const topicNotes = await Promise.all(topics.map((topic) => getNotesByTopic(topic.id, lang)));
   const first = Date.parse(site.firstPublishDate ?? "");
   return {
     stats: {

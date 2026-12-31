@@ -20,6 +20,7 @@ function loadTs(relPath, mocks = {}, globals = {}) {
     Request,
     AbortController,
     AbortSignal,
+    performance,
     setTimeout,
     clearTimeout,
     console,

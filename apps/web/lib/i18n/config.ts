@@ -86,3 +86,91 @@ export function pickLocale(acceptLanguage: string | null | undefined, locales: r
   }
   return null;
 }
+
+// Proxy、Webhook Route Handler 与 RSC 在 Next.js standalone 下可能分属不同 compiled chunk，
+// 通过 globalThis[Symbol.for(...)] 共享语言开关缓存状态，全部使用单调时钟 performance.now()
+// （Next.js 16 预渲染放行 performance.now()，禁止在根布局 Suspense 外调用 Date.now()）：
+// - 记录最近一次真正成功从 Core 拉取的单调起点 fetchedAt，拒绝慢旧响应回写覆盖新值；
+// - Webhook 触发 invalidateProxyLocalesCache() 时递增 generation、清 until 与 inFlight；
+// - Core 短暂 5xx/超时时保留最近可用语言列表且不续新 fetchedAt。
+const PROXY_LOCALES_STORE_KEY = Symbol.for("yozora.i18n.proxyLocales");
+
+export type ProxyLocalesInFlight = {
+  generation: number;
+  promise: Promise<string[]>;
+};
+
+export type ProxyLocalesStore = {
+  locales: string[] | null;
+  until: number;
+  fetchedAt: number;
+  generation: number;
+  inFlight: ProxyLocalesInFlight | null;
+};
+
+export function getProxyLocalesStore(): ProxyLocalesStore {
+  const g = globalThis as Record<PropertyKey, unknown>;
+  let store = g[PROXY_LOCALES_STORE_KEY] as Partial<ProxyLocalesStore> | undefined;
+  if (!store) {
+    store = { locales: null, until: 0, fetchedAt: -1, generation: 0, inFlight: null };
+    g[PROXY_LOCALES_STORE_KEY] = store;
+  } else {
+    store.locales ??= null;
+    store.until ??= 0;
+    store.fetchedAt ??= -1;
+    store.generation ??= 0;
+    store.inFlight ??= null;
+  }
+  return store as ProxyLocalesStore;
+}
+
+export function getProxyLocalesState(): Readonly<ProxyLocalesStore> {
+  return getProxyLocalesStore();
+}
+
+export function setProxyLocalesCache(
+  locales: string[],
+  ok: boolean,
+  startedAt = performance.now(),
+  expectedGeneration?: number,
+): boolean {
+  const store = getProxyLocalesStore();
+  // 过代慢旧响应严禁回写覆盖新代状态
+  if (expectedGeneration !== undefined && store.generation !== expectedGeneration) {
+    return false;
+  }
+  if (ok) {
+    // 若已有更晚发起的成功拉取落地，绝不让更早发起的慢响应回写倒退
+    if (startedAt < store.fetchedAt) {
+      return false;
+    }
+    store.locales = locales;
+    store.fetchedAt = startedAt;
+    store.until = startedAt + 60_000;
+    return true;
+  }
+  // 失败时不续新 fetchedAt，也不覆盖已有的最近成功语言列表；仅设置 10s 冷却避免雪崩
+  if (store.locales === null) {
+    store.locales = locales;
+  }
+  if (startedAt + 10_000 > store.until) {
+    store.until = startedAt + 10_000;
+  }
+  return false;
+}
+
+export function invalidateProxyLocalesCache(): void {
+  const store = getProxyLocalesStore();
+  store.generation += 1;
+  store.until = 0;
+  store.inFlight = null;
+}
+
+export function resetProxyLocalesCacheForTest(): void {
+  const store = getProxyLocalesStore();
+  store.locales = null;
+  store.until = 0;
+  store.fetchedAt = -1;
+  store.generation = 0;
+  store.inFlight = null;
+}

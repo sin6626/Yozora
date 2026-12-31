@@ -440,7 +440,9 @@ function makeInMemoryDb(dbName, backingStore, { onUpdate } = {}) {
     require: (id) =>
       id.endsWith('/lib/webhook-events')
         ? webhookEvents
-        : id.endsWith('/lib/notebook-data')
+        : id.endsWith('/lib/i18n/config')
+          ? { invalidateProxyLocalesCache: () => {} }
+          : id.endsWith('/lib/notebook-data')
           ? { invalidateNotebookConfigAndCache: () => { notebookInvalidates++ } }
           : id.endsWith('/lib/yuujinchou-data')
             ? { invalidateYuujinchouConfigAndCache: () => { yuujinchouInvalidates++ } }
