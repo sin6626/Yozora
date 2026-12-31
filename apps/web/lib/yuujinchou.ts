@@ -29,9 +29,11 @@ const VALID_ORIGINS = new Set(["owner", "friend", "co-created"]);
 const VALID_CAMERAS = new Set(["bust", "full"]);
 const VALID_MOTIONS = new Set(["breathe", "none"]);
 const VALID_I18N_LOCALES = new Set(["en", "ja"]);
+const VALID_LIVE2D_ENGINES = new Set(["kuon-shin", "lumire"]);
 
 export type YuujinchouVisibility = "public" | "locked";
 export type YuujinchouOrigin = "owner" | "friend" | "co-created";
+export type YuujinchouLive2dEngine = "kuon-shin" | "lumire";
 
 export type YuujinchouAsset = {
   path: string;
@@ -49,6 +51,7 @@ export type YuujinchouExpression = {
 
 export type YuujinchouStageLive2d = {
   kind: "live2d";
+  engine?: YuujinchouLive2dEngine;
   rigUrl: string;
   assetBaseUrl: string;
   localAssetKey?: string;
@@ -161,6 +164,7 @@ export type YuujinchouRosterEntry = {
 export type YuujinchouStageView =
   | {
       kind: "live2d";
+      engine?: YuujinchouLive2dEngine;
       rigUrl: string;
       assetBaseUrl: string;
       poster: YuujinchouMediaView;
@@ -459,6 +463,13 @@ function parseStage(
 ): YuujinchouStage {
   if (!isPlainRecord(raw)) failSchema(`${field} 必须是对象`);
   if (raw.kind === "live2d") {
+    let engine: YuujinchouLive2dEngine | undefined;
+    if (raw.engine !== undefined) {
+      if (typeof raw.engine !== "string" || !VALID_LIVE2D_ENGINES.has(raw.engine)) {
+        failSchema(`${field}.engine 非法（仅支持 kuon-shin 或 lumire）`);
+      }
+      engine = raw.engine as YuujinchouLive2dEngine;
+    }
     if (!isValidHttpsUrl(raw.rigUrl)) failSchema(`${field}.rigUrl 必须是合法 HTTPS URL`);
     if (!isValidHttpsUrl(raw.assetBaseUrl)) failSchema(`${field}.assetBaseUrl 必须是合法 HTTPS URL`);
     let localAssetKey: string | undefined;
@@ -501,6 +512,7 @@ function parseStage(
     }
     return {
       kind: "live2d",
+      ...(engine !== undefined ? { engine } : {}),
       rigUrl: raw.rigUrl,
       assetBaseUrl: raw.assetBaseUrl,
       ...(localAssetKey !== undefined ? { localAssetKey } : {}),
@@ -817,6 +829,7 @@ export function toCharacterView(
     const assetBaseUrl = encodedKey ? `/api/yuujinchou/local-live2d/${encodedKey}/` : character.stage.assetBaseUrl;
     stage = {
       kind: "live2d",
+      ...(character.stage.engine !== undefined ? { engine: character.stage.engine } : {}),
       rigUrl,
       assetBaseUrl,
       poster: toMediaView(character.stage.poster),
