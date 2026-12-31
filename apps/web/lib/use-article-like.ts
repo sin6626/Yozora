@@ -8,7 +8,36 @@ import { useLocale, useT } from "../components/locale-provider";
 const listeners = new Set<() => void>();
 const bumped = new Set<string>();
 const inFlight = new Set<string>();
+// 浏览器禁用 localStorage 时用内存集合兜底已赞状态，保证不抛错且当前会话内按钮立即变已赞
+const memoryLiked = new Set<string>();
 const notify = () => listeners.forEach((listener) => listener());
+
+function resolveStorage(explicit?: Pick<Storage, "getItem" | "setItem">): Pick<Storage, "getItem" | "setItem"> | null {
+  if (explicit) return explicit;
+  try {
+    return typeof localStorage !== "undefined" ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function readArticleLiked(likedKey: string, explicit?: Pick<Storage, "getItem" | "setItem">): boolean {
+  if (memoryLiked.has(likedKey)) return true;
+  try {
+    return resolveStorage(explicit)?.getItem(likedKey) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeArticleLiked(likedKey: string, explicit?: Pick<Storage, "getItem" | "setItem">) {
+  memoryLiked.add(likedKey);
+  try {
+    resolveStorage(explicit)?.setItem(likedKey, "1");
+  } catch {
+    // ignore storage quota/privacy errors
+  }
+}
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
@@ -36,14 +65,8 @@ export async function submitArticleLike(options: {
   fetcher?: typeof fetch;
 }): Promise<ArticleLikeSubmitResult> {
   const likedKey = `liked:${options.type}:${options.id}`;
-  const storage = options.storage ?? localStorage;
   const fetcher = options.fetcher ?? fetch;
-  let alreadyLiked = false;
-  try {
-    alreadyLiked = storage.getItem(likedKey) === "1";
-  } catch {
-    alreadyLiked = false;
-  }
+  const alreadyLiked = readArticleLiked(likedKey, options.storage);
   if (alreadyLiked || inFlight.has(likedKey)) return { status: "skipped" };
 
   inFlight.add(likedKey);
@@ -60,11 +83,7 @@ export async function submitArticleLike(options: {
       return { status: "error", message: (options.chinese && response.status < 500 && body?.message) || options.likeFailed };
     }
     if (response.ok) bumped.add(`${likedKey}:${options.like}`);
-    try {
-      storage.setItem(likedKey, "1");
-    } catch {
-      // ignore storage quota/privacy errors
-    }
+    writeArticleLiked(likedKey, options.storage);
     return { status: "liked", alreadySupported: !response.ok };
   } catch {
     return { status: "error", message: options.likeNetwork };
@@ -79,7 +98,7 @@ export function useArticleLike({ apiUrl, id, type, like }: { apiUrl: string; id:
   const t = useT().article;
   const chinese = useLocale() === "zh";
   const likedKey = `liked:${type}:${id}`;
-  const liked = useSyncExternalStore(subscribe, () => localStorage.getItem(likedKey) === "1", () => false);
+  const liked = useSyncExternalStore(subscribe, () => readArticleLiked(likedKey), () => false);
   const pending = useSyncExternalStore(subscribe, () => inFlight.has(likedKey), () => false);
   // 本页刚点赞成功、服务端数字还没刷新回来时 +1；刷新后 like 变了就以服务端为准
   const bump = useSyncExternalStore(subscribe, () => bumped.has(`${likedKey}:${like}`), () => false);

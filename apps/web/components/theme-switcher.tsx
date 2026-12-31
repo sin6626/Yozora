@@ -10,12 +10,21 @@ import "./theme-switcher.css";
 type Theme = "light" | "dark";
 const storageKey = "theme";
 const listeners = new Set<() => void>();
+// 浏览器禁用站点存储（localStorage 读写抛 SecurityError）时，回退到内存态与当前 DOM data-theme
+let memoryTheme: Theme | null = null;
 
-function read(): Theme {
+function readDomTheme(): Theme {
+  if (typeof document !== "undefined" && document.documentElement?.dataset?.theme === "light") {
+    return "light";
+  }
+  return "dark";
+}
+
+export function readTheme(): Theme {
   try {
     return localStorage.getItem(storageKey) === "light" ? "light" : "dark";
   } catch {
-    return "dark";
+    return memoryTheme ?? readDomTheme();
   }
 }
 
@@ -23,7 +32,9 @@ function subscribe(onChange: () => void) {
   // 其他标签页改了主题，这里同步。
   const onStorage = (event: StorageEvent) => {
     if (event.key !== storageKey) return;
-    document.documentElement.dataset.theme = read();
+    const next = readTheme();
+    memoryTheme = next;
+    document.documentElement.dataset.theme = next;
     onChange();
   };
   listeners.add(onChange);
@@ -42,7 +53,8 @@ export function withThemeTransition(update: () => void) {
 }
 
 export function toggleTheme() {
-  const next: Theme = read() === "dark" ? "light" : "dark";
+  const next: Theme = readTheme() === "dark" ? "light" : "dark";
+  memoryTheme = next;
   try {
     if (next === "dark") localStorage.removeItem(storageKey);
     else localStorage.setItem(storageKey, next);
@@ -54,7 +66,7 @@ export function toggleTheme() {
 }
 
 export function useTheme() {
-  return useSyncExternalStore(subscribe, read, () => "dark" as const);
+  return useSyncExternalStore(subscribe, readTheme, () => "dark" as const);
 }
 
 // 图标显示现在的状态，读屏说明点了会怎样。

@@ -12,6 +12,20 @@ import { composeMurmur, defaultWidth, parseMurmur } from './murmur-images'
 
 let uploadSeed = 0
 
+export type MurmurDraftSnapshot = {
+  text: string
+  imageKeys: string[]
+}
+
+export function shouldClearMurmurAfterSubmit(
+  sent: MurmurDraftSnapshot,
+  current: MurmurDraftSnapshot,
+): boolean {
+  if (current.text !== sent.text) return false
+  if (current.imageKeys.length !== sent.imageKeys.length) return false
+  return current.imageKeys.every((key, index) => key === sent.imageKeys[index])
+}
+
 // 写碎碎念的输入框：新建（页面顶部常驻）和编辑（就地替换那一条）共用。
 // 文本框只放文字；⌘V 粘贴或拖进来的图片传到图床后排在下面，可拖角/边缩放（竖图贴进来先自动缩小）；⌘↵ 提交，编辑时 Esc 取消。
 export const MurmurComposer = defineComponent({
@@ -120,12 +134,24 @@ export const MurmurComposer = defineComponent({
 
     const submit = async () => {
       if (!canSubmit.value) return
+      const sentSnapshot: MurmurDraftSnapshot = {
+        text: text.value,
+        imageKeys: images.value.map((image) => image.key),
+      }
+      const payload = composeMurmur(text.value, images.value)
       submitting.value = true
       try {
-        await props.onSubmit(composeMurmur(text.value, images.value))
+        await props.onSubmit(payload)
         if (!props.onCancel) {
-          text.value = ''
-          images.value = []
+          const currentSnapshot: MurmurDraftSnapshot = {
+            text: text.value,
+            imageKeys: images.value.map((image) => image.key),
+          }
+          // 仅当当前输入区仍等于本次已发送快照时才清空；若用户在请求期间已开始输入下一条，完整保留新内容
+          if (shouldClearMurmurAfterSubmit(sentSnapshot, currentSnapshot)) {
+            text.value = ''
+            images.value = []
+          }
         }
       } finally {
         submitting.value = false

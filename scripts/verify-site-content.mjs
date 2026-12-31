@@ -11,9 +11,12 @@ const parse = (config, lang = 'zh', site = {}) => JSON.parse(JSON.stringify(pars
 // 和首屏一样拼：每段去掉首尾空白放进 inline-block，首尾有空白的在块外补一个空格，浏览器再把连续空白合成一个
 const visible = (title) => title.map((part) => `${/^\s/.test(part.text) ? ' ' : ''}${part.text.trim()}${/\s$/.test(part.text) ? ' ' : ''}`).join('').replace(/\s+/g, ' ').trim()
 
-// 读不到 / 没写：占位
+// 读不到 / 没写：中性通用占位（不含原站长账号、萌备或个人自述）
 const fallback = parse(null)
-assert.ok(fallback.hero.title.length && fallback.hero.description.length && fallback.footer.motto.text && fallback.footer.icp, '片段读不到时用占位')
+assert.ok(fallback.hero.title.length && fallback.hero.description.length && fallback.footer.motto.text, '片段读不到时用中性占位')
+assert.equal(fallback.footer.icp, null, '未配置时默认萌备留空，不露出原站长备案号')
+assert.deepEqual(fallback.accounts, { github: null, leetcode: null }, '未配置时默认 GitHub/力扣账号留空，不替陌生站点请求他人活动')
+assert.equal(/sin6626|sin-mt|20265334|大三学生/i.test(JSON.stringify(fallback)), false, '空配置中性占位不含原站长身份信息')
 assert.equal(fallback.techStack.rows.length, 2, '技术栈读不到时用默认两行')
 assert.deepEqual(parse(null, 'en').techStack.title, { text: '技术栈', lang: 'zh-CN' }, '占位只有中文，外文页面标 zh-CN')
 assert.deepEqual(parse(null, 'en', { 'techStack.title': { source: '技术栈', text: 'Tech stack' } }).techStack.title, { text: 'Tech stack' }, '占位有译文时也换上')

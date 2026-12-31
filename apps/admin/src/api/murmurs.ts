@@ -3,8 +3,12 @@ import type { MurmurModel, MurmurResponse } from '~/models/murmur'
 import { request } from '~/utils/request'
 
 export const murmursApi = {
-  getList: (params: { page: number; size?: number }) =>
-    request.get<MurmurResponse>('/murmurs', { params }),
+  getList: (params: {
+    page?: number
+    size?: number
+    beforeCreated?: string
+    beforeId?: string
+  }) => request.get<MurmurResponse>('/murmurs', { params }),
 
   create: (data: { content: string }) =>
     request.post<MurmurModel>('/murmurs', { data }),

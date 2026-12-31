@@ -76,7 +76,16 @@ export default async function NotebookList({ searchParams }: { searchParams: Pro
     index = await loadNotebookIndex();
   } catch (error) {
     unstable_rethrow(error);
-    console.error(`[notebook] failed to load index (code=${getNotebookErrorCode(error)})`);
+    const code = getNotebookErrorCode(error);
+    if (code === "source_unconfigured") {
+      return (
+        <section className="page-heading" aria-label={t.title}>
+          <h1>{t.unconfiguredHeading}</h1>
+          <p className="post-empty">{t.unconfiguredBody}</p>
+        </section>
+      );
+    }
+    console.error(`[notebook] failed to load index (code=${code})`);
     return <LoadError what={t.title} href={notebookHref(query.id)} />;
   }
   if (query.id && !index.entries.some((entry) => entry.id === query.id)) notFound();

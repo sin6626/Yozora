@@ -44,8 +44,8 @@ assert.deepEqual([...renamed.keywords], ['个人博客', '大学生活'], '关�
 
 aggregate = site('', { name: '' })
 const empty = await blog.getSiteSettings()
-assert.equal(empty.name, 'Sin’s Yozora', '网站标题没填时用兜底站名')
-assert.equal(empty.ownerName, 'Sin', '没有名字时用兜底的 Sin')
+assert.equal(empty.name, 'Yozora', '网站标题没填时用中性兜底站名')
+assert.equal(empty.ownerName, 'Yozora', '没有名字时用中性兜底名')
 assert.deepEqual([...empty.keywords], [], '没填关键字时是空的，页面不输出 keywords')
-assert.equal(blog.siteName, 'Sin’s Yozora', '读取失败时的兜底站名')
+assert.equal(blog.siteName, 'Yozora', '读取失败时的中性兜底站名')
 console.log('verify-site-name: 通过')

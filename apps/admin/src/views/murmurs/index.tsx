@@ -16,6 +16,20 @@ import styles from './index.module.css'
 import { MurmurBody } from './murmur-body'
 
 const PAGE_SIZE = 20
+
+export function buildNextMurmurCursorParams(
+  items: ReadonlyArray<Pick<MurmurModel, 'id' | 'created'>>,
+  size = PAGE_SIZE,
+): { page: number; size: number; beforeCreated?: string; beforeId?: string } {
+  const tail = items.at(-1)
+  if (!tail) return { page: 1, size }
+  return {
+    page: 1,
+    size,
+    beforeCreated: tail.created,
+    beforeId: tail.id,
+  }
+}
 const dayKey = (date: Date) =>
   `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
 const timeOf = (iso: string) =>
@@ -141,18 +155,16 @@ export default defineComponent({
     const items = ref<MurmurModel[]>([])
     const loading = ref(true)
     const loadingMore = ref(false)
-    const page = ref(0)
     const hasMore = ref(false)
     const total = ref(0)
     const editingId = ref<string | null>(null)
     const viewer = useImagePreview()
 
     const load = async () => {
-      const next = page.value + 1
-      const res = await murmursApi.getList({ page: next, size: PAGE_SIZE })
+      const params = buildNextMurmurCursorParams(items.value, PAGE_SIZE)
+      const res = await murmursApi.getList(params)
       const known = new Set(items.value.map((item) => item.id))
       items.value.push(...res.data.filter((item) => !known.has(item.id)))
-      page.value = next
       hasMore.value = res.pagination.hasNextPage
       total.value = res.pagination.total
     }
@@ -160,6 +172,7 @@ export default defineComponent({
     onMounted(() => load().finally(() => (loading.value = false)))
 
     const loadMore = () => {
+      if (loadingMore.value) return
       loadingMore.value = true
       load().finally(() => (loadingMore.value = false))
     }

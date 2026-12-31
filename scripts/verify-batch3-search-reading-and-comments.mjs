@@ -585,6 +585,7 @@ const themeConfig = { parseSiteContent: () => ({}), siteTranslation: () => undef
     if (id === 'next/navigation') return { unstable_rethrow() {} }
     if (id === '../lib/blog-data') return blogData
     if (id === '../lib/i18n/server') return enI18nMock
+    if (id === '../lib/notebook-data') return { isNotebookConfigured: async () => true }
     if (id === './command-search') {
       return {
         default: ({ links }) => {

@@ -12,6 +12,11 @@ export class MurmurDto extends createZodDto(MurmurSchema) {}
 export const MurmurPagerSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   size: z.coerce.number().int().min(1).max(50).default(20),
+  beforeCreated: z.coerce.date().optional(),
+  beforeId: z
+    .string()
+    .regex(/^[0-9a-fA-F]{24}$/)
+    .optional(),
 })
 
 export class MurmurPagerDto extends createZodDto(MurmurPagerSchema) {}

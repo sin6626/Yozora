@@ -1,6 +1,7 @@
 import { Suspense, type ReactNode } from "react";
 import { unstable_rethrow } from "next/navigation";
 import { getNavigationData, getNavigationPanels, getOwner } from "../lib/blog-data";
+import { isNotebookConfigured } from "../lib/notebook-data";
 import { SocialIcon } from "./iconify-icon";
 import NavigationMenu, { type NavigationState } from "./navigation-menu";
 import { getLocale, getT } from "../lib/i18n/server";
@@ -30,15 +31,17 @@ async function NavigationData({ account }: { account?: ReactNode }) {
   let state: NavigationState;
   try {
     // 悬停面板的数据和站长社交账号读不到时不影响导航本身，面板退回简单列表
-    const [data, panels, owner] = await Promise.all([
+    const [data, panels, owner, notebookEnabled] = await Promise.all([
       getNavigationData(await getLocale()),
       getNavigationPanels(await getLocale()).catch((error) => { unstable_rethrow(error); return null; }),
       getOwner(await getLocale()).catch((error) => { unstable_rethrow(error); return null; }),
+      isNotebookConfigured().catch((error) => { unstable_rethrow(error); return false; }),
     ]);
     state = {
       status: "ready",
       pages: links(data.pageMeta, "title", "/"),
       panels,
+      notebookEnabled,
       socials: (owner?.socials ?? []).map((social) => ({ ...social, icon: <SocialIcon icon={social.icon} label={social.label} size={15} /> })),
       // 微信、QQ 名片（点开看二维码和号码），排在直达链接后面
       contacts: (owner?.contacts ?? []).map((card) => ({ card, icon: <SocialIcon icon={card.icon} label={card.label} size={15} /> })),

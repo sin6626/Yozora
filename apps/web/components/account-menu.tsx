@@ -77,17 +77,38 @@ function AccountDropdown({ apiUrl, reader, providers, host, side }: { apiUrl: st
   const t = useT().account;
   const router = useRouter();
   const setNavOpen = useIsland((state) => state.setNavOpen);
+  const [open, setOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
   const source = reader.provider === "github" || reader.provider === "google" ? providerNames[reader.provider] : null;
   const sourceIcon = providers.find((provider) => provider.id === reader.provider)?.icon;
 
   async function logout() {
-    await signOut(apiUrl).catch(() => {});
-    router.refresh();
+    if (loggingOut) return;
+    setLoggingOut(true);
+    setLogoutError(null);
+    try {
+      await signOut(apiUrl);
+      setOpen(false);
+      if (host) setNavOpen(false);
+      router.refresh();
+    } catch {
+      setLogoutError(t.logoutFailed);
+    } finally {
+      setLoggingOut(false);
+    }
   }
 
   return (
     // 菜单开着时页头夜航岛保持展开，否则鼠标移进菜单时岛会收起、菜单失去依附
-    <Menu.Root onOpenChange={(open) => { if (host) setNavOpen(open); }}>
+    <Menu.Root
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setLogoutError(null);
+        if (host) setNavOpen(next);
+      }}
+    >
       <Menu.Trigger className="account-trigger account-trigger-avatar" aria-label={t.accountOf(reader.name)} title={reader.name}>
         <Avatar reader={reader} providers={providers} />
       </Menu.Trigger>
@@ -110,10 +131,11 @@ function AccountDropdown({ apiUrl, reader, providers, host, side }: { apiUrl: st
               </p>
             </Menu.Group>
             <Menu.Separator className="account-separator" />
-            <Menu.Item className="account-item" onClick={() => void logout()}>
+            <Menu.Item className="account-item" closeOnClick={false} disabled={loggingOut} onClick={() => void logout()}>
               <LogOut size={16} strokeWidth={1.75} aria-hidden="true" />
-              {t.logout}
+              {loggingOut ? t.loggingOut : t.logout}
             </Menu.Item>
+            {logoutError && <p className="account-note" role="alert">{logoutError}</p>}
             {reader.isOwner && <p className="account-note">{t.ownerNote}</p>}
           </Menu.Popup>
         </Menu.Positioner>

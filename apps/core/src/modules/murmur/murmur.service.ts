@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { Types } from 'mongoose'
 import { BusinessEvents, EventScope } from '~/constants/business-event.constant'
 import { FileReferenceType } from '~/modules/file/file-reference.model'
 import { FileReferenceService } from '~/modules/file/file-reference.service'
@@ -20,8 +21,46 @@ export class MurmurService {
     return this.murmurModel
   }
 
-  async getPaginated(page: number, size: number) {
-    return this.murmurModel.paginate({}, { page, limit: size, sort: { created: -1 }, lean: true })
+  async getPaginated(
+    page: number,
+    size: number,
+    cursor?: { beforeCreated?: Date; beforeId?: string },
+  ) {
+    if (cursor?.beforeCreated && cursor?.beforeId && Types.ObjectId.isValid(cursor.beforeId)) {
+      const beforeOid = new Types.ObjectId(cursor.beforeId)
+      const filter = {
+        $or: [
+          { created: { $lt: cursor.beforeCreated } },
+          { created: cursor.beforeCreated, _id: { $lt: beforeOid } },
+        ],
+      }
+      const [rows, total] = await Promise.all([
+        this.murmurModel
+          .find(filter)
+          .sort({ created: -1, _id: -1 })
+          .limit(size + 1)
+          .lean(),
+        this.murmurModel.countDocuments({}),
+      ])
+      const hasNextPage = rows.length > size
+      const docs = hasNextPage ? rows.slice(0, size) : rows
+      return {
+        docs,
+        totalDocs: total,
+        limit: size,
+        page: 1,
+        totalPages: Math.max(1, Math.ceil(total / size)),
+        hasPrevPage: true,
+        hasNextPage,
+        prevPage: null,
+        nextPage: hasNextPage ? 2 : null,
+        pagingCounter: 1,
+      }
+    }
+    return this.murmurModel.paginate(
+      {},
+      { page, limit: size, sort: { created: -1, _id: -1 }, lean: true },
+    )
   }
 
   getOne(id: string) {

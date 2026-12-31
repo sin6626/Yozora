@@ -47,9 +47,16 @@ export type SiteContent = {
   companion: CompanionConfig | null;
 };
 
-const placeholder = { greeting: "你好，我是{name}。", title: "一个在深夜写代码的**大三学生**", description: ["白天上课，晚上折腾前端、写博客、做点小东西。", "探索全栈与设计的普通开发者。"], motto: "头顶的星空，是心里的星空。", techTitle: "技术栈", techNote: "平时在用、正在学的东西" };
-const placeholderIcp = { label: "萌ICP备20265334号", href: "https://icp.gov.moe/?keyword=20265334" };
-const placeholderAccounts = { github: "sin6626", leetcode: "sin-mt" };
+const placeholder = {
+  greeting: "你好，我是{name}。",
+  title: "欢迎来到我的**个人空间**",
+  description: ["记录日常、笔记与想法的角落。"],
+  motto: "在夜空下慢慢记录。",
+  techTitle: "技术栈",
+  techNote: "平时在用、正在学的东西",
+};
+const placeholderIcp: { label: string; href: string } | null = null;
+const placeholderAccounts: { github: string | null; leetcode: string | null } = { github: null, leetcode: null };
 const s = (name: string, icon: string) => ({ name, icon: `skill-icons:${icon}` });
 const placeholderRows: Tech[][] = [
   [s("Vue", "vuejs-dark"), s("React", "react-dark"), s("TypeScript", "typescript"), s("JavaScript", "javascript"), s("Next.js", "nextjs-dark"), s("Nuxt", "nuxtjs-dark"), s("Tailwind CSS", "tailwindcss-dark"), s("Sass", "sass"), s("Vite", "vite-dark"), s("pnpm", "pnpm-dark")],

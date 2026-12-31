@@ -284,6 +284,7 @@ const realtimeMod = runTs('apps/web/lib/realtime.ts')
     '@/lib/content-urls': contentUrls,
     '@/lib/i18n/config': i18nConfig,
     '@/lib/i18n/data': { getSiteLocales: async () => ['zh', 'en'] },
+    '@/lib/notebook-data': { isNotebookConfigured: async () => true },
     '@/lib/yuujinchou-data': { getPublicYuujinchouRoster: async () => ({ status: 'empty', roster: [] }) },
   })
   const entries = await sitemapMod.default()

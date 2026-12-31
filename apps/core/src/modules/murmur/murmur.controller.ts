@@ -13,8 +13,8 @@ export class MurmurController {
 
   @Get('/')
   @Paginator
-  getList(@Query() { page, size }: MurmurPagerDto) {
-    return this.murmurService.getPaginated(page, size)
+  getList(@Query() { page, size, beforeCreated, beforeId }: MurmurPagerDto) {
+    return this.murmurService.getPaginated(page, size, { beforeCreated, beforeId })
   }
 
   @Get('/:id')

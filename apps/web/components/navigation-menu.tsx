@@ -28,6 +28,7 @@ export type NavigationState =
     status: "ready";
     pages: NavigationLink[];
     panels: Panels | null;
+    notebookEnabled?: boolean;
     socials: { label: string; href: string; icon: ReactNode; color: string; dark: boolean }[];
     // 微信、QQ 这类没有网页主页的“名片”，点开看二维码和号码
     contacts?: { card: SocialCard; icon: ReactNode }[];
@@ -300,6 +301,7 @@ export default function BlogNavigation({ state, account }: { state: NavigationSt
   );
 
   const moreCurrent = moreLinks.some(({ href }) => isCurrent(pathname, href));
+  const showNotebook = ready ? ready.notebookEnabled !== false : false;
 
   return (
     <div className="navigation-Area">
@@ -311,7 +313,7 @@ export default function BlogNavigation({ state, account }: { state: NavigationSt
         { label: t.notes, href: "/notes", children: (panels?.topics ?? []).map(({ name, href, icon }) => ({ label: name, href, icon: icon ?? null })) },
         { label: t.timeline, href: "/timeline", children: [{ label: t.posts, href: "/timeline/posts" }, { label: t.notes, href: "/timeline/notes" }] },
         { label: t.murmurs, href: "/murmurs", children: [] },
-        { label: t.notebook, href: "/notebook", children: [] },
+        ...(showNotebook ? [{ label: t.notebook, href: "/notebook", children: [] }] : []),
         { label: t.more, children: [...moreLinks.map(({ label, href }) => ({ label, href })), { label: t.moreLinks.warp.label, href: warpHref, external: true }, ...devLinks] },
       ]}
       account={account}
@@ -352,7 +354,7 @@ export default function BlogNavigation({ state, account }: { state: NavigationSt
           />
         ))}
         {linkItem(t.murmurs, "/murmurs", isCurrent(pathname, "/murmurs"), null)}
-        {linkItem(t.notebook, "/notebook", isCurrent(pathname, "/notebook"), null)}
+        {showNotebook && linkItem(t.notebook, "/notebook", isCurrent(pathname, "/notebook"), null)}
         {/* “更多”没有自己的页面，触发器是普通按钮，点击或悬停只展开面板 */}
         <NavigationMenu.Item value="more">
           <NavigationMenu.Trigger className="navigation-Trigger" data-current={moreCurrent ? "" : undefined}>

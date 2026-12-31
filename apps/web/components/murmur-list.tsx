@@ -1,6 +1,6 @@
 import { Pagination } from "./list-filters";
 import { notFound, unstable_rethrow } from "next/navigation";
-import { getMurmurs, getOwner } from "../lib/blog-data";
+import { getMurmurs, getOwner, siteOwnerName } from "../lib/blog-data";
 import { formatDate, formatTime } from "../lib/date";
 import ImageLightbox from "./image-lightbox";
 import MurmurBody from "./murmur-body";
@@ -94,7 +94,7 @@ export default async function MurmurList({ searchParams }: { searchParams: Promi
         <p className="post-meta">{t.note}</p>
       </header>
       <div className="post-list-content">
-        {data.length ? <MurmurStream items={data} avatar={owner?.avatar} name={owner?.name ?? "Sin"} /> : <p className="post-empty">{t.empty}</p>}
+        {data.length ? <MurmurStream items={data} avatar={owner?.avatar} name={owner?.name ?? siteOwnerName} /> : <p className="post-empty">{t.empty}</p>}
         <Pagination label={t.title} page={page} totalPage={pagination.totalPage} href={pageHref} prevText={t.newer} nextText={t.older} />
       </div>
     </>

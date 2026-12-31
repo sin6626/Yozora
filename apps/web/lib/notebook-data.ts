@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { cacheLife, cacheTag } from "next/cache";
+import { unstable_rethrow } from "next/navigation";
 import { connection } from "next/server";
 import {
   NotebookError,
@@ -104,7 +105,7 @@ function getStore(): NotebookGlobalStore {
       remote: null,
       remoteFailure: null,
       inFlight: null,
-      tokenSecret: randomBytes(32),
+      tokenSecret: undefined,
       configGeneration: 0,
       coreConfigCache: null,
       coreConfigFailure: null,
@@ -119,7 +120,6 @@ function getStore(): NotebookGlobalStore {
     store.remote ??= null;
     store.remoteFailure ??= null;
     store.inFlight ??= null;
-    store.tokenSecret ??= randomBytes(32);
     store.configGeneration ??= 0;
     store.coreConfigCache ??= null;
     store.coreConfigFailure ??= null;
@@ -558,6 +558,82 @@ export async function loadNotebookIndex(): Promise<NotebookIndex> {
   return (await readNotebookSnapshotWithConfig()).snapshot.index;
 }
 
+export type NotebookLoadState =
+  | { status: "ok"; index: NotebookIndex }
+  | { status: "unconfigured" }
+  | { status: "error"; code: NotebookErrorCode };
+
+function hasEnvNotebookRemoteConfig(): boolean {
+  const repo = process.env.KUONSHIN_GITHUB_REPO?.trim() || "";
+  const token = process.env.KUONSHIN_GITHUB_TOKEN?.trim() || "";
+  return Boolean(repo && token);
+}
+
+function hasFallbackNotebookConfig(): boolean {
+  const lastKnown = getStore().lastKnownCoreConfig;
+  const repo = lastKnown?.repo || process.env.KUONSHIN_GITHUB_REPO?.trim() || "";
+  const token = lastKnown?.token || process.env.KUONSHIN_GITHUB_TOKEN?.trim() || "";
+  return Boolean(repo && token);
+}
+
+// 专用于预渲染外壳 / generateMetadata / 导航 / 搜索 / sitemap 的脱敏布尔探测：
+// - 绑定 cacheLife({ stale: 300, revalidate: 3600, expire: 3600 }) 与 cacheTag("notebook")，满足 Next.js 16 PPR 静态外壳要求；
+// - 严禁返回或序列化 /internal/notebook-config 中的明文 token / webhookSecret，仅返回脱敏布尔值；
+// - 上游超时 / 5xx 直接抛错，绝不吞错把临时故障缓存 1 小时成「未配置」。
+export async function cachedCoreNotebookConfigured(): Promise<boolean> {
+  "use cache";
+  cacheLife({ stale: 300, revalidate: 3600, expire: 3600 });
+  cacheTag("notebook");
+  const internalBase = getCoreInternalConfigBaseUrl();
+  const internalKey = process.env.YOZORA_INTERNAL_KEY?.trim();
+  if (!internalBase || !internalKey) return false;
+  const response = await fetch(`${internalBase}/internal/notebook-config`, {
+    headers: { "x-yozora-internal-key": internalKey },
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(CORE_CONFIG_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new Error(`status_${response.status}`);
+  }
+  const parsed = parseCoreNotebookConfig(await response.json());
+  if (!parsed) {
+    throw new Error("invalid_payload");
+  }
+  const repo = parsed.repo || process.env.KUONSHIN_GITHUB_REPO?.trim() || "";
+  const token = parsed.token || process.env.KUONSHIN_GITHUB_TOKEN?.trim() || "";
+  return Boolean(repo && token);
+}
+
+// 轻量判断小本子是否已配置（本地目录、环境变量或内网 Core 脱敏布尔缓存），
+// 供导航、搜索、站点地图与 notebook/page.tsx generateMetadata 隐藏未启用入口（冷启动零 randomBytes）。
+export async function isNotebookConfigured(): Promise<boolean> {
+  if (process.env.KUONSHIN_LOCAL_DIR?.trim()) return true;
+  if (hasEnvNotebookRemoteConfig()) return true;
+
+  const internalBase = getCoreInternalConfigBaseUrl();
+  const internalKey = process.env.YOZORA_INTERNAL_KEY?.trim();
+  if (!internalBase || !internalKey) return false;
+
+  try {
+    return await cachedCoreNotebookConfigured();
+  } catch (error) {
+    unstable_rethrow(error);
+    return hasFallbackNotebookConfig();
+  }
+}
+
+export async function loadNotebookState(): Promise<NotebookLoadState> {
+  try {
+    const index = await loadNotebookIndex();
+    return { status: "ok", index };
+  } catch (error) {
+    const code = toSerializedError(error, "Notebook 数据读取失败").code;
+    if (code === "source_unconfigured") return { status: "unconfigured" };
+    return { status: "error", code };
+  }
+}
+
 export async function loadPublishedMediaMap(): Promise<ReadonlyMap<string, NotebookImage>> {
   await connection();
   return (await readNotebookSnapshotWithConfig()).snapshot.mediaMap;
@@ -588,6 +664,9 @@ async function evaluateNotebookProxyRequest(
   } catch (err) {
     if (!recordFailure) return { notFound: false };
     const serialized = toSerializedError(err, "Notebook 数据读取失败");
+    if (serialized.code === "source_unconfigured") {
+      return { notFound: false };
+    }
     return { notFound: false, failureToken: signNotebookProxyFailureToken(serialized.code) };
   }
 }

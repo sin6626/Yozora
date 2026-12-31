@@ -149,6 +149,61 @@ const reorder = (data: any[], oldIndex: number, newIndex: number) => {
   return result
 }
 
+export function createPageListController(deps: {
+  getList: () => PageModel[]
+  setList: (next: PageModel[]) => void
+  deletePage: (id: string) => Promise<unknown>
+  reorderPages: (seq: Array<{ id: string; order: number }>) => Promise<unknown>
+  onDeleteSuccess: () => void
+  onDeleteError: () => void
+  onReorderSuccess: () => void
+  onReorderError: () => void
+}) {
+  let pendingDelete = false
+  let pendingReorder = false
+
+  return {
+    isBusy: () => pendingDelete || pendingReorder,
+    isReordering: () => pendingReorder,
+    async remove(id: string) {
+      if (pendingDelete || pendingReorder) return false
+      const prev = [...deps.getList()]
+      pendingDelete = true
+      deps.setList(prev.filter((item) => item.id !== id))
+      try {
+        await deps.deletePage(id)
+        deps.onDeleteSuccess()
+        return true
+      } catch {
+        deps.setList(prev)
+        deps.onDeleteError()
+        return false
+      } finally {
+        pendingDelete = false
+      }
+    },
+    async move(oldIndex: number, newIndex: number) {
+      if (oldIndex === newIndex) return false
+      if (pendingDelete || pendingReorder) return false
+      const prev = [...deps.getList()]
+      const next = reorder(prev, oldIndex, newIndex)
+      pendingReorder = true
+      deps.setList(next)
+      try {
+        await deps.reorderPages(buildPageReorderSeq(next))
+        deps.onReorderSuccess()
+        return true
+      } catch {
+        deps.setList(prev)
+        deps.onReorderError()
+        return false
+      } finally {
+        pendingReorder = false
+      }
+    },
+  }
+}
+
 export const ManagePageListView = defineComponent({
   name: 'PageList',
   setup() {
@@ -167,41 +222,72 @@ export const ManagePageListView = defineComponent({
     })
 
     const data = ref<PageModel[]>([])
+    const mutating = ref(false)
 
     watchEffect(() => {
-      if (Array.isArray(pagesData.value)) {
+      if (!mutating.value && Array.isArray(pagesData.value)) {
         data.value = [...pagesData.value]
       }
     })
 
     const deleteMutation = useMutation({
-      mutationFn: pagesApi.delete,
-      onSuccess: () => {
-        toast.success('删除成功')
-        queryClient.invalidateQueries({ queryKey: queryKeys.pages.all })
-      },
+      mutationFn: (id: string) => pagesApi.delete(id),
     })
 
     const reorderMutation = useMutation({
-      mutationFn: ({ seq }: { seq: Array<{ id: string; order: number }>; prev: PageModel[] }) =>
+      mutationFn: (seq: Array<{ id: string; order: number }>) =>
         pagesApi.reorder(seq),
-      onSuccess: () => {
+    })
+
+    const controller = createPageListController({
+      getList: () => data.value,
+      setList: (next) => {
+        data.value = next
+      },
+      deletePage: async (id) => {
+        mutating.value = true
+        try {
+          await deleteMutation.mutateAsync(id)
+        } finally {
+          mutating.value = false
+        }
+      },
+      reorderPages: async (seq) => {
+        mutating.value = true
+        try {
+          await reorderMutation.mutateAsync(seq)
+        } finally {
+          mutating.value = false
+        }
+      },
+      onDeleteSuccess: () => {
+        toast.success('删除成功')
+        queryClient.invalidateQueries({ queryKey: queryKeys.pages.all })
+      },
+      onDeleteError: () => {
+        toast.error('删除失败，已恢复列表')
+        queryClient.invalidateQueries({ queryKey: queryKeys.pages.all })
+      },
+      onReorderSuccess: () => {
         toast.success('排序成功')
         queryClient.invalidateQueries({ queryKey: queryKeys.pages.all })
       },
-      onError: (_err, variables) => {
-        data.value = variables.prev
+      onReorderError: () => {
         toast.error('排序保存失败，已恢复原顺序')
+        queryClient.invalidateQueries({ queryKey: queryKeys.pages.all })
       },
     })
 
     const handleDelete = (id: string) => {
-      data.value = data.value.filter((i) => i.id !== id)
-      deleteMutation.mutate(id)
+      void controller.remove(id)
     }
 
     const wrapperRef = ref<HTMLDivElement>()
     let sortable: Sortable | null = null
+
+    watchEffect(() => {
+      sortable?.option('disabled', mutating.value || controller.isBusy())
+    })
 
     watchOnce(
       () => data.value,
@@ -221,18 +307,7 @@ export const ManagePageListView = defineComponent({
                 typeof evt.newIndex === 'undefined'
               )
                 return
-              if (evt.oldIndex === evt.newIndex) return
-
-              const prev = [...data.value]
-              const reorderData = reorder(
-                data.value,
-                evt.oldIndex,
-                evt.newIndex,
-              )
-              data.value = reorderData
-
-              const seq = buildPageReorderSeq(reorderData)
-              reorderMutation.mutate({ seq, prev })
+              void controller.move(evt.oldIndex, evt.newIndex)
             },
           })
         })

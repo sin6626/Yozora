@@ -19,6 +19,34 @@ export type CommentRefType = "Post" | "Note" | "Page" | "Recently" | "Yuujinchou
 // 回复对象由悬浮窗管理，发出或取消后调用 onDone。
 type Props = { apiUrl: string; allowGuest: boolean; providers: LoginProvider[]; variant?: "chat"; onDone?: () => void } & ({ refId: string; refType: CommentRefType; replyTo?: never } | { replyTo: { id: string; author: string }; refId?: never; refType?: never });
 
+export type CommentFormSnapshot = {
+  author: string;
+  mail: string;
+  url: string;
+  text: string;
+  whisper: boolean;
+};
+
+export function readCommentFormSnapshot(data: FormData): CommentFormSnapshot {
+  return {
+    author: String(data.get("author") ?? ""),
+    mail: String(data.get("mail") ?? ""),
+    url: String(data.get("url") ?? ""),
+    text: String(data.get("text") ?? ""),
+    whisper: data.get("whisper") === "on",
+  };
+}
+
+export function shouldResetCommentForm(sent: CommentFormSnapshot, current: CommentFormSnapshot): boolean {
+  return (
+    current.text === sent.text &&
+    current.whisper === sent.whisper &&
+    current.author === sent.author &&
+    current.mail === sent.mail &&
+    current.url === sent.url
+  );
+}
+
 // Core 的报错格式是 { message: string | string[] }，表单校验错误是数组；Core 的说明是中文，只在中文页面直接显示。
 async function readError(response: Response, chinese: boolean, t: Messages["commentForm"]) {
   if (!chinese) return t.failed(response.status);
@@ -31,7 +59,8 @@ async function readError(response: Response, chinese: boolean, t: Messages["comm
 // 游客填昵称、邮箱、网址（交给浏览器自动填充，不在本地另存）；GitHub 登录后的读者走读者接口，身份取自 Core 的登录 Cookie。
 export default function CommentForm({ apiUrl, allowGuest, providers, refId, refType, replyTo, variant, onDone }: Props) {
   const chat = variant === "chat";
-  const t = useT().commentForm;
+  const messages = useT();
+  const t = messages.commentForm;
   const chinese = useLocale() === "zh";
   const push = useIsland((state) => state.push);
   const id = useId();
@@ -46,8 +75,10 @@ export default function CommentForm({ apiUrl, allowGuest, providers, refId, refT
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (status.type === "sending") return;
     const form = event.currentTarget;
     const data = new FormData(form);
+    const sentSnapshot = readCommentFormSnapshot(data);
     const text = (name: string) => String(data.get(name) ?? "").trim();
     const body = {
       ...(reader ? {} : { author: text("author"), mail: text("mail"), ...(text("url") ? { url: text("url") } : {}) }),
@@ -66,7 +97,9 @@ export default function CommentForm({ apiUrl, allowGuest, providers, refId, refT
         credentials: reader ? "include" : "omit",
       });
       if (!response.ok) return setStatus({ type: "error", message: await readError(response, chinese, t) });
-      form.reset();
+      // 仅当用户未在提交飞行期间改写输入内容时才 reset 并收起悬浮窗；否则保留用户输入的新内容
+      const unchanged = shouldResetCommentForm(sentSnapshot, readCommentFormSnapshot(new FormData(form)));
+      if (unchanged) form.reset();
       if (chat) {
         push({ icon: "comment", title: body.isWhispers ? t.whisperSent : t.sent, detail: body.isWhispers ? t.whisperDetail : t.sentDetail, duration: 3200 });
         setStatus({ type: "idle" });
@@ -77,7 +110,7 @@ export default function CommentForm({ apiUrl, allowGuest, providers, refId, refT
       // 评论列表每次向 Core 现取（Core 收到新评论会清自己的接口缓存），刷新就能看到刚发的，否则看起来像没发出去（再点会被 Core 的 20 秒防重拦成 409）。
       if (onRefresh) void onRefresh();
       else router.refresh();
-      onDone?.();
+      if (unchanged) onDone?.();
     } catch {
       setStatus({ type: "error", message: t.network });
     }
@@ -107,7 +140,21 @@ export default function CommentForm({ apiUrl, allowGuest, providers, refId, refT
           {/* eslint-disable-next-line @next/next/no-img-element -- GitHub / Google 头像，不走 next/image 白名单 */}
           {reader.image && <img className="comment-avatar" src={reader.image} alt="" width={28} height={28} />}
           <span>{rich(t.asName, { name: <strong>{reader.name}</strong> })}</span>
-          {!replyTo && <button className="btn btn-ghost btn-sm" type="button" onClick={() => void signOut(apiUrl)}>{t.logout}</button>}
+          {!replyTo && (
+            <button
+              className="btn btn-ghost btn-sm"
+              type="button"
+              onClick={async () => {
+                try {
+                  await signOut(apiUrl);
+                } catch {
+                  setStatus({ type: "error", message: messages.account.logoutFailed });
+                }
+              }}
+            >
+              {t.logout}
+            </button>
+          )}
         </div>
       ) : !replyTo && providers.length > 0 && session.status === "guest" && (
         <div className="comment-identity">

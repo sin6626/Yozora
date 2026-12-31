@@ -58,12 +58,15 @@ export async function getActivitySky() {
   cacheTag("activity-sky", "blog:theme");
   const { accounts } = await getSiteContent();
   const leetcodeAccount = accounts.leetcode;
+  const githubAccount = accounts.github;
+  // 空配置或双方账号均留空时直接返回 null，不替陌生站点发起任何外部活动请求
+  if (!leetcodeAccount && !githubAccount) return null;
   const none = () => Promise.reject(new Error("account not configured"));
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date());
   const thisYear = Number(today.slice(0, 4));
   const [leetcode, github] = await Promise.allSettled([
     leetcodeAccount ? leetCode(leetcodeAccount, thisYear - years + 1).catch(() => leetCodeFromCore(leetcodeAccount)) : none(),
-    accounts.github ? gitHub(accounts.github, thisYear - years + 1, thisYear) : none(),
+    githubAccount ? gitHub(githubAccount, thisYear - years + 1, thisYear) : none(),
   ]);
   if (leetcode.status === "rejected" && github.status === "rejected") throw new Error("activity sky unavailable", { cause: [leetcode.reason, github.reason] });
   const value = (result: PromiseSettledResult<Map<string, number>>) => (result.status === "fulfilled" ? result.value : new Map<string, number>());

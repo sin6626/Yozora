@@ -8,6 +8,24 @@ import { useT } from "./locale-provider";
 type Attitude = "up" | "down";
 const noSubscribe = () => () => {};
 
+export function readStoredAttitude(key: string): Attitude | null {
+  try {
+    const value = localStorage.getItem(key);
+    return value === "up" || value === "down" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredAttitude(key: string, mine: Attitude | null): void {
+  try {
+    if (mine) localStorage.setItem(key, mine);
+    else localStorage.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export type AttitudeServerPayload = {
   code?: number;
   up?: number;
@@ -48,7 +66,7 @@ export default function RecentlyAttitude({ apiUrl, id, up, down }: { apiUrl: str
   const messages = useT();
   const t = messages.thinking;
   const key = `attitude:${id}`;
-  const stored = useSyncExternalStore(noSubscribe, () => localStorage.getItem(key) as Attitude | null, () => null);
+  const stored = useSyncExternalStore(noSubscribe, () => readStoredAttitude(key), () => null);
   const [local, setLocal] = useState<{ base: { up: number; down: number }; mine: Attitude | null; up: number; down: number } | null>(null);
   // 服务端票数变了（刷新后），说明本地推算已过时。
   if (local && (local.base.up !== up || local.base.down !== down)) setLocal(null);
@@ -74,12 +92,7 @@ export default function RecentlyAttitude({ apiUrl, id, up, down }: { apiUrl: str
         return;
       }
       const resolved = applyAttitudeResponse(current, attitude, body);
-      try {
-        if (resolved.mine) localStorage.setItem(key, resolved.mine);
-        else localStorage.removeItem(key);
-      } catch {
-        // ignore storage errors
-      }
+      writeStoredAttitude(key, resolved.mine);
       setLocal({ base: { up, down }, ...resolved });
       router.refresh();
     } catch {

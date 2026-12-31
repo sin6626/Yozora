@@ -1,12 +1,14 @@
 import type { MetadataRoute } from "next";
+import { unstable_rethrow } from "next/navigation";
 import { getCategories, getNavigationData, getSiteUrl, getTimeline } from "@/lib/blog-data";
 import { noteHref, postHref } from "@/lib/content-urls";
 import { htmlLang, localizeHref, type Locale } from "@/lib/i18n/config";
 import { getSiteLocales } from "@/lib/i18n/data";
+import { isNotebookConfigured } from "@/lib/notebook-data";
 import { getPublicYuujinchouRoster } from "@/lib/yuujinchou-data";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const [site, navigation, categories, timeline, locales, yuujinchouPages] = await Promise.all([
+  const [site, navigation, categories, timeline, locales, yuujinchouPages, notebookEnabled] = await Promise.all([
     getSiteUrl(),
     getNavigationData(),
     getCategories(),
@@ -21,6 +23,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
           : [],
       )
       .catch(() => []),
+    isNotebookConfigured().catch((error) => { unstable_rethrow(error); return false; }),
   ]);
   const path = (...segments: string[]) => `/${segments.map(encodeURIComponent).join("/")}`;
   const pages: { url: string; lastModified?: string }[] = [
@@ -34,7 +37,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: path("friends") },
     { url: path("says") },
     { url: path("murmurs") },
-    { url: path("notebook") },
+    ...(notebookEnabled ? [{ url: path("notebook") }] : []),
     { url: path("thinking") },
     ...yuujinchouPages,
     ...navigation.pageMeta.map((page) => ({ url: path(page.slug) })),

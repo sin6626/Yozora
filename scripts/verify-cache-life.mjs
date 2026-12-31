@@ -16,7 +16,7 @@ const namedProfiles = {
   'apps/web/lib/og.ts': 'hours', // 分享图路由读头像，不经页面渲染校验
   'apps/web/components/code-frame.tsx': 'max', // 代码高亮，同样的输入永远同样的输出
 }
-const metadataReads = ['getSiteSettings', 'getThemeConfig', 'loadLanguages', 'loadBundle']
+const metadataReads = ['getSiteSettings', 'getThemeConfig', 'loadLanguages', 'loadBundle', 'cachedCoreNotebookConfigured']
 
 const files = (dir) => readdirSync(dir).flatMap((name) => {
   const path = join(dir, name)

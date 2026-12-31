@@ -338,7 +338,9 @@ try {
   assert.equal(upgradedStore.coreConfigFailure, null);
   assert.equal(upgradedStore.lastKnownCoreConfig, null);
   assert.equal(upgradedStore.inFlightCoreConfig, null);
-  assert.ok(Buffer.isBuffer(upgradedStore.tokenSecret));
+  assert.equal(upgradedStore.tokenSecret, undefined, "tokenSecret must remain lazy during getStore() to avoid Next.js 16 sync random I/O");
+  hmrData.verifyNotebookProxyFailureToken(`remote_fetch_failed:9999999999999:${"0".repeat(64)}`);
+  assert.ok(Buffer.isBuffer(upgradedStore.tokenSecret), "tokenSecret initializes lazily when proxy token signing/verification runs");
 
   // 6. Core failure degradation: preserve lastKnownCoreConfig (no revert to stale env PAT), 5s cooldown, sanitized logs, cold-start env fallback & source_unconfigured
   resetNotebookEnv();

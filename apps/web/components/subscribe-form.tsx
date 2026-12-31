@@ -9,6 +9,24 @@ type SubscribeType = "post_c" | "note_c";
 // 句子里先说文章、再说手记（Core 给的顺序不固定）
 const order: SubscribeType[] = ["post_c", "note_c"];
 
+export type SubscribeFormSnapshot = {
+  email: string;
+  types: string[];
+};
+
+export function readSubscribeSnapshot(data: FormData): SubscribeFormSnapshot {
+  return {
+    email: String(data.get("email") ?? ""),
+    types: data.getAll("types").map(String),
+  };
+}
+
+export function shouldResetSubscribeForm(sent: SubscribeFormSnapshot, current: SubscribeFormSnapshot): boolean {
+  if (current.email !== sent.email) return false;
+  if (current.types.length !== sent.types.length) return false;
+  return current.types.every((type, index) => type === sent.types[index]);
+}
+
 // 邮件订阅：直接提交到 Core（POST /subscribe）。有新内容时 Core 发邮件，邮件里带退订链接（指向 Core，不需要前端页面）。
 // 注意 Core 不验证邮箱归属，同一邮箱重复订阅只会更新订阅类型。
 // 外观（2026-11-02 重做，原来的渐变图标、胶囊和整行大按钮太像模板）：一句文楷写的话，“文章”“手记”就嵌在句子里，点一下取消、再点选回；
@@ -21,22 +39,27 @@ export default function SubscribeForm({ apiUrl, types, emailRef }: { apiUrl: str
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (status.type === "sending") return;
     const form = event.currentTarget;
     const data = new FormData(form);
-    const chosen = data.getAll("types").map(String);
+    const sentSnapshot = readSubscribeSnapshot(data);
+    const chosen = sentSnapshot.types;
     if (!chosen.length) return setStatus({ type: "error", message: t.needOne });
     setStatus({ type: "sending" });
     try {
       const response = await fetch(`${apiUrl}/subscribe`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: String(data.get("email") ?? "").trim(), types: chosen }),
+        body: JSON.stringify({ email: sentSnapshot.email.trim(), types: chosen }),
       });
       if (!response.ok) {
         const body = await response.json().catch(() => null) as { message?: unknown } | null;
         return setStatus({ type: "error", message: locale === "zh" && typeof body?.message === "string" ? body.message : t.failed(response.status) });
       }
-      form.reset();
+      // 仅当当前邮箱与勾选仍等于已发送快照时才 reset；若用户在飞行期间已输入新邮箱，保留新输入
+      if (shouldResetSubscribeForm(sentSnapshot, readSubscribeSnapshot(new FormData(form)))) {
+        form.reset();
+      }
       setStatus({ type: "done", message: t.done });
     } catch {
       setStatus({ type: "error", message: t.network });

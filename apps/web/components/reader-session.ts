@@ -134,7 +134,39 @@ async function startSignIn(apiUrl: string, provider: LoginProvider, hash?: strin
   location.assign(result.url);
 }
 
+export function getReaderSessionSnapshot(): State {
+  return state;
+}
+
+export function setReaderSessionForTest(next: State, apiUrl: string | null = null) {
+  loaded = apiUrl;
+  set(next);
+}
+
+// 必须确认退出成功（或复核会话确认服务端已无登录态）才切换为 guest；
+// 遇到 5xx / 网络异常时保留当前登录状态并抛出错误，让菜单层给用户明确反馈和重试机会。
 export async function signOut(apiUrl: string) {
-  await fetch(`${apiUrl}/auth/sign-out`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}" });
-  set({ status: "guest" });
+  const response = await fetch(`${apiUrl}/auth/sign-out`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  if (response.ok) {
+    set({ status: "guest" });
+    return;
+  }
+  try {
+    const check = await fetch(`${apiUrl}/auth/get-session`, { credentials: "include" });
+    if (check.ok) {
+      const session = (await check.json().catch(() => null)) as { user?: unknown } | null;
+      if (!session?.user) {
+        set({ status: "guest" });
+        return;
+      }
+    }
+  } catch {
+    // 复核失败仍视为退出未确认，保留当前登录态
+  }
+  throw new Error(`退出登录失败（HTTP ${response.status}）`);
 }

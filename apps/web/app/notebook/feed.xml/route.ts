@@ -6,7 +6,7 @@ import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
 import { getSiteSettings } from "@/lib/blog-data";
 import { cdata, escapeXml as escape } from "@/lib/feed";
-import { notebookEntryTitle, notebookImagesFeedHtml, resolveFeedHttpUrl } from "@/lib/notebook";
+import { getNotebookErrorCode, notebookEntryTitle, notebookImagesFeedHtml, resolveFeedHttpUrl } from "@/lib/notebook";
 import { loadNotebookIndex } from "@/lib/notebook-data";
 
 const FEED_LIMIT = 20;
@@ -50,6 +50,12 @@ export async function GET() {
     entries = index.entries.slice(0, FEED_LIMIT);
   } catch (error) {
     unstable_rethrow(error);
+    if (getNotebookErrorCode(error) === "source_unconfigured") {
+      return new Response("Notebook is not configured", {
+        status: 404,
+        headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+      });
+    }
     return new Response("Notebook feed unavailable", {
       status: 503,
       headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },

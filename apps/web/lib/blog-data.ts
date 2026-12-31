@@ -19,10 +19,10 @@ import { comparePagesOrder, noteHref, notePathSegments, postHref } from "./conte
 
 // 站名读后台“SEO → 网站标题”（2026-11-04 站长定，取代 10-31 的“个人资料名字 + ’s Yozora”），页头、浏览器标题、RSS 一起变；
 // 站长名字（首屏问候、页脚落款）仍读后台“个人资料”的昵称；描述读 SEO 的网站描述。
-// siteOwnerName、siteName、siteDescription 只是读取失败或没填时的兜底。
-export const siteOwnerName = "Sin";
-export const siteName = "Sin’s Yozora";
-export const siteDescription = "夜深里也有月亮和星星陪我作伴";
+// siteOwnerName、siteName、siteDescription 只是读取失败或没填时的中性通用兜底。
+export const siteOwnerName = "Yozora";
+export const siteName = "Yozora";
+export const siteDescription = "夜空下的个人博客与记录空间";
 
 // "use cache" 函数抛出的错误会丢掉 SDK 附带的 HTTP status，
 // 所以 404/403 要在缓存函数内部转成普通返回值，组件据此调用 notFound()。

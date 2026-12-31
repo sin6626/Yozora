@@ -957,6 +957,7 @@ const yuujinchouAuth = loadTs("../apps/web/lib/yuujinchou-auth.ts", {
     "@/lib/content-urls": contentUrls,
     "@/lib/i18n/config": i18nConfig,
     "@/lib/i18n/data": { getSiteLocales: async () => ["zh", "en"] },
+    "@/lib/notebook-data": { isNotebookConfigured: async () => false },
     "@/lib/yuujinchou-data": {
       getPublicYuujinchouRoster: async () => {
         if (rosterMode === "throw") throw new Error("network boom");
