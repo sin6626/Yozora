@@ -142,7 +142,7 @@ try {
   // 2. Field-level merge (Core > Env > Default "main") + explicit safe fetch options + concurrent dedupe & 60s TTL cache
   resetNotebookEnv();
   process.env.MIX_SPACE_INTERNAL_API_URL = "http://mx-server:2333/api/v2/";
-  process.env.YOZORA_INTERNAL_KEY = "super-internal-key-hex-64";
+  process.env.YOZORA_INTERNAL_KEY = "super-internal-key-hex-64-padding-000001";
   process.env.KUONSHIN_GITHUB_REPO = "envOwner/envRepo";
   process.env.KUONSHIN_GITHUB_REF = "env-branch";
   process.env.KUONSHIN_GITHUB_TOKEN = "ghp_env_fallback_token";
@@ -183,7 +183,7 @@ try {
   assert.equal(coreFetchCalls.length, 1, "subsequent call within 60s TTL must hit coreConfigCache");
   // Verify exact URL (trailing slash stripped), header, cache: no-store, redirect: error, timeout signal
   assert.equal(coreFetchCalls[0].url, "http://mx-server:2333/api/v2/internal/notebook-config");
-  assert.equal(coreFetchCalls[0].init.headers["x-yozora-internal-key"], "super-internal-key-hex-64");
+  assert.equal(coreFetchCalls[0].init.headers["x-yozora-internal-key"], "super-internal-key-hex-64-padding-000001");
   assert.equal(coreFetchCalls[0].init.cache, "no-store");
   assert.equal(coreFetchCalls[0].init.redirect, "error");
   assert.ok(coreFetchCalls[0].init.signal instanceof AbortSignal);
@@ -213,7 +213,7 @@ try {
 
   // 3. SSRF / internal key leak guard: never send key to public MIX_SPACE_API_URL or invalid MIX_SPACE_INTERNAL_API_URL; allow loopback
   resetNotebookEnv();
-  process.env.YOZORA_INTERNAL_KEY = "must-never-leak-to-public";
+  process.env.YOZORA_INTERNAL_KEY = "must-never-leak-to-public-padding-000001";
   process.env.KUONSHIN_GITHUB_REPO = "envOwner/envRepo";
   process.env.KUONSHIN_GITHUB_TOKEN = "ghp_env_token";
   let guardFetches = [];
@@ -274,7 +274,7 @@ try {
   // 4. RSC entrypoints MUST await connection() BEFORE any Core or GitHub fetch
   resetNotebookEnv();
   process.env.MIX_SPACE_INTERNAL_API_URL = "http://127.0.0.1:2533/api/v2";
-  process.env.YOZORA_INTERNAL_KEY = "key-for-connection-order";
+  process.env.YOZORA_INTERNAL_KEY = "key-for-connection-order-padding-0000001";
   const connDoc = JSON.stringify({
     version: 1,
     generatedAt: "2026-12-05T10:00:00+08:00",
@@ -346,7 +346,7 @@ try {
   resetNotebookEnv();
   warnLogs.length = 0;
   process.env.MIX_SPACE_INTERNAL_API_URL = "http://127.0.0.1:2533/api/v2";
-  process.env.YOZORA_INTERNAL_KEY = "secret-internal-key-never-log";
+  process.env.YOZORA_INTERNAL_KEY = "secret-internal-key-never-log-pad-000001";
   process.env.KUONSHIN_GITHUB_REPO = "staleEnv/repo";
   process.env.KUONSHIN_GITHUB_TOKEN = "ghp_stale_env_pat_never_revert";
   process.env.NOTEBOOK_WEBHOOK_SECRET = "stale-env-secret-never-log";
@@ -420,7 +420,7 @@ try {
   assert.ok(allWarnText.includes("reason=invalid_payload"));
   assert.ok(allWarnText.includes("reason=timeout"));
   for (const leaked of [
-    "secret-internal-key-never-log",
+    "secret-internal-key-never-log-pad-000001",
     "ghp_stale_env_pat_never_revert",
     "github_pat_core_v1_secret",
     "core-v1-wh-secret-never-log",
@@ -440,7 +440,7 @@ try {
   // Cold start with Core 503 and empty env -> source_unconfigured (no crash)
   resetNotebookEnv();
   process.env.MIX_SPACE_INTERNAL_API_URL = "http://127.0.0.1:2533/api/v2";
-  process.env.YOZORA_INTERNAL_KEY = "cold-start-key";
+  process.env.YOZORA_INTERNAL_KEY = "cold-start-key-padding-00000000000000001";
   globalThis.fetch = async () => new Response("down", { status: 503 });
   const coldFailData = makeDataMod({});
   await assert.rejects(
@@ -452,7 +452,7 @@ try {
   // 7. Cross-chunk end-to-end hot switch: Proxy + RSC + Media Proxy + GitHub Webhook + Mix Space Webhook
   resetNotebookEnv();
   process.env.MIX_SPACE_INTERNAL_API_URL = "http://127.0.0.1:2533/api/v2";
-  process.env.YOZORA_INTERNAL_KEY = "cross-chunk-internal-key";
+  process.env.YOZORA_INTERNAL_KEY = "cross-chunk-internal-key-padding-0000001";
   process.env.MIX_SPACE_WEBHOOK_SECRET = "mix-space-webhook-secret-xyz";
   process.env.NOTEBOOK_MEDIA_CACHE_DIR = mediaCacheDir;
   process.env.NOTEBOOK_MEDIA_CACHE_MAX_BYTES = String(16 * 1024 * 1024);
@@ -535,7 +535,7 @@ try {
   globalThis.fetch = async (url, init) => {
     const href = String(url);
     if (href === "http://127.0.0.1:2533/api/v2/internal/notebook-config") {
-      assert.equal(init.headers["x-yozora-internal-key"], "cross-chunk-internal-key");
+      assert.equal(init.headers["x-yozora-internal-key"], "cross-chunk-internal-key-padding-0000001");
       return new Response(JSON.stringify(activeCoreCfg), { status: 200 });
     }
     githubAuthSeen.push({ url: href, auth: init.headers.Authorization });

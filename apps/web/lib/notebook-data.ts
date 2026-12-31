@@ -79,6 +79,8 @@ const REQUEST_FAILURE_TTL_MS = 30_000;
 const CORE_CONFIG_TIMEOUT_MS = 2500;
 const CORE_CONFIG_CACHE_TTL_MS = 60_000;
 const CORE_CONFIG_ERROR_COOLDOWN_MS = 5000;
+// 与 Core YozoraInternalGuard.MIN_INTERNAL_KEY_LENGTH 保持一致：不足 32 字符不发必败 403 请求
+const MIN_INTERNAL_KEY_LENGTH = 32;
 const VALID_ERROR_CODES: ReadonlySet<NotebookErrorCode> = new Set([
   "source_unconfigured",
   "source_invalid_config",
@@ -282,9 +284,14 @@ async function syncNotebookSharedEpoch(store: NotebookGlobalStore): Promise<void
   }
 }
 
+function getCoreInternalKey(): string | null {
+  const key = process.env.YOZORA_INTERNAL_KEY?.trim();
+  return key && key.length >= MIN_INTERNAL_KEY_LENGTH ? key : null;
+}
+
 async function fetchCoreNotebookConfig(): Promise<CoreNotebookConfigRaw | null> {
   const internalBase = getCoreInternalConfigBaseUrl();
-  const internalKey = process.env.YOZORA_INTERNAL_KEY?.trim();
+  const internalKey = getCoreInternalKey();
   if (!internalBase || !internalKey) return null;
 
   const store = getStore();
@@ -579,25 +586,46 @@ function hasFallbackNotebookConfig(): boolean {
 // 专用于预渲染外壳 / generateMetadata / 导航 / 搜索 / sitemap 的脱敏布尔探测：
 // - 绑定 cacheLife({ stale: 300, revalidate: 3600, expire: 3600 }) 与 cacheTag("notebook")，满足 Next.js 16 PPR 静态外壳要求；
 // - 严禁返回或序列化 /internal/notebook-config 中的明文 token / webhookSecret，仅返回脱敏布尔值；
-// - 上游超时 / 5xx 直接抛错，绝不吞错把临时故障缓存 1 小时成「未配置」。
+// - 短密钥（< 32）前置跳过，401/403/404 与 next build 阶段不可达优雅降级到环境变量判断（不炸构建）；
+// - 运行期瞬时 5xx/超时照常抛错，绝不把临时故障缓存 1 小时成「未配置」。
 export async function cachedCoreNotebookConfigured(): Promise<boolean> {
   "use cache";
   cacheLife({ stale: 300, revalidate: 3600, expire: 3600 });
   cacheTag("notebook");
   const internalBase = getCoreInternalConfigBaseUrl();
-  const internalKey = process.env.YOZORA_INTERNAL_KEY?.trim();
-  if (!internalBase || !internalKey) return false;
-  const response = await fetch(`${internalBase}/internal/notebook-config`, {
-    headers: { "x-yozora-internal-key": internalKey },
-    cache: "no-store",
-    redirect: "error",
-    signal: AbortSignal.timeout(CORE_CONFIG_TIMEOUT_MS),
-  });
+  const internalKey = getCoreInternalKey();
+  if (!internalBase || !internalKey) return hasEnvNotebookRemoteConfig();
+  const isBuildPhase = process.env.NEXT_PHASE === "phase-production-build";
+  let response: Response;
+  try {
+    response = await fetch(`${internalBase}/internal/notebook-config`, {
+      headers: { "x-yozora-internal-key": internalKey },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(CORE_CONFIG_TIMEOUT_MS),
+    });
+  } catch (error) {
+    unstable_rethrow(error);
+    if (isBuildPhase) return hasEnvNotebookRemoteConfig();
+    throw error;
+  }
+  if (response.status === 401 || response.status === 403 || response.status === 404) {
+    return hasEnvNotebookRemoteConfig();
+  }
   if (!response.ok) {
+    if (isBuildPhase) return hasEnvNotebookRemoteConfig();
     throw new Error(`status_${response.status}`);
   }
-  const parsed = parseCoreNotebookConfig(await response.json());
+  let parsed: CoreNotebookConfigRaw | null;
+  try {
+    parsed = parseCoreNotebookConfig(await response.json());
+  } catch (error) {
+    unstable_rethrow(error);
+    if (isBuildPhase) return hasEnvNotebookRemoteConfig();
+    throw error;
+  }
   if (!parsed) {
+    if (isBuildPhase) return hasEnvNotebookRemoteConfig();
     throw new Error("invalid_payload");
   }
   const repo = parsed.repo || process.env.KUONSHIN_GITHUB_REPO?.trim() || "";
@@ -612,7 +640,7 @@ export async function isNotebookConfigured(): Promise<boolean> {
   if (hasEnvNotebookRemoteConfig()) return true;
 
   const internalBase = getCoreInternalConfigBaseUrl();
-  const internalKey = process.env.YOZORA_INTERNAL_KEY?.trim();
+  const internalKey = getCoreInternalKey();
   if (!internalBase || !internalKey) return false;
 
   try {

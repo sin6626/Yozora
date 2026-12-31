@@ -558,12 +558,12 @@ class FakeFormData {
       process: {
         env: {
           MIX_SPACE_API_URL: 'http://127.0.0.1:2333/api/v2',
-          YOZORA_INTERNAL_KEY: 'internal-key-secret',
+          YOZORA_INTERNAL_KEY: 'internal-key-secret-padding-000000000001',
         },
       },
       fetch: async (url, init) => {
         assert.equal(String(url), 'http://127.0.0.1:2333/api/v2/internal/notebook-config')
-        assert.equal(init?.headers?.['x-yozora-internal-key'], 'internal-key-secret')
+        assert.equal(init?.headers?.['x-yozora-internal-key'], 'internal-key-secret-padding-000000000001')
         if (coreMode === 'prerender') throw prerenderSentinel
         if (coreMode === '503') return new Response('down', { status: 503 })
         if (coreMode === 'empty') {

@@ -514,3 +514,12 @@ html.dark .n-modal .n-card {
 .n-split__resize-trigger-wrapper {
   width: 0px !important;
 }
+
+/* 独立页列表 SortableJS 拖拽选中高亮（SortableJS 仅支持单个无空格类名 token） */
+.page-sort-chosen {
+  @apply !bg-neutral-100;
+}
+
+html.dark .page-sort-chosen {
+  @apply !bg-neutral-800;
+}

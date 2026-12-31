@@ -300,7 +300,7 @@ export const ManagePageListView = defineComponent({
             animation: 150,
             handle: '.drag-handle',
             ghostClass: 'opacity-50',
-            chosenClass: '!bg-neutral-100 dark:!bg-neutral-800',
+            chosenClass: 'page-sort-chosen',
             onEnd(evt) {
               if (
                 typeof evt.oldIndex === 'undefined' ||

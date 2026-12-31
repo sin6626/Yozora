@@ -45,6 +45,7 @@ import { useStoreRef } from '~/hooks/use-store-ref'
 import { CategoryStore } from '~/stores/category'
 import { UIStore } from '~/stores/ui'
 import { parseDate } from '~/utils'
+import { buildExternalUrl, buildPostPublicPath } from '~/utils/url-slug'
 
 import { HeaderActionButton } from '../../components/button/header-action-button'
 import { useLayout } from '../../layouts/content'
@@ -118,20 +119,25 @@ const PostItem = defineComponent({
         </div>
 
         <div class="flex shrink-0 items-center">
-          <a
-            href={`${WEB_URL}/posts/${row.value.category?.slug}/${row.value.slug}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="在新窗口打开文章"
-          >
-            <NButton quaternary size="tiny" class="!px-1.5">
-              {{
-                icon: () => (
-                  <ExternalLink class="h-3.5 w-3.5 text-neutral-500" />
-                ),
-              }}
-            </NButton>
-          </a>
+          {row.value.category?.slug && (
+            <a
+              href={buildExternalUrl(
+                WEB_URL,
+                buildPostPublicPath(row.value.category.slug, row.value.slug),
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="在新窗口打开文章"
+            >
+              <NButton quaternary size="tiny" class="!px-1.5">
+                {{
+                  icon: () => (
+                    <ExternalLink class="h-3.5 w-3.5 text-neutral-500" />
+                  ),
+                }}
+              </NButton>
+            </a>
+          )}
 
           <RouterLink
             to={`/posts/edit?id=${row.value.id}`}
@@ -363,7 +369,14 @@ export const ManagePostListView = defineComponent({
                       id={row.id}
                       title={row.title}
                       inPageTo={`/posts/edit?id=${row.id}`}
-                      externalLinkTo={`/posts/${row.category.slug}/${row.slug}`}
+                      externalLinkTo={
+                        row.category?.slug
+                          ? buildExternalUrl(
+                              WEB_URL,
+                              buildPostPublicPath(row.category.slug, row.slug),
+                            )
+                          : undefined
+                      }
                     />
                   </div>
                 </div>
