@@ -83,6 +83,12 @@
   mask-image: var(--yuu-fade);
 }
 
+/* Lumire 含飘带与环绕星环，展开水平视野避免左右裁切 */
+.yuujinchou-figure[data-engine="lumire"] {
+  width: min(100cqw, 118cqh);
+  aspect-ratio: auto;
+}
+
 .yuujinchou-figure img {
   display: block;
   width: 100%;
@@ -1109,6 +1115,41 @@
   transition: opacity 0s 320ms;
 }
 
+/* 角色切换顺序清场：离开 → 卸载零层 → 新角色单层就绪（绝不出现旧/新双人或 poster/canvas 交叠） */
+.yuujinchou-observatory .yuujinchou-figure[data-stage-phase="leaving"] {
+  opacity: 0;
+  transition: opacity 85ms ease-out;
+  animation: none;
+  pointer-events: none;
+}
+
+.yuujinchou-observatory .yuujinchou-figure[data-stage-phase="loading"] {
+  opacity: 0;
+  transition: none;
+  animation: none;
+  pointer-events: none;
+}
+
+.yuujinchou-observatory .yuujinchou-figure[data-stage-phase="ready"],
+.yuujinchou-observatory .yuujinchou-figure[data-stage-phase="fallback"] {
+  opacity: 1;
+  transition: opacity 160ms var(--ease-out);
+  animation: none;
+}
+
+.yuujinchou-observatory .yuujinchou-figure[data-stage-phase="loading"] > img,
+.yuujinchou-observatory .yuujinchou-figure[data-stage-phase="ready"] > img {
+  display: none;
+  opacity: 0;
+  transition: none;
+}
+
+.yuujinchou-observatory .yuujinchou-figure[data-stage-phase="fallback"] > img {
+  display: block;
+  opacity: 1;
+  transition: none;
+}
+
 /* 舞台左上角的一行小字：星光正在落位 / 当前以静帧立绘呈像 */
 .yuujinchou-stage-badge {
   position: absolute;
@@ -1290,7 +1331,7 @@
   transition: opacity 200ms var(--ease-out);
 }
 
-.yuujinchou-observatory[data-pending] :is(.yuujinchou-figure, .yuujinchou-dossier) {
+.yuujinchou-observatory[data-pending] .yuujinchou-dossier {
   opacity: 0.45;
 }
 
@@ -1505,6 +1546,7 @@
 
   /* 环上的拨盘收起，换成舞台下面一排互斥的按钮；眼镜、镜头也挪进这一排 */
   .yuujinchou-dial,
+  .yuujinchou-dial-cursor,
   .yuujinchou-stage-tools {
     display: none;
   }
@@ -1660,6 +1702,7 @@
   }
 
   .yuujinchou-observatory :is(.yuujinchou-figure, .yuujinchou-dossier),
+  .yuujinchou-observatory .yuujinchou-figure[data-stage-phase],
   .yuujinchou-dial button,
   .yuujinchou-dial button::before,
   .yuujinchou-dial-cursor,

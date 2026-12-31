@@ -197,6 +197,20 @@ const yuujinchouAuth = loadTs("../apps/web/lib/yuujinchou-auth.ts", {
   httpRig.characters[0].stage.rigUrl = "http://evil.example/rig.json";
   assert.throws(() => yuujinchou.parseYuujinchouIndex(httpRig), /https/i);
 
+  // stage.engine 支持可选 "kuon-shin" | "lumire"，缺省向后兼容，非法值严格拦截
+  const withLumireEngine = makeSampleIndex();
+  withLumireEngine.characters[0].stage.engine = "lumire";
+  const parsedLumire = yuujinchou.parseYuujinchouIndex(withLumireEngine);
+  assert.equal(parsedLumire.characters[0].stage.engine, "lumire");
+  const lumireView = yuujinchou.toCharacterView(parsedLumire.characters[0], "zh", { useLocalLive2d: false });
+  assert.equal(lumireView.stage.kind, "live2d");
+  assert.equal(lumireView.stage.engine, "lumire");
+  assert.equal(parsed.characters[0].stage.engine, undefined);
+
+  const badEngine = makeSampleIndex();
+  badEngine.characters[0].stage.engine = "unknown-engine";
+  assert.throws(() => yuujinchou.parseYuujinchouIndex(badEngine), /engine/i);
+
   // DTO 转换彻底剥离 passwordHash，并正确处理 local-live2d 重写与 locale
   const localViewZh = yuujinchou.toCharacterView(parsed.characters[0], "zh", { useLocalLive2d: true });
   assert.equal(localViewZh.stage.kind, "live2d");

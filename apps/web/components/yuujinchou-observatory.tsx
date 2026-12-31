@@ -12,6 +12,13 @@ import { zh as source } from "../lib/i18n/messages";
 import { rich } from "../lib/i18n/rich";
 import { useIsland } from "../lib/island-store";
 import type { YuujinchouCharacterView, YuujinchouFallbackField, YuujinchouRosterEntry } from "../lib/yuujinchou";
+import {
+  createSwitchTokenLock,
+  resolveLive2dEngine,
+  resolveObservatoryVisualPhase,
+  stageSupportsGlasses,
+  type ObservatorySwitchPhase,
+} from "../lib/yuujinchou-switch";
 import ImageLightbox from "./image-lightbox";
 import Link, { useLocale, useLocales, useT } from "./locale-provider";
 import { keepPage } from "./page-transition";
@@ -34,8 +41,13 @@ type CameraPreset = NonNullable<YuujinchouLive2DStageProps["cameraPreset"]>;
 type Controls = { slug: string; expression?: ExpressionId; glasses: boolean; camera: CameraPreset };
 
 const DAY = 86_400_000;
+const UTC8_DATE_PREFIX_RE = /^(\d{4})-(\d{2})-(\d{2})T.+\+08:00$/;
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Asia/Shanghai" });
-const dotted = (value: string) => dateFormat.format(new Date(value)).replaceAll("/", ".");
+const dotted = (value: string) => {
+  const m = UTC8_DATE_PREFIX_RE.exec(value);
+  if (m) return `${m[1]}.${m[2]}.${m[3]}`;
+  return dateFormat.format(new Date(value)).replaceAll("/", ".");
+};
 
 const defaultsFor = (view: YuujinchouCharacterView): Controls =>
   view.stage.kind === "live2d"
@@ -118,6 +130,7 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
   const [target, setTarget] = useState(initial.view.slug);
   const [pending, setPending] = useState(false);
   const [arrived, setArrived] = useState(false);
+  const [switchPhase, setSwitchPhase] = useState<ObservatorySwitchPhase>("initial");
   const [tab, setTab] = useState<Tab>("profile");
   // 刚换到的那个标签从哪边进来：往右的标签从右边轻轻滑进，往左的从左边。第一次打开、换人重挂档案时没有，不播；播完就清掉
   const [enter, setEnter] = useState<{ tab: Tab; dir: "next" | "prev"; slug: string } | null>(null);
@@ -141,12 +154,55 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
   const loadState = load.slug === view.slug ? load.state : "idle";
 
   // 回调里要读最新的值（popstate、连点换人）
-  const live = useRef({ entries, shown, target });
+  const live = useRef({ entries, shown, target, switchPhase });
   useEffect(() => {
-    live.current = { entries, shown, target };
+    live.current = { entries, shown, target, switchPhase };
   });
-  const seq = useRef(0);
+  const switchLock = useRef(createSwitchTokenLock());
+  const leaveTimer = useRef<number | null>(null);
+  const leaveFrame = useRef<number | null>(null);
+  const leaveResolve = useRef<(() => void) | null>(null);
   const titleSuffix = useRef<string | null>(null);
+
+  const cancelPendingLeave = useCallback(() => {
+    if (leaveTimer.current !== null) {
+      window.clearTimeout(leaveTimer.current);
+      leaveTimer.current = null;
+    }
+    if (leaveFrame.current !== null) {
+      window.cancelAnimationFrame(leaveFrame.current);
+      leaveFrame.current = null;
+    }
+    if (leaveResolve.current) {
+      const done = leaveResolve.current;
+      leaveResolve.current = null;
+      done();
+    }
+  }, []);
+
+  const waitLeave = useCallback((ms: number) => {
+    cancelPendingLeave();
+    if (ms <= 0) {
+      return new Promise<void>((resolve) => {
+        leaveResolve.current = resolve;
+        leaveFrame.current = window.requestAnimationFrame(() => {
+          leaveFrame.current = null;
+          leaveResolve.current = null;
+          resolve();
+        });
+      });
+    }
+    return new Promise<void>((resolve) => {
+      leaveResolve.current = resolve;
+      leaveTimer.current = window.setTimeout(() => {
+        leaveTimer.current = null;
+        leaveResolve.current = null;
+        resolve();
+      }, ms);
+    });
+  }, [cancelPendingLeave]);
+
+  useEffect(() => () => cancelPendingLeave(), [cancelPendingLeave]);
 
   // 宽屏的标签内容在定高面板里滚：只有下面还有没看到的内容时，下沿才渐隐（data-overflow-bottom）。
   // 发完评论刷新回来，新的那条在表单下面看不到时，把它滚进面板里（reveal 记着刷新前已有的评论）
@@ -211,29 +267,50 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
   }, [locales, roster, tAll]);
 
   const show = useCallback(async (slug: string, pushHref: boolean) => {
-    const ticket = ++seq.current;
+    const ticket = switchLock.current.next();
+    cancelPendingLeave();
     const before = live.current.shown;
+    const cached = Boolean(live.current.entries[slug]);
     setTarget(slug);
     if (pushHref) {
       window.history.pushState(window.history.state, "", hrefOf(slug));
       keepPage();
     }
     document.title = titleFor(realHref(), slug);
-    if (live.current.entries[slug]) {
+
+    // 未缓存时与旧角色离场并行拉取新角色档案，缩短切换空白时间
+    const fetchPromise = cached
+      ? null
+      : loadPublicYuujinchouCharacterAction(slug, locale).catch(() => null);
+    if (!cached) {
+      setPending(true);
+    }
+
+    // 严格顺序清场：先让旧角色淡出到透明，再彻底卸载旧舞台与引擎，最后挂载新角色（任意时刻至多 1 位可见）
+    if (live.current.switchPhase !== "clearing") {
+      const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      setSwitchPhase("leaving");
+      await waitLeave(reduced ? 0 : 90);
+      if (!switchLock.current.isCurrent(ticket)) return;
+    }
+
+    setSwitchPhase("clearing");
+    // 等待一帧确保 React 提交清场（卸载旧引擎并释放 WebGL2 资源），绝不同屏叠出两位角色
+    await waitLeave(0);
+    if (!switchLock.current.isCurrent(ticket)) return;
+
+    if (cached) {
       setPending(false);
+      setLoad({ slug, state: "idle" });
       setArrived(true);
       setShown(slug);
+      setSwitchPhase("switched");
       return;
     }
-    setPending(true);
-    let result: Awaited<ReturnType<typeof loadPublicYuujinchouCharacterAction>> | null = null;
-    try {
-      result = await loadPublicYuujinchouCharacterAction(slug, locale);
-    } catch {
-      result = null;
-    }
+
+    const result = await fetchPromise;
     // 连点了好几位：只认最后一次，早先的结果丢掉
-    if (ticket !== seq.current) return;
+    if (!switchLock.current.isCurrent(ticket)) return;
     if (result && !result.ok) {
       // 这位已经不公开或不在了：整页重新打开这个地址，由服务端决定是 404 还是封印页
       window.location.reload();
@@ -247,15 +324,19 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
         keepPage();
         document.title = titleFor(realHref(), before);
       }
+      setLoad({ slug: before, state: "idle" });
+      setSwitchPhase("switched");
       push({ icon: "info", title: t.switchFailed, duration: 3200 });
       return;
     }
     const loaded = result;
     setEntries((current) => ({ ...current, [slug]: { view: loaded.view, commentsCount: loaded.commentsCount, comments: loaded.commentsNode } }));
     setPending(false);
+    setLoad({ slug, state: "idle" });
     setArrived(true);
     setShown(slug);
-  }, [hrefOf, locale, push, t.switchFailed, titleFor]);
+    setSwitchPhase("switched");
+  }, [cancelPendingLeave, hrefOf, locale, push, t.switchFailed, titleFor, waitLeave]);
 
   // 挂上时：记下站名后缀、让整页过渡认得当前地址；地址和画面对不上（router.refresh 把地址写回切人前，或从别的页面后退回来）时以地址为准
   useEffect(() => {
@@ -367,6 +448,9 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
   const origin = { owner: t.createdByOwner, friend: t.createdByFriend, "co-created": t.createdByCo }[view.origin];
   const memories = [...view.memories].sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
   const stage = view.stage;
+  const live2dEngine = resolveLive2dEngine(stage);
+  const supportsGlasses = stageSupportsGlasses(stage);
+  const visualPhase = resolveObservatoryVisualPhase(switchPhase, stage.kind, loadState);
   // 五档内置表情走界面词典（外文页面有 Core 的译文）；自定义的、或外文页面还没有译文时显示中文原文并标 zh-CN
   const expressions = (stage.kind === "live2d" ? stage.expressions : []).map((item) => {
     const key = item.id as keyof typeof t.expressions;
@@ -383,9 +467,11 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
   const showControls = stage.kind === "live2d" && loadState !== "fallback";
   const tools = (
     <>
-      <button type="button" className="yuujinchou-tool" aria-pressed={controls.glasses} onClick={toggleGlasses} title={controls.glasses ? t.glassesOff : t.glassesOn} aria-label={controls.glasses ? t.glassesOff : t.glassesOn}>
-        <Glasses size={16} aria-hidden="true" />
-      </button>
+      {supportsGlasses ? (
+        <button type="button" className="yuujinchou-tool" aria-pressed={controls.glasses} onClick={toggleGlasses} title={controls.glasses ? t.glassesOff : t.glassesOn} aria-label={controls.glasses ? t.glassesOff : t.glassesOn}>
+          <Glasses size={16} aria-hidden="true" />
+        </button>
+      ) : null}
       <button type="button" className="yuujinchou-tool" aria-pressed={controls.camera === "full"} onClick={toggleCamera} title={controls.camera === "bust" ? t.cameraFull : t.cameraBust} aria-label={controls.camera === "bust" ? t.cameraFull : t.cameraBust}>
         <ScanFace size={16} aria-hidden="true" />
       </button>
@@ -399,13 +485,20 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
     <div className="yuujinchou yuujinchou-observatory" data-pending={pending ? "" : undefined} data-controls={showControls ? "" : undefined}>
       <section className="yuujinchou-stage" aria-label={t.stageLabel(view.name)} aria-busy={pending}>
         <ObservatoryRing turn={Math.max(0, at)} nudge={nudge} />
-        <div className="yuujinchou-figure" key={view.slug} data-arrived={arrived ? "" : undefined}>
-          {stage.kind === "live2d" ? (
+        <div
+          className="yuujinchou-figure"
+          key={switchPhase === "clearing" ? "__clearing__" : view.slug}
+          data-engine={live2dEngine ?? undefined}
+          data-stage-phase={visualPhase}
+          data-arrived={arrived && visualPhase === "initial" ? "" : undefined}
+        >
+          {switchPhase === "clearing" ? null : stage.kind === "live2d" ? (
             <>
-              {/* eslint-disable-next-line @next/next/no-img-element -- 友人帐媒体代理的静态立绘：服务端先画出来，Live2D 就绪后在上面淡入 */}
+              {/* eslint-disable-next-line @next/next/no-img-element -- 友人帐媒体代理的静态立绘：首屏先画出来，降级时回退展示 */}
               <img src={stage.poster.url} alt={stage.poster.alt ?? view.name} width={stage.poster.width} height={stage.poster.height} draggable={false} />
               <div className="yuujinchou-live2d">
                 <YuujinchouLive2DStage
+                  engine={live2dEngine ?? "kuon-shin"}
                   rigUrl={stage.rigUrl}
                   assetBaseUrl={stage.assetBaseUrl}
                   posterUrl={stage.poster.url}
@@ -413,7 +506,7 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
                   showPoster={false}
                   ariaLabel={t.stageLabel(view.name)}
                   expression={controls.expression}
-                  glasses={controls.glasses}
+                  glasses={supportsGlasses ? controls.glasses : false}
                   cameraPreset={controls.camera}
                   onLoadStateChange={(state) => setLoad({ slug: view.slug, state })}
                 />
@@ -423,8 +516,8 @@ export default function YuujinchouObservatory({ initial, roster, now }: { initia
             <YuujinchouPortraitStage imageUrl={stage.image.url} alt={stage.image.alt ?? view.name} focalPoint={stage.focalPoint} motion={stage.motion} />
           )}
         </div>
-        {stage.kind === "live2d" && (loadState === "loading" || loadState === "fallback") ? (
-          <p className="yuujinchou-stage-badge" data-state={loadState} role="status">{loadState === "loading" ? t.live2dLoading : t.live2dFallback}</p>
+        {stage.kind === "live2d" && (visualPhase === "loading" || loadState === "loading" || loadState === "fallback") ? (
+          <p className="yuujinchou-stage-badge" data-state={loadState === "fallback" ? "fallback" : "loading"} role="status">{loadState === "fallback" ? t.live2dFallback : t.live2dLoading}</p>
         ) : null}
         {showControls ? (
           <>
