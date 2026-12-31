@@ -76,11 +76,18 @@ export async function getNavigationData(lang: ContentLang = "zh") {
   return {
     categories: data.categories.map(({ name, slug }) => ({ name: names?.categories[slug] ?? name, slug })),
     // 与 Core 保持一致的降序排序（order 降序、modified 降序、id 稳定破平）
-    pageMeta: [...data.pageMeta].sort(comparePagesOrder).map(({ id, title, slug }) => ({
-      title: names?.titles[id] ?? title,
-      subtitle: (names?.subtitles[id] ?? subtitles.get(id))?.trim() || null,
-      slug,
-    })),
+    pageMeta: [...data.pageMeta].sort(comparePagesOrder).map(({ id, title, slug }) => {
+      const translatedTitle = names?.titles[id];
+      const translatedSubtitle = names?.subtitles[id];
+      const subtitle = (translatedSubtitle ?? subtitles.get(id))?.trim() || null;
+      return {
+        title: translatedTitle ?? title,
+        titleLang: lang !== "zh" && !translatedTitle ? ("zh-CN" as const) : undefined,
+        subtitle,
+        subtitleLang: lang !== "zh" && subtitle && !translatedSubtitle ? ("zh-CN" as const) : undefined,
+        slug,
+      };
+    }),
   };
 }
 
@@ -237,26 +244,72 @@ async function getPostIndex(lang: ContentLang) {
   return Promise.all([first, ...rest].flatMap(({ data }) => data).map((post) => postEntry(post, lang)));
 }
 
-// Core 的搜索支持 size（最多 50），SDK 的类型里没写；按相关度排好的前 50 条。
-const searchIds = async (type: "post" | "note", keyword: string) =>
-  (await getLiveApiClient()).search.proxy(type).get<{ data: { id: string }[] }>({ params: { keyword, size: 50 } }).then(({ data }) => data.map(({ id }) => id));
-
 function pick<T extends { id: string }>(index: T[], ids: string[]) {
   const byId = new Map(index.map((entry) => [entry.id, entry]));
   return ids.flatMap((id) => byId.get(id) ?? []);
 }
 
+function normalizePagination(
+  pagination: { total?: number; size?: number; currentPage?: number; totalPage?: number; hasPrevPage?: boolean; hasNextPage?: boolean } | undefined,
+  page: number,
+  fallbackCount: number,
+) {
+  const size = pagination?.size ?? 10;
+  const total = pagination?.total ?? fallbackCount;
+  const currentPage = pagination?.currentPage ?? page;
+  const totalPage = Math.max(1, pagination?.totalPage ?? Math.ceil(total / size));
+  return {
+    total,
+    size,
+    currentPage,
+    totalPage,
+    hasPrevPage: pagination?.hasPrevPage ?? currentPage > 1,
+    hasNextPage: pagination?.hasNextPage ?? currentPage < totalPage,
+  };
+}
+
 // 文章的筛选：标签或搜索（分类走 getPosts，同一时间只生效一个）。标签名按中文原名原样传给 Core（有的带空格），
 // 没有文章时 Core 返回 404，当作没有结果；外文页面显示译文条目。
+// 搜索直接按 Core 真实分页请求，避免 50 条截断并保留权威 total / totalPage。
 export type PostMatch = { tag: string } | { keyword: string };
 export async function getMatchedPosts(match: PostMatch, page: number, lang: ContentLang = "zh") {
-  const [ids, index] = await Promise.all([
-    "tag" in match
-      ? orNotFound((await getLiveApiClient()).category.getTagByName(match.tag)).then((result) => (result?.data ?? []).map(({ id }) => id))
-      : searchIds("post", match.keyword),
+  if ("tag" in match) {
+    const [ids, index] = await Promise.all([
+      orNotFound((await getLiveApiClient()).category.getTagByName(match.tag)).then((result) => (result?.data ?? []).map(({ id }) => id)),
+      getPostIndex(lang),
+    ]);
+    return paginate(pick(index, ids), page);
+  }
+
+  const [{ data, pagination }, index, names] = await Promise.all([
+    (await getLiveApiClient()).search.search("post", match.keyword, { page, size: 10 }),
     getPostIndex(lang),
+    localizedNames(lang),
   ]);
-  return paginate(pick(index, ids), page);
+  const byId = new Map(index.map((entry) => [entry.id, entry]));
+  const items = data.map((post) => {
+    const cached = byId.get(post.id);
+    if (cached) return cached;
+    const translatedTitle = names?.titles[post.id];
+    return {
+      id: post.id,
+      title: translatedTitle ?? post.title,
+      slug: post.slug,
+      summary: null,
+      excerpt: null,
+      stats: { minutes: 0, reads: 0, likes: 0 },
+      tags: [] as string[],
+      created: post.created,
+      categoryId: post.category?.id ?? "",
+      pinned: false,
+      original: lang !== "zh" && !translatedTitle,
+      category: post.category ? { name: names?.categories[post.category.slug] ?? post.category.name, slug: post.category.slug } : null,
+    };
+  });
+  return {
+    data: items,
+    pagination: normalizePagination(pagination, page, items.length),
+  };
 }
 
 // 详情的正文译文由页面另取（getArticleTranslation），这里是中文原文；lang 只把面包屑里的分类名换成译文。
@@ -271,7 +324,9 @@ export async function getPost(category: string, slug: string, lang: ContentLang 
   const published = new Map(timeline.flatMap((item) => item.kind === "post" ? [[item.id, item]] : []));
   const related = ((post as { related?: { id: string }[] }).related ?? []).flatMap(({ id }) => {
     const item = published.get(id);
-    return item ? [{ id, title: item.title, href: `/posts/${encodeURIComponent(item.category.slug)}/${encodeURIComponent(item.slug)}` }] : [];
+    return item
+      ? [{ id, title: item.title, titleLang: item.titleLang, href: `/posts/${encodeURIComponent(item.category.slug)}/${encodeURIComponent(item.slug)}` }]
+      : [];
   });
   return {
     related,
@@ -328,14 +383,35 @@ export async function getNotes(page: number, lang: ContentLang = "zh") {
 
 // RSS（feed.xml）：最新 10 篇文章 + 手记按发布时间合并取 10 条（和 Shiro 读的 Core /aggregate/feed 同样多）。
 // 正文 text 是 Markdown：富文本保存时 Core 会同步生成 Markdown 版（populateText），所以两种格式都用它。
-// 列表接口本身就过滤了草稿和定时手记；带密码的手记列表里只有标题（locked），这里去掉；文章按 created 排，不让置顶的旧文章占位。描述同列表摘要：AI 摘要 → 手写摘要 → 正文开头。
+// 手记查询通过 excludeLocked 在数据库层排除加锁和未到期手记，并在必要时按页补足 10 篇公开手记，避免前 10 篇全锁把较新公开手记挤出订阅。
+// 文章按 created 排，不让置顶的旧文章占位。描述同列表摘要：AI 摘要 → 手写摘要 → 正文开头。
 export async function getFeedItems() {
   "use cache";
   cacheLife({ stale: 60, revalidate: 300, expire: 300 });
   cacheTag("blog:posts", "blog:notes", "blog:categories", "blog:ai");
-  const [posts, notes] = await Promise.all([
-    getApiClient().post.getList(1, 10, { select: ["title", "summary", "text", "contentFormat", "content", "created", "categoryId", "slug"], sortBy: "created", sortOrder: -1 }),
-    getApiClient().note.getList(1, 10, { select: ["nid", "slug", "title", "text", "contentFormat", "content", "created"] }),
+  const client = getApiClient();
+  const loadUnlockedNotes = async () => {
+    const collected: ListedNote[] = [];
+    const maxPages = 10;
+    for (let page = 1; page <= maxPages && collected.length < 10; page++) {
+      const result = await client.note.getList(page, 10, {
+        select: ["nid", "slug", "title", "text", "contentFormat", "content", "created"],
+        excludeLocked: true,
+      });
+      for (const note of result.data) {
+        if (!isLocked(note)) {
+          collected.push(note);
+          if (collected.length >= 10) break;
+        }
+      }
+      const totalPage = result.pagination?.totalPage ?? 1;
+      if (page >= totalPage || result.data.length === 0) break;
+    }
+    return collected;
+  };
+  const [posts, unlockedNotes] = await Promise.all([
+    client.post.getList(1, 10, { select: ["title", "summary", "text", "contentFormat", "content", "created", "categoryId", "slug"], sortBy: "created", sortOrder: -1 }),
+    loadUnlockedNotes(),
   ]);
   const plateFields = (doc: { contentFormat?: string; content?: string }) =>
     doc.contentFormat === "plate" && typeof doc.content === "string"
@@ -345,7 +421,7 @@ export async function getFeedItems() {
     ...posts.data.flatMap((post) => post.category
       ? [{ id: post.id, summary: post.summary, text: post.text, ...plateFields(post), title: post.title, path: ["posts", post.category.slug, post.slug], guidPath: ["posts", post.category.slug, post.slug], created: post.created, category: post.category.name }]
       : []),
-    ...notes.data.filter((note) => !isLocked(note)).map((note) => ({
+    ...unlockedNotes.map((note) => ({
       id: note.id,
       summary: null,
       text: note.text,
@@ -376,16 +452,54 @@ async function getNoteIndex(lang: ContentLang) {
   return Promise.all([first, ...rest].flatMap(({ data }) => data).map((note) => noteEntry(note, lang)));
 }
 
-// 手记的筛选：话题或搜索（同一时间只生效一个）。ponytail: 话题只取最新 50 篇，超过时再按页向 Core 要。
+// 手记的筛选：话题或搜索（同一时间只生效一个）。均直接按 Core 真实分页请求，避免 50 条截断并保留权威 total / totalPage。
 export type NoteMatch = { topicId: string } | { keyword: string };
 export async function getMatchedNotes(match: NoteMatch, page: number, lang: ContentLang = "zh") {
-  const [ids, index] = await Promise.all([
-    "topicId" in match
-      ? (await getLiveApiClient()).note.getNoteByTopicId(match.topicId, 1, 50, { sortBy: "created", sortOrder: -1 }).then(({ data }) => data.map(({ id }) => id))
-      : searchIds("note", match.keyword),
+  const client = await getLiveApiClient();
+  if ("topicId" in match) {
+    const [{ data, pagination }, index] = await Promise.all([
+      client.note.getNoteByTopicId(match.topicId, page, 10, { sortBy: "created", sortOrder: -1, lang: lang === "zh" ? undefined : lang }),
+      getNoteIndex(lang),
+    ]);
+    const byId = new Map(index.map((entry) => [entry.id, entry]));
+    const items = await Promise.all(data.map((note) => byId.get(note.id) ?? noteEntry(note, lang)));
+    return {
+      data: items,
+      pagination: normalizePagination(pagination, page, items.length),
+    };
+  }
+
+  const [{ data, pagination }, index, names] = await Promise.all([
+    client.search.search("note", match.keyword, { page, size: 10 }),
     getNoteIndex(lang),
+    localizedNames(lang),
   ]);
-  return paginate(pick(index, ids), page);
+  const byId = new Map(index.map((entry) => [entry.id, entry]));
+  const items = data.map((note) => {
+    const cached = byId.get(note.id);
+    if (cached) return cached;
+    const locked = isLocked(note);
+    const translatedTitle = names?.titles[note.id];
+    return {
+      id: note.id,
+      nid: note.nid,
+      slug: locked ? undefined : ((note as { slug?: string | null }).slug ?? undefined),
+      title: translatedTitle ?? note.title,
+      created: note.created,
+      mood: undefined,
+      weather: undefined,
+      topic: null,
+      bookmark: false,
+      original: lang !== "zh" && !translatedTitle,
+      locked,
+      excerpt: null,
+      stats: null,
+    };
+  });
+  return {
+    data: items,
+    pagination: normalizePagination(pagination, page, items.length),
+  };
 }
 
 // 加密手记解锁后，密码存在这个浏览器的会话 Cookie 里（httpOnly，关掉浏览器就没了；note-unlock-action.ts 写入），
@@ -468,16 +582,18 @@ async function loadNoteFromResult(
   }
   const hasPassword = Boolean((note as { password?: string | null }).password);
   // Mix Space 的 prev 是更新的一篇，next 是更早的一篇。
-  const link = (item?: { id?: string; nid?: number; slug?: string; created?: string; title?: string }) =>
-    item?.nid && item.title
-      ? {
-          nid: item.nid,
-          slug: isLocked(item) ? undefined : (item.slug ?? undefined),
-          created: item.created,
-          title: (item.id && names?.titles[item.id]) || item.title,
-          locked: isLocked(item),
-        }
-      : null;
+  const link = (item?: { id?: string; nid?: number; slug?: string; created?: string; title?: string }) => {
+    if (!item?.nid || !item.title) return null;
+    const translatedTitle = item.id ? names?.titles[item.id] : undefined;
+    return {
+      nid: item.nid,
+      slug: isLocked(item) ? undefined : (item.slug ?? undefined),
+      created: item.created,
+      title: translatedTitle || item.title,
+      titleLang: lang !== "zh" && !translatedTitle ? ("zh-CN" as const) : undefined,
+      locked: isLocked(item),
+    };
+  };
   return {
     locked: false as const,
     hasPassword,
@@ -607,6 +723,7 @@ export type RecentActivity = {
   kind: "comment" | "like" | "post" | "note" | "recent";
   created: string;
   title?: string;
+  titleLang?: "zh-CN";
   href: string | null;
   author?: string;
   avatar?: string;
@@ -615,59 +732,159 @@ export type RecentActivity = {
   deleted?: boolean;
 };
 
-// lang：文章、手记的标题换成译文（按时间线里的标题对照），评论、思考的内容保持中文。
+// lang：文章、手记、页面的标题按 (类型, 文档 ID) 精确映射译文，未译条目保留 zh-CN 标注，绝不按下标或中文标题猜测。
 export async function getRecentActivity(lang: ContentLang = "zh") {
   return activityItems(await (await getLiveApiClient()).activity.getRecentActivities(), lang);
 }
 
 // Core /activity/recent 的回答整理成“最近发生的事”（现取的 getRecentActivity 和首页缓存的 getHomeFeed 共用）
 async function activityItems(data: unknown, lang: ContentLang) {
-  const [timeline, zhTimeline] = await Promise.all([getTimeline(lang), getTimeline()]);
-  const posts = new Map(timeline.flatMap((item) => item.kind === "post" ? [[item.slug, postHref(item.category.slug, item.slug)]] : []));
-  const publicNotesByNid = new Map(
-    timeline.flatMap((item) => (item.kind === "note" && !item.locked ? [[item.nid, noteHref(item)]] : [])),
-  );
-  // 动态里只有中文标题，按时间线的中文标题找到译文
-  const translatedTitle = new Map(zhTimeline.map((item, index) => [item.title, timeline[index].title]));
+  const [timeline, names] = await Promise.all([getTimeline(lang), localizedNames(lang)]);
+  const postById = new Map<string, Extract<(typeof timeline)[number], { kind: "post" }>>();
+  const postBySlug = new Map<string, Extract<(typeof timeline)[number], { kind: "post" }>>();
+  const publicNoteById = new Map<string, Extract<(typeof timeline)[number], { kind: "note" }>>();
+  const publicNoteByNid = new Map<number, Extract<(typeof timeline)[number], { kind: "note" }>>();
+  for (const item of timeline) {
+    if (item.kind === "post") {
+      postById.set(item.id, item);
+      postBySlug.set(item.slug, item);
+    } else if (!item.locked) {
+      publicNoteById.set(item.id, item);
+      publicNoteByNid.set(item.nid, item);
+    }
+  }
   const record = data as unknown as Record<string, Array<Record<string, unknown>>>;
   const text = (value: unknown) => typeof value === "string" ? value : undefined;
-  const title = (value: unknown) => { const original = text(value); return original && (translatedTitle.get(original) ?? original); };
+  const docId = (item: Record<string, unknown>, preferRefId = false) =>
+    (preferRefId ? text(item.refId) : undefined) ?? text(item.id) ?? text(item._id);
   const thinkingHref = (id: unknown) => {
     const raw = text(id);
     return raw && /^[a-f\d]{24}$/i.test(raw) ? `/thinking/${raw}` : "/thinking";
   };
-  const href = (type: unknown, item: Record<string, unknown>) => {
-    const kind = String(type).toLowerCase();
+  const fallbackTitleLang = (hasTitle: boolean) => (lang !== "zh" && hasTitle ? ("zh-CN" as const) : undefined);
+
+  const resolveTarget = (
+    type: unknown,
+    item: Record<string, unknown>,
+    options: { preferRefId?: boolean; isInteraction?: boolean } = {},
+  ): { title?: string; titleLang?: "zh-CN"; href: string | null } => {
+    const { preferRefId = false, isInteraction = false } = options;
+    const kind = String(type ?? "").toLowerCase();
+    const rawTitle = text(item.title);
+    const targetId = docId(item, preferRefId);
+
+    if (kind.startsWith("post")) {
+      const target = (targetId ? postById.get(targetId) : undefined) ?? (text(item.slug) ? postBySlug.get(text(item.slug)!) : undefined);
+      if (target) {
+        return {
+          title: target.title,
+          titleLang: target.titleLang,
+          href: postHref(target.category.slug, target.slug),
+        };
+      }
+      return { title: rawTitle, titleLang: fallbackTitleLang(Boolean(rawTitle)), href: null };
+    }
+
     if (kind.startsWith("note")) {
       const nid = Number(item.nid);
-      if (!Number.isSafeInteger(nid) || nid < 1) return null;
-      return publicNotesByNid.get(nid) ?? noteHref({ nid, slug: text(item.slug), created: text(item.created) });
+      const validNid = Number.isSafeInteger(nid) && nid >= 1 ? nid : null;
+      const target = (targetId ? publicNoteById.get(targetId) : undefined) ?? (validNid !== null ? publicNoteByNid.get(validNid) : undefined);
+      if (target) {
+        return {
+          title: target.title,
+          titleLang: target.titleLang,
+          href: noteHref(target),
+        };
+      }
+      // 互动事件（comment / like）里的 item.created 是互动发生时间而非手记创建日期：
+      // 仅在携带真实 noteCreated 时拼规范日期路径，否则回退稳定 /notes/{nid}（绝不用互动时间伪造跨日 404 链接）。
+      const noteCreated = isInteraction ? text(item.noteCreated) : (text(item.noteCreated) ?? text(item.created));
+      const fallbackHref = validNid !== null
+        ? (noteCreated ? noteHref({ nid: validNid, slug: text(item.slug), created: noteCreated }) : noteHref({ nid: validNid }))
+        : null;
+      return { title: rawTitle, titleLang: fallbackTitleLang(Boolean(rawTitle)), href: fallbackHref };
     }
-    if (kind.startsWith("post")) return posts.get(text(item.slug) ?? "") ?? null;
-    if (kind.startsWith("page")) return item.slug ? `/${encodeURIComponent(String(item.slug))}` : null;
-    if (kind.startsWith("recent")) return thinkingHref(item.id);
-    return null;
+
+    if (kind.startsWith("page")) {
+      const slug = text(item.slug);
+      const translated = targetId ? names?.titles[targetId] : undefined;
+      return {
+        title: translated ?? rawTitle,
+        titleLang: lang !== "zh" && !translated && Boolean(rawTitle) ? "zh-CN" : undefined,
+        href: slug ? `/${encodeURIComponent(slug)}` : null,
+      };
+    }
+
+    if (kind.startsWith("recent")) {
+      return { title: undefined, titleLang: undefined, href: thinkingHref(targetId) };
+    }
+
+    return { title: rawTitle, titleLang: fallbackTitleLang(Boolean(rawTitle)), href: null };
   };
+
   const items: RecentActivity[] = [
-    ...(record.comment ?? []).map((item) => ({
-      key: `comment-${item.id}-${item.created}`, kind: "comment" as const, created: String(item.created),
-      title: title(item.title),
-      // 评论在思考下面时 Core 不给标题，组件显示“一条思考”
-      onThinking: String(item.type).toLowerCase().startsWith("recent"),
-      href: href(item.type, item), author: text(item.author), avatar: safeUrl(text(item.avatar)), text: excerpt(text(item.text), 80),
-    })),
-    ...(record.like ?? []).map((item) => ({ key: `like-${item.id}`, kind: "like" as const, created: String(item.created), title: title(item.title), deleted: !text(item.title), href: href(item.type, item) })),
+    ...(record.comment ?? []).map((item) => {
+      const resolved = resolveTarget(item.type, item, { isInteraction: true });
+      return {
+        key: `comment-${item.id ?? item._id}-${item.created}`,
+        kind: "comment" as const,
+        created: String(item.created),
+        title: resolved.title,
+        titleLang: resolved.titleLang,
+        // 评论在思考下面时 Core 不给标题，组件显示“一条思考”
+        onThinking: String(item.type).toLowerCase().startsWith("recent"),
+        href: resolved.href,
+        author: text(item.author),
+        avatar: safeUrl(text(item.avatar)),
+        text: excerpt(text(item.text), 80),
+      };
+    }),
+    ...(record.like ?? []).map((item) => {
+      const resolved = resolveTarget(item.type, item, { preferRefId: true, isInteraction: true });
+      return {
+        key: `like-${item.id ?? item._id}`,
+        kind: "like" as const,
+        created: String(item.created),
+        title: resolved.title,
+        titleLang: resolved.titleLang,
+        deleted: !text(item.title),
+        href: resolved.href,
+      };
+    }),
     ...(record.post ?? []).flatMap((item) => {
-      const targetHref = href("posts", item);
-      return targetHref ? [{ key: `post-${item.id}`, kind: "post" as const, created: String(item.created), title: title(item.title), href: targetHref }] : [];
+      const resolved = resolveTarget("posts", item);
+      if (!resolved.href) return [];
+      return [{
+        key: `post-${docId(item) ?? item.slug ?? item.created}`,
+        kind: "post" as const,
+        created: String(item.created),
+        title: resolved.title,
+        titleLang: resolved.titleLang,
+        href: resolved.href,
+      }];
     }),
     ...(record.note ?? []).flatMap((item) => {
+      const targetId = docId(item);
       const nid = Number(item.nid);
-      if (!Number.isSafeInteger(nid) || !publicNotesByNid.has(nid)) return [];
-      const targetHref = publicNotesByNid.get(nid) ?? null;
-      return targetHref ? [{ key: `note-${item.id}`, kind: "note" as const, created: String(item.created), title: title(item.title), href: targetHref }] : [];
+      const validNid = Number.isSafeInteger(nid) && nid >= 1 ? nid : null;
+      const target = (targetId ? publicNoteById.get(targetId) : undefined) ?? (validNid !== null ? publicNoteByNid.get(validNid) : undefined);
+      if (!target) return [];
+      return [{
+        key: `note-${target.id}`,
+        kind: "note" as const,
+        created: String(item.created),
+        title: target.title,
+        titleLang: target.titleLang,
+        href: noteHref(target),
+      }];
     }),
-    ...(record.recent ?? []).map((item) => ({ key: `recent-${item.id}`, kind: "recent" as const, created: String(item.created), href: thinkingHref(item.id ?? item._id), text: excerpt(text(item.content), 80) })),
+    ...(record.recent ?? []).map((item) => ({
+      key: `recent-${item.id ?? item._id}`,
+      kind: "recent" as const,
+      created: String(item.created),
+      href: thinkingHref(item.id ?? item._id),
+      text: excerpt(text(item.content), 80),
+    })),
   ];
   return items.sort((a, b) => Date.parse(b.created) - Date.parse(a.created)).slice(0, 12);
 }
@@ -752,12 +969,13 @@ function mapRecentlyItem(item: Awaited<ReturnType<ReturnType<typeof getApiClient
 }
 
 // 思考（Core 的速记）按 id 游标分页：before 取上一页最后一条的 id。
+// 多取 1 条作为哨兵（展示前 20 条并以第 20 条为游标），避免总数恰为 20 的整数倍时末页仍显示通向 404 的「更早」。
 export async function getRecently(before?: string) {
   const size = 20;
-  const { data } = await (await getLiveApiClient()).recently.getList({ before, size });
+  const { data } = await (await getLiveApiClient()).recently.getList({ before, size: size + 1 });
   return {
-    data: data.map(mapRecentlyItem),
-    hasMore: data.length === size,
+    data: data.slice(0, size).map(mapRecentlyItem),
+    hasMore: data.length > size,
   };
 }
 
@@ -769,27 +987,40 @@ export async function getRecentlyById(id: string) {
 
 // 评论：Core 对访客只返回已公开、非悄悄话的评论，邮箱已换成头像，IP/UA 不返回。
 // 每次现取（2026-11-09 起只靠 Core 的接口缓存，Core 改评论时会清）。
-// 全部读完：主评论逐页取，Core 只给每楼头尾几条回复，被折叠的中间部分用楼中楼接口按游标取回，再按时间排好。
-// ponytail: 一次读完全部评论（最多 20 页 × 50 条主评论），评论上千条时改为页面上“加载更多”。
-async function loadComments(refId: string) {
-  const comment = (await getLiveApiClient()).comment;
-  type Raw = Awaited<ReturnType<typeof comment.getByRefId>>["data"][number];
-  type RawReply = Raw["replies"][number];
-  const readers: Record<string, { name?: string; image?: string | null; role?: string }> = {};
-  const pages: Raw[] = [];
-  let total = 0;
-  for (let page = 1, totalPage = 1; page <= Math.min(totalPage, 20); page++) {
-    const result = await comment.getByRefId(refId, { page, size: 50 });
-    pages.push(...result.data);
-    Object.assign(readers, result.readers);
-    totalPage = result.pagination.totalPage;
-    total = result.pagination.total;
-  }
+// 单页拉取（含该页每楼被折叠的楼中楼回复），供首屏加载与超过首屏上限后的「加载更多」复用。
+type RawCommentPage = Awaited<ReturnType<ReturnType<typeof getApiClient>["comment"]["getByRefId"]>>;
+type RawCommentThread = RawCommentPage["data"][number];
+type RawCommentReply = RawCommentThread["replies"][number];
+type CommentReadersMap = Record<string, { name?: string; image?: string | null; role?: string }>;
+
+function mapCommentView(item: RawCommentThread | RawCommentReply, readers: CommentReadersMap) {
+  const reader = item.readerId ? readers[item.readerId] : undefined;
+  return {
+    id: item.id,
+    author: reader?.name || item.author || "匿名",
+    avatar: reader?.image || item.avatar,
+    url: item.url,
+    text: item.text,
+    created: item.created,
+    location: item.location,
+    pinned: Boolean(item.pin),
+    deleted: Boolean(item.isDeleted),
+    parentId: item.parentCommentId ?? null,
+    // 站长在后台或以站长身份登录发的评论，评论悬浮窗里放在右侧
+    owner: reader?.role === "owner",
+  };
+}
+
+async function hydrateCommentThreads(
+  comment: ReturnType<typeof getApiClient>["comment"],
+  pages: RawCommentThread[],
+  readers: CommentReadersMap,
+) {
   const threads = await Promise.all(pages.map(async (thread) => {
-    const replies: RawReply[] = [...thread.replies];
+    const replies: RawCommentReply[] = [...thread.replies];
     for (let cursor = thread.replyWindow?.hiddenCount ? thread.replyWindow.nextCursor : undefined; cursor;) {
       const more = await comment.getThreadReplies(thread.id, { cursor, size: 50 });
-      replies.push(...(more.replies as RawReply[]));
+      replies.push(...(more.replies as RawCommentReply[]));
       Object.assign(readers, more.readers);
       cursor = more.done ? undefined : more.nextCursor;
     }
@@ -797,29 +1028,61 @@ async function loadComments(refId: string) {
     const ordered = replies.filter(({ id }) => !seen.has(id) && seen.add(id)).sort((a, b) => Date.parse(a.created) - Date.parse(b.created));
     return { thread, replies: ordered };
   }));
-  const view = (item: Raw | RawReply) => {
-    const reader = item.readerId ? readers[item.readerId] : undefined;
-    return {
-      id: item.id,
-      author: reader?.name || item.author || "匿名",
-      avatar: reader?.image || item.avatar,
-      url: item.url,
-      text: item.text,
-      created: item.created,
-      location: item.location,
-      pinned: Boolean(item.pin),
-      deleted: Boolean(item.isDeleted),
-      parentId: item.parentCommentId ?? null,
-      // 站长在后台或以站长身份登录发的评论，评论悬浮窗里放在右侧
-      owner: reader?.role === "owner",
-    };
-  };
+  return threads.map(({ thread, replies }) => ({
+    ...mapCommentView(thread, readers),
+    replies: replies.map((reply) => mapCommentView(reply, readers)),
+  }));
+}
+
+export async function getCommentsPage(refId: string, page = 1, size = 50) {
+  const comment = (await getLiveApiClient()).comment;
+  const result = await comment.getByRefId(refId, { page, size });
+  const readers: CommentReadersMap = { ...result.readers };
+  const data = await hydrateCommentThreads(comment, result.data, readers);
+  const totalPage = result.pagination.totalPage;
+  const total = result.pagination.total;
+  const hasMore = page < totalPage;
   return {
-    data: threads.map(({ thread, replies }) => ({ ...view(thread), replies: replies.map(view) })),
+    data,
     total,
+    page,
+    totalPage,
+    hasMore,
+    nextPage: hasMore ? page + 1 : null,
   };
 }
-export const getComments = cache(loadComments);
+
+async function loadComments(refId: string, options?: { maxPages?: number; pageSize?: number }) {
+  const comment = (await getLiveApiClient()).comment;
+  const maxPages = Math.max(1, options?.maxPages ?? 20);
+  const pageSize = Math.max(1, Math.min(50, options?.pageSize ?? 50));
+  const readers: CommentReadersMap = {};
+  const pages: RawCommentThread[] = [];
+  let total = 0;
+  let totalPage = 1;
+  let loadedPage = 0;
+  for (let page = 1; page <= Math.min(totalPage, maxPages); page++) {
+    const result = await comment.getByRefId(refId, { page, size: pageSize });
+    pages.push(...result.data);
+    Object.assign(readers, result.readers);
+    totalPage = result.pagination.totalPage;
+    total = result.pagination.total;
+    loadedPage = page;
+    if (result.data.length === 0) break;
+  }
+  const data = await hydrateCommentThreads(comment, pages, readers);
+  const hasMore = loadedPage < totalPage;
+  return {
+    data,
+    total,
+    loadedPage,
+    totalPage,
+    hasMore,
+    nextPage: hasMore ? loadedPage + 1 : null,
+  };
+}
+export const getComments = cache((refId: string) => loadComments(refId));
+export { loadComments as loadCommentsWithLimit };
 
 // AI 摘要与翻译：只读取后台已生成的内容（onlyDb），前端从不触发生成，费用完全由后台控制。
 // 摘要经 AI_SUMMARY_*、翻译经 TRANSLATION_* 事件立即失效；没勾时缓存 1 小时。站点原文是中文，翻译只列出非中文的语言
@@ -877,16 +1140,22 @@ export async function getLocalizedNames(lang: TranslationLanguage): Promise<Loca
     all((page) => getApiClient().page.getList(page, 50, { select: ["title", "subtitle"] })),
   ]);
   const pageTranslations = await Promise.all(pages.map(async (page) => ({ page, translation: await getArticleTranslation(page.id, lang).catch(() => null) })));
-  const pageTitles = pageTranslations.map(({ page, translation }) => [page.id, translation?.title ?? page.title] as const);
+  // 仅登记确认已翻译的标题/副标题：未翻译条目不写入 titles，让外文页面准确标出 lang="zh-CN"。
+  const translatedArticles = [...posts, ...notes].flatMap((item) =>
+    (item as { isTranslated?: boolean }).isTranslated === true && item.title ? [[item.id, item.title] as const] : [],
+  );
+  const pageTitles = pageTranslations.flatMap(({ page, translation }) =>
+    translation?.title ? [[page.id, translation.title] as const] : [],
+  );
   const source = new Map(sourceNotes.map((note) => [note.id, note]));
   const pairs = (field: "mood" | "weather") => Object.fromEntries(notes.flatMap((note) => {
     const original = source.get(note.id)?.[field];
     return original && note[field] ? [[original, note[field]]] : [];
   }));
   return {
-    titles: Object.fromEntries([...[...posts, ...notes].map((item) => [item.id, item.title] as const), ...pageTitles]),
+    titles: Object.fromEntries([...translatedArticles, ...pageTitles]),
     subtitles: Object.fromEntries(pageTranslations.flatMap(({ page, translation }) => {
-      const subtitle = translation?.subtitle ?? page.subtitle;
+      const subtitle = translation?.subtitle;
       return subtitle ? [[page.id, subtitle]] : [];
     })),
     categories: Object.fromEntries(categories.map((category) => [category.slug, category.name])),
@@ -951,12 +1220,13 @@ export async function resolveTopicBySlug(slug: string) {
 // Core 搜索默认返回第一页 10 条。
 // 搜索在中文原文里匹配；外文页面把结果的标题和分类名换成译文。
 export async function searchPosts(keyword: string, lang: ContentLang = "zh") {
-  const [{ data, pagination }, names] = await Promise.all([(await getLiveApiClient()).search.search("post", keyword), localizedNames(lang)]);
+  const [{ data, pagination }, names] = await Promise.all([(await getLiveApiClient()).search.search("post", keyword, { page: 1, size: 10 }), localizedNames(lang)]);
   return {
     total: pagination.total,
     data: data.map((post) => ({
       id: post.id,
       title: names?.titles[post.id] ?? post.title,
+      titleLang: lang !== "zh" && !names?.titles[post.id] ? ("zh-CN" as const) : undefined,
       created: post.created,
       slug: post.slug,
       category: post.category ? { name: names?.categories[post.category.slug] ?? post.category.name, slug: post.category.slug } : null,
@@ -965,7 +1235,7 @@ export async function searchPosts(keyword: string, lang: ContentLang = "zh") {
 }
 
 export async function searchNotes(keyword: string, lang: ContentLang = "zh") {
-  const [{ data, pagination }, names] = await Promise.all([(await getLiveApiClient()).search.search("note", keyword), localizedNames(lang)]);
+  const [{ data, pagination }, names] = await Promise.all([(await getLiveApiClient()).search.search("note", keyword, { page: 1, size: 10 }), localizedNames(lang)]);
   return {
     total: pagination.total,
     data: data.map((note) => {
@@ -1044,7 +1314,7 @@ export async function getNotesByTopic(topicId: string, lang: ContentLang = "zh")
 // 首页面板的“此间”三个数字取 Core 的 /aggregate/site_info（文章数、手记数、全站字数、第一篇发布日期；SDK 会把字段转成驼峰），
 // 文章面板按分类列出篇数和各分类最近 5 篇，手记面板按话题列出篇数和各话题最近 5 篇，时间线面板列出近期文章与手记。
 // 建站天数在缓存函数里按当时时间算，最多晚一个缓存周期（1 小时）变化，跨零点那一会儿可能差一天。
-export type NavigationEntry = { id: string; title: string; created: string; href: string; kind: "post" | "note"; locked?: boolean };
+export type NavigationEntry = { id: string; title: string; titleLang?: "zh-CN"; created: string; href: string; kind: "post" | "note"; locked?: boolean };
 
 export async function getNavigationPanels(lang: ContentLang = "zh") {
   "use cache";
@@ -1059,6 +1329,7 @@ export async function getNavigationPanels(lang: ContentLang = "zh") {
   const entry = (item: Awaited<ReturnType<typeof getTimeline>>[number]): NavigationEntry => ({
     id: item.id,
     title: item.title,
+    titleLang: item.titleLang,
     created: item.created,
     kind: item.kind,
     href: item.kind === "post"
@@ -1067,16 +1338,18 @@ export async function getNavigationPanels(lang: ContentLang = "zh") {
     locked: item.kind === "note" && item.locked,
   });
   const posts = timeline.filter((item) => item.kind === "post");
+  const notes = timeline.filter((item) => item.kind === "note");
   const topicNotes = await Promise.all(topics.map((topic) => getNotesByTopic(topic.id, lang).catch(() => ({ data: [] }))));
   const first = Date.parse(site.firstPublishDate ?? "");
   return {
     stats: {
-      writings: (site.postCount ?? 0) + (site.noteCount ?? 0),
+      // 前台导航计数与公开时间线/列表保持一致，排除未发布与未到期内容
+      writings: posts.length + notes.length,
       words: site.totalWordCount ?? 0,
       days: Number.isFinite(first) ? Math.max(1, Math.ceil((Date.now() - first) / 86_400_000)) : null,
     },
-    postCount: site.postCount ?? posts.length,
-    noteCount: site.noteCount ?? timeline.length - posts.length,
+    postCount: posts.length,
+    noteCount: notes.length,
     categories: categories.filter((category) => category.type === 0).map((category) => ({
       name: category.name,
       href: `/categories/${encodeURIComponent(category.slug)}`,
@@ -1092,13 +1365,14 @@ export async function getNavigationPanels(lang: ContentLang = "zh") {
       recent: topicNotes[index].data.slice(0, 5).map((note): NavigationEntry => ({
         id: note.id,
         title: note.title,
+        titleLang: note.titleLang,
         created: note.created,
         kind: "note",
         href: noteHref(note),
         locked: note.locked,
       })),
     })),
-    recentNotes: timeline.filter((item) => item.kind === "note").slice(0, 5).map(entry),
+    recentNotes: notes.slice(0, 5).map(entry),
     recentPosts: posts.slice(0, 5).map(entry),
     recent: timeline.slice(0, 5).map(entry),
   };

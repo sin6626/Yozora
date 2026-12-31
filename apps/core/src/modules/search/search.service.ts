@@ -49,46 +49,39 @@ export class SearchService {
   ) {}
 
   async searchNote(searchOption: SearchDto, showHidden: boolean) {
-    const { keyword, page, size } = searchOption
-    const select = '_id title created modified nid'
+    const { keyword, page = 1, size = 10 } = searchOption
+    const select = '_id title created modified nid slug'
     const keywordArr = this.buildSearchKeywordRegexes(keyword)
 
-    const result = await this.noteService.model.paginate(
-      {
+    const matched = await this.noteService.model
+      .find({
         $or: [{ title: { $in: keywordArr } }, { text: { $in: keywordArr } }],
         // SinPersonalSpace: 原条件 password $ne null 会排除所有未设密码的手记（password 为 null），
         // 访客搜索改为与公开手记列表相同的条件。
         ...(showHidden ? {} : this.noteService.publicNoteQueryCondition),
-      },
-      {
-        limit: size,
-        page,
-        select: `${select} text`,
-      },
-    )
-    result.docs = this.applyWeightedSort(result.docs, keywordArr)
-    // SinPersonalSpace: 控制器的 @HTTPDecorators.Paginator 会再转换一次，这里重复转换会丢掉 data。
-    return result
+      })
+      .select(`${select} text`)
+
+    const sorted = this.applyWeightedSort(matched, keywordArr)
+    // SinPersonalSpace: 先对全部匹配候选按相关度与确定性次序排好再分页，避免不同 size 返回不一致的前缀。
+    // 控制器的 @HTTPDecorators.Paginator 会再转换一次，这里返回 mongoose-paginate-v2 同构结果。
+    return this.paginateSortedDocs(sorted, page, size)
   }
 
   async searchPost(searchOption: SearchDto, isAuthenticated = false) {
-    const { keyword, page, size } = searchOption
+    const { keyword, page = 1, size = 10 } = searchOption
     const select = '_id title created modified categoryId slug'
     const keywordArr = this.buildSearchKeywordRegexes(keyword)
-    const result = await this.postService.model.paginate(
-      {
+    const matched = await this.postService.model
+      .find({
         $or: [{ title: { $in: keywordArr } }, { text: { $in: keywordArr } }],
         // SinPersonalSpace: 原查询未过滤草稿，访客只能搜到已发布文章，与文章列表一致。
         ...(isAuthenticated ? {} : { isPublished: true }),
-      },
-      {
-        limit: size,
-        page,
-        select: `${select} text`,
-      },
-    )
-    result.docs = this.applyWeightedSort(result.docs, keywordArr)
-    return result
+      })
+      .select(`${select} text`)
+
+    const sorted = this.applyWeightedSort(matched, keywordArr)
+    return this.paginateSortedDocs(sorted, page, size)
   }
 
   public async getAlgoliaSearchClient() {
@@ -190,16 +183,18 @@ export class SearchService {
       return search
     }
     const data = live.map((item) => item.listDoc)
+    const currentZeroPage = search.page ?? Math.max(0, page - 1)
+    const totalPages = search.nbPages ?? 0
     return {
       data,
       raw: search,
       pagination: {
         currentPage: page,
         total: search.nbHits ?? 0,
-        hasNextPage: (search.nbPages ?? 0) > (search.page ?? 0),
-        hasPrevPage: (search.page ?? 0) > 1,
+        hasNextPage: totalPages > 0 && currentZeroPage + 1 < totalPages,
+        hasPrevPage: totalPages > 0 && currentZeroPage > 0,
         size: search.hitsPerPage ?? size,
-        totalPage: search.nbPages ?? 0,
+        totalPage: totalPages,
       },
     }
   }
@@ -508,10 +503,36 @@ export class SearchService {
     return buildSearchKeywordRegexes(keyword)
   }
 
+  private paginateSortedDocs<T>(docs: T[], rawPage: number, rawSize: number) {
+    const size = Math.max(1, Math.trunc(rawSize || 10))
+    const page = Math.max(1, Math.trunc(rawPage || 1))
+    const totalDocs = docs.length
+    const totalPages = totalDocs === 0 ? 0 : Math.ceil(totalDocs / size)
+    const start = (page - 1) * size
+    const pagedDocs = docs.slice(start, start + size)
+    const hasPrevPage = totalPages > 0 && page > 1
+    const hasNextPage = totalPages > 0 && page < totalPages
+    return {
+      docs: pagedDocs,
+      totalDocs,
+      limit: size,
+      page,
+      totalPages,
+      hasPrevPage,
+      hasNextPage,
+      prevPage: hasPrevPage ? page - 1 : null,
+      nextPage: hasNextPage ? page + 1 : null,
+      pagingCounter: totalDocs === 0 ? 0 : start + 1,
+    }
+  }
+
   private applyWeightedSort<T extends Record<string, any>>(
     docs: T[],
     keywordRegexes: RegExp[],
   ) {
+    const idOf = (doc: Record<string, any>) =>
+      String(doc._id?.toHexString?.() ?? doc._id ?? doc.id ?? '')
+
     return docs
       .map((doc) =>
         typeof (doc as any).toObject === 'function'
@@ -526,9 +547,12 @@ export class SearchService {
         if (a.__search_weight !== b.__search_weight) {
           return b.__search_weight - a.__search_weight
         }
-        const dateA = new Date(a.modified ?? a.created ?? 0).valueOf()
-        const dateB = new Date(b.modified ?? b.created ?? 0).valueOf()
-        return dateB - dateA
+        const dateA = new Date(a.created ?? a.modified ?? 0).valueOf()
+        const dateB = new Date(b.created ?? b.modified ?? 0).valueOf()
+        if (dateA !== dateB) {
+          return dateB - dateA
+        }
+        return idOf(b).localeCompare(idOf(a))
       })
       .map(({ __search_weight, text, ...rest }) => rest)
   }

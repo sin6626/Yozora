@@ -104,12 +104,12 @@ export class CategoryController<ResponseWrapper> implements IController {
   }
 
   async getTagByName(name: string) {
-    const res = await this.proxy(name).get<{
+    const res = await this.proxy.tags('by-name').get<{
       tag: string
       data: Pick<PostModel, 'id' | 'title' | 'slug' | 'category' | 'created'>[]
     }>({
       params: {
-        tag: 1,
+        name,
       },
     })
 

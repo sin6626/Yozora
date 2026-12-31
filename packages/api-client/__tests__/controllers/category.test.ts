@@ -91,8 +91,8 @@ describe('test Category client', () => {
     })
   })
 
-  test('GET /categories/:tagName', async () => {
-    const mocked = mockResponse('/categories/react?tag=1', {
+  test('GET /categories/tags/by-name?name=:tagName', async () => {
+    const mocked = mockResponse('/categories/tags/by-name?name=react', {
       tag: 'react',
       data: [
         {
@@ -113,6 +113,33 @@ describe('test Category client', () => {
     const data = await client.category.getTagByName('react')
     expect(data.tag).toEqual('react')
     expect(data.data).toEqual(mocked.data)
+  })
+
+  test('GET /categories/tags/by-name encodes special characters (#, /, %, spaces, Chinese)', async () => {
+    for (const tagName of ['C#', 'CI/CD', '100% pass', '100%20', '前端 笔记']) {
+      const encoded = new URLSearchParams({ name: tagName }).toString()
+      const mocked = mockResponse(`/categories/tags/by-name?${encoded}`, {
+        tag: tagName,
+        data: [
+          {
+            id: '607bfcedc98328a0d941a409',
+            title: `Tag ${tagName}`,
+            slug: 'special-tag-post',
+            category: {
+              id: '5eb2c62a613a5ab0642f1f7a',
+              type: 0,
+              name: '编程',
+              slug: 'programming',
+            },
+            created: '2021-04-18T09:33:33.271Z',
+          },
+        ],
+      })
+
+      const data = await client.category.getTagByName(tagName)
+      expect(data.tag).toEqual(tagName)
+      expect(data.data).toEqual(mocked.data)
+    }
   })
 
   test('GET /categories?type=0', async () => {

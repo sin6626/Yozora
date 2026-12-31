@@ -462,6 +462,10 @@ const zh = {
     pin: "置顶",
     unpin: "取消置顶",
     pinFailed: "没改成，请稍后再试",
+    loadedCount: msg<[loaded: number, total: number]>("已加载 {loaded} / {total} 条主评论"),
+    loadMore: "加载更多评论",
+    loadingMore: "正在加载更多评论…",
+    loadMoreFailed: "加载更多评论失败，请重试。",
   },
   chat: {
     trigger: "评论",

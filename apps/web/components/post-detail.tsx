@@ -90,7 +90,7 @@ export default async function PostDetail({ params }: { params: Promise<{ categor
         {post.related.length > 0 && (
           <nav className="neighbor-nav" aria-label={t.posts.related}>
             {post.related.map((item) => (
-              <Link key={item.id} href={item.href}><span className="neighbor-label">{t.posts.related}</span><span className="neighbor-title">{item.title}</span></Link>
+              <Link key={item.id} href={item.href}><span className="neighbor-label">{t.posts.related}</span><span className="neighbor-title" lang={item.titleLang}>{item.title}</span></Link>
             ))}
           </nav>
         )}
@@ -119,8 +119,8 @@ async function PostNeighbors({ id }: { id: string }) {
   const { list: t, posts: copy } = await getT();
   return (
     <nav className="neighbor-nav" aria-label={copy.neighbors}>
-      {newer ? <Link href={href(newer)}><span className="neighbor-label"><ArrowLeft size={14} aria-hidden="true" />{t.newer}</span><span className="neighbor-title">{newer.title}</span></Link> : <span />}
-      {older ? <Link className="is-older" href={href(older)}><span className="neighbor-label">{t.older}<ArrowRight size={14} aria-hidden="true" /></span><span className="neighbor-title">{older.title}</span></Link> : <span />}
+      {newer ? <Link href={href(newer)}><span className="neighbor-label"><ArrowLeft size={14} aria-hidden="true" />{t.newer}</span><span className="neighbor-title" lang={newer.titleLang}>{newer.title}</span></Link> : <span />}
+      {older ? <Link className="is-older" href={href(older)}><span className="neighbor-label">{t.older}<ArrowRight size={14} aria-hidden="true" /></span><span className="neighbor-title" lang={older.titleLang}>{older.title}</span></Link> : <span />}
     </nav>
   );
 }

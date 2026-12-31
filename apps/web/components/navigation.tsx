@@ -20,7 +20,9 @@ function links(value: unknown, labelKey: "name" | "title", prefix: string) {
       typeof slug !== "string" || !slug.trim() || slug === "." || slug === ".."
     ) throw new Error("导航条目格式错误");
     const note = typeof item.subtitle === "string" && item.subtitle.trim() ? item.subtitle.trim() : undefined;
-    return { label, href: `${prefix}${encodeURIComponent(slug)}`, note };
+    const labelLang = item.titleLang === "zh-CN" ? ("zh-CN" as const) : undefined;
+    const noteLang = item.subtitleLang === "zh-CN" ? ("zh-CN" as const) : undefined;
+    return { label, labelLang, href: `${prefix}${encodeURIComponent(slug)}`, note, noteLang };
   });
 }
 

@@ -93,7 +93,7 @@ export default async function TimelineList({ kind }: { kind?: Item["kind"] }) {
                     <li key={`${item.kind}-${item.id}`} className="timeline-item" data-kind={item.kind} style={{ "--i": index } as CSSProperties}>
                       <span className="timeline-node" aria-hidden="true" />
                       <time dateTime={item.created}>{t.day(day)}</time>
-                      <Link className="card-link" href={href(item)}>{item.kind === "note" && item.locked && <LockedMark label={entry.locked} />}{item.title}</Link>
+                      <Link className="card-link" href={href(item)}>{item.kind === "note" && item.locked && <LockedMark label={entry.locked} />}<span lang={item.titleLang}>{item.title}</span></Link>
                       <span className="post-meta">{item.kind === "post" ? item.category.name : t.note}</span>
                     </li>
                   ))}

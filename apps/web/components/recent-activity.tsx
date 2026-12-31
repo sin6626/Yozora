@@ -19,7 +19,7 @@ const icons: Record<RecentActivity["kind"], LucideIcon> = {
 };
 
 function Title({ item, t }: { item: RecentActivity; t: Messages["activity"] }) {
-  const title = <b>{item.title ?? (item.onThinking ? t.aThinking : t.deleted)}</b>;
+  const title = <b lang={item.titleLang}>{item.title ?? (item.onThinking ? t.aThinking : t.deleted)}</b>;
   return item.href ? <Link className="activity-link" href={item.href}>{title}</Link> : title;
 }
 

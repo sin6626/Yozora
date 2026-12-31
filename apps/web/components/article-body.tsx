@@ -49,15 +49,21 @@ function collectMarkdownCodeBlocks(markdown: string): { code: string; lang: stri
   return blocks;
 }
 
-// 标题锚点：给 Markdown 标题生成与 GitHub 类似的 slug（保留中文，去标点，空格变 -），同一篇里重名依次加 -1、-2。
+// 标题锚点：给 Markdown 标题生成与 GitHub 类似的 slug（保留中文，去标点，空格变 -），
+// 记录全部已分配的最终 ID，任何冲突（含 A / A / A-1）均递增直到整篇唯一。
 // 右栏目录（article-toc.tsx）读取渲染后的标题 id；Plate 标题的 id 由 Suzuri 渲染器生成。
 export function createSlugger() {
-  const seen = new Map<string, number>();
+  const used = new Set<string>();
   return (text: string) => {
     const base = text.trim().toLowerCase().replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, "").replace(/\s+/g, "-") || "section";
-    const count = seen.get(base) ?? 0;
-    seen.set(base, count + 1);
-    return count ? `${base}-${count}` : base;
+    let candidate = base;
+    let suffix = 1;
+    while (used.has(candidate)) {
+      candidate = `${base}-${suffix}`;
+      suffix += 1;
+    }
+    used.add(candidate);
+    return candidate;
   };
 }
 

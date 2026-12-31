@@ -20,6 +20,8 @@ declare module '../core/client' {
 export type SearchType = 'post' | 'note'
 
 export type SearchOption = {
+  page?: number
+  size?: number
   orderBy?: string
   order?: number
   rawAlgolia?: boolean
@@ -43,7 +45,10 @@ export class SearchController<ResponseWrapper> implements IController {
   ): Promise<
     RequestProxyResult<
       PaginateResult<
-        Pick<NoteModel, 'modified' | 'id' | 'title' | 'created' | 'nid'>
+        Pick<
+          NoteModel,
+          'modified' | 'id' | 'title' | 'created' | 'nid' | 'slug'
+        >
       >,
       ResponseWrapper
     >

@@ -303,22 +303,35 @@ export class ActivityController {
       if (!item.ref) {
         likeData.title = '已删除的内容'
       } else {
+        const refId =
+          (item as any).payload?.id ??
+          (item.ref as any)._id?.toHexString?.() ??
+          (item.ref as any).id
         if ('nid' in item.ref) {
           likeData.type = CollectionRefTypes.Note
           likeData.nid = item.ref.nid
+          likeData.slug = (item.ref as any).slug
+          likeData.noteCreated = (item.ref as any).created
         } else {
           likeData.type = CollectionRefTypes.Post
           likeData.slug = item.ref.slug
         }
+        likeData.refId = refId
         likeData.title = item.ref.title
-        likeData._articleId = (item as any).payload?.id
+        likeData._articleId = refId
       }
 
       transformedLike.push(likeData)
     }
 
-    let post = recentPublish.post as any[]
-    let note = recentPublish.note as any[]
+    let post = (recentPublish.post as any[]).map((item) => ({
+      ...item,
+      id: item.id ?? item._id?.toHexString?.() ?? item._id?.toString?.(),
+    }))
+    let note = (recentPublish.note as any[]).map((item) => ({
+      ...item,
+      id: item.id ?? item._id?.toHexString?.() ?? item._id?.toString?.(),
+    }))
 
     if (lang) {
       transformedLike = await this.translationService.translateList({

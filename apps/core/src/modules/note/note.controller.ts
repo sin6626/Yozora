@@ -53,7 +53,11 @@ import {
   PartialNoteDto,
   SetNotePublishStatusDto,
 } from './note.schema'
-import { listedNoteCondition, NoteService } from './note.service'
+import {
+  listedNoteCondition,
+  NoteService,
+  publicNoteCondition,
+} from './note.service'
 import { isNoteVisibleToVisitors } from './note-visibility.util'
 
 type NoteListItem = {
@@ -222,13 +226,17 @@ export class NoteController {
       year,
       db_query,
       withSummary,
+      excludeLocked,
     } = query
     const condition = {
       ...addYearCondition(year),
     }
 
     if (!isAuthenticated) {
-      Object.assign(condition, listedNoteCondition())
+      Object.assign(
+        condition,
+        excludeLocked ? publicNoteCondition() : listedNoteCondition(),
+      )
     }
 
     // When withSummary, ensure text (and for guests, content + contentFormat) is fetched cleanly

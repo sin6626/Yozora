@@ -738,12 +738,18 @@ export class ActivityService implements OnModuleInit, OnModuleDestroy {
 
     const docs = collected.map((entry) => entry.doc)
     await this.commentService.fillAndReplaceAvatarUrl(docs)
-    return collected.map(({ doc, ref }) => ({
-      ...pick(doc, 'created', 'author', 'text', 'avatar'),
-      ...pick(ref, 'title', 'nid', 'slug'),
-      id: ref.id ?? ref._id?.toHexString?.() ?? ref._id?.toString?.(),
-      type: doc.refType || checkRefModelCollectionType(ref),
-    }))
+    return collected.map(({ doc, ref }) => {
+      const type = doc.refType || checkRefModelCollectionType(ref)
+      return {
+        ...pick(doc, 'created', 'author', 'text', 'avatar'),
+        ...pick(ref, 'title', 'nid', 'slug'),
+        ...(type === CollectionRefTypes.Note && ref.created
+          ? { noteCreated: ref.created }
+          : {}),
+        id: ref.id ?? ref._id?.toHexString?.() ?? ref._id?.toString?.(),
+        type,
+      }
+    })
   }
 
   async getRecentPublish() {

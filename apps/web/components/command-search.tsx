@@ -12,9 +12,9 @@ import Link, { useLocale, useT } from "./locale-provider";
 import { toggleTheme } from "./theme-switcher";
 import "./command-search.css";
 
-type QuickLink = { label: string; href: string; note?: string };
+type QuickLink = { label: string; labelLang?: "zh-CN"; href: string; note?: string; noteLang?: "zh-CN" };
 // meta：文章的分类（小胶囊）；note：常去地方的一句说明（淡色小字）
-type Item = { key: string; label: ReactNode; href?: string; meta?: string; note?: string; date?: string; run?: () => void; more?: boolean };
+type Item = { key: string; label: ReactNode; labelLang?: "zh-CN"; href?: string; meta?: string; note?: string; noteLang?: "zh-CN"; date?: string; run?: () => void; more?: boolean };
 type Group = { label: string; items: Item[] };
 
 // 全站只有一个搜索弹窗（页头那份挂载），快捷键、页头放大镜、调试页按钮都打开同一个。
@@ -92,7 +92,7 @@ export default function CommandSearch({ links }: { links: QuickLink[] }) {
 
   const groups: Group[] = !keyword
     ? [
-      { label: t.goTo, items: links.map((link) => ({ key: link.href, label: link.label, href: link.href, note: link.note })) },
+      { label: t.goTo, items: links.map((link) => ({ key: link.href, label: link.label, labelLang: link.labelLang, href: link.href, note: link.note, noteLang: link.noteLang })) },
       { label: t.actions, items: [{ key: "theme", label: t.toggleTheme, run: toggleTheme }] },
     ]
     : result
@@ -100,14 +100,14 @@ export default function CommandSearch({ links }: { links: QuickLink[] }) {
         {
           label: t.posts,
           items: [
-            ...result.posts.map((hit) => ({ key: hit.id, label: highlight(hit.title, shownKeyword), href: hit.href, meta: hit.meta, date: hit.created })),
+            ...result.posts.map((hit) => ({ key: hit.id, label: highlight(hit.title, shownKeyword), labelLang: hit.titleLang, href: hit.href, meta: hit.meta, date: hit.created })),
             ...(result.postTotal > result.posts.length ? [{ key: "posts-more", label: t.more(result.postTotal), href: `/posts?q=${encodeURIComponent(shownKeyword)}`, more: true }] : []),
           ],
         },
         {
           label: t.notes,
           items: [
-            ...result.notes.map((hit) => ({ key: hit.id, label: highlight(hit.title, shownKeyword), href: hit.href, date: hit.created })),
+            ...result.notes.map((hit) => ({ key: hit.id, label: highlight(hit.title, shownKeyword), labelLang: hit.titleLang, href: hit.href, date: hit.created })),
             ...(result.noteTotal > result.notes.length ? [{ key: "notes-more", label: t.more(result.noteTotal), href: `/notes?q=${encodeURIComponent(shownKeyword)}`, more: true }] : []),
           ],
         },
@@ -208,8 +208,8 @@ export default function CommandSearch({ links }: { links: QuickLink[] }) {
                       const content = (
                         <>
                           <span className="search-star" aria-hidden="true" />
-                          <span className="search-item-label">{item.label}</span>
-                          {item.note && <span className="search-item-note">{item.note}</span>}
+                          <span className="search-item-label" lang={item.labelLang}>{item.label}</span>
+                          {item.note && <span className="search-item-note" lang={item.noteLang}>{item.note}</span>}
                           {item.meta && <span className="search-item-meta">{item.meta}</span>}
                           {item.date && <time className="search-item-date" dateTime={item.date}>{formatDate(item.date).replaceAll("/", ".")}</time>}
                           {item.more ? <ArrowRight size={14} aria-hidden="true" /> : item.run ? <SunMoon size={14} aria-hidden="true" /> : null}

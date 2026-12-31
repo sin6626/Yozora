@@ -106,6 +106,7 @@ export const NoteQuerySchema = PagerSchema.extend({
   ),
   lang: zLang,
   withSummary: zCoerceBoolean.optional(),
+  excludeLocked: zCoerceBoolean.optional(),
 })
 
 export class NoteQueryDto extends createZodDto(NoteQuerySchema) {}

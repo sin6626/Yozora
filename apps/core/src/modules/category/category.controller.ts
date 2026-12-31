@@ -34,6 +34,7 @@ import {
   MultiQueryTagAndCategoryDto,
   PartialCategoryDto,
   SlugOrIdDto,
+  TagByNameQueryDto,
 } from './category.schema'
 import { CategoryService } from './category.service'
 
@@ -96,6 +97,15 @@ export class CategoryController {
       : await this.categoryService.getPostTagsSum(visible)
   }
 
+  @Get('/tags/by-name')
+  async getTagByName(
+    @Query() { name }: TagByNameQueryDto,
+    @IsAuthenticated() isAuthenticated: boolean,
+    @Lang() lang?: string,
+  ) {
+    return this.findTagArticles(name, isAuthenticated, lang)
+  }
+
   @Get('/:query')
   @TranslateFields({
     path: 'data.name',
@@ -113,16 +123,7 @@ export class CategoryController {
       throw new BizException(ErrorCodeEnum.InvalidParameter)
     }
     if (tag === true) {
-      let data = await this.categoryService.findArticleWithTag(query, visible)
-      if (lang && data?.length) {
-        data = await this.translatePostTitles(data, lang)
-      }
-      if (!isAuthenticated && data?.length) {
-        data = data.map((post) =>
-          sanitizePlateDocForGuest(post, isAuthenticated),
-        )
-      }
-      return { tag: query, data }
+      return this.findTagArticles(query, isAuthenticated, lang)
     }
 
     const isId = isValidObjectId(query)
@@ -153,6 +154,24 @@ export class CategoryController {
     }
 
     return { data: { ...res, children } }
+  }
+
+  private async findTagArticles(
+    tagName: string,
+    isAuthenticated: boolean,
+    lang?: string,
+  ) {
+    const visible = isAuthenticated ? {} : { isPublished: true }
+    let data = await this.categoryService.findArticleWithTag(tagName, visible)
+    if (lang && data?.length) {
+      data = await this.translatePostTitles(data, lang)
+    }
+    if (!isAuthenticated && data?.length) {
+      data = data.map((post) =>
+        sanitizePlateDocForGuest(post, isAuthenticated),
+      )
+    }
+    return { tag: tagName, data }
   }
 
   private translatePostTitles(posts: any[], lang: string) {

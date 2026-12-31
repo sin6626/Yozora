@@ -283,3 +283,21 @@
   margin-top: var(--space-1);
   margin-left: calc(-1 * var(--space-3));
 }
+
+.comment-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+}
+
+.comment-more-meta {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+
+.comment-more-error {
+  color: var(--destructive, var(--muted-foreground));
+  font-size: var(--text-xs);
+}

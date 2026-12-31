@@ -63,10 +63,15 @@ function getActiveId() {
   return active;
 }
 
+export function findVisibleHeadingById(id: string): HTMLHeadingElement | null {
+  return headings().find((heading) => heading.id === id) ?? null;
+}
+
 // 点目录平滑滚到该章节（开了“减少动态效果”时直接跳），地址栏换成章节锚点但不新增历史记录；
+// 只从当前可见正文容器内定位标题，避免误命中 Next Activity 隐藏保留的旧页面同名锚点。
 // 标题停的位置由 globals.css 里 html 的 scroll-padding-top 让开页头夜航岛。按住修饰键（新标签打开等）时交给浏览器。
 function jump(event: MouseEvent<HTMLAnchorElement>, id: string) {
-  const heading = document.getElementById(id);
+  const heading = findVisibleHeadingById(id);
   if (!heading || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
   // 如果标题在折叠的 <details> 里，先逐层展开再滚动，确保目录项可达

@@ -13,7 +13,7 @@ import "./mobile-menu.css";
 
 // 二级链接：icon 是话题的后台图片（null 表示话题没设图片，留空位；其他链接不传）
 // external：去别人的站（跃迁），在新标签页打开、不预取
-type MenuChild = { label: string; href: string; icon?: string | null; external?: boolean };
+type MenuChild = { label: string; labelLang?: "zh-CN"; href: string; icon?: string | null; external?: boolean };
 export type MenuSection = { label: string; href?: string; children: MenuChild[] };
 
 const pathOf = (href: string) => href.split("?")[0];
@@ -67,7 +67,7 @@ export default function MobileMenu({ sections, account }: { sections: MenuSectio
                                 // eslint-disable-next-line @next/next/no-img-element -- 后台话题图片，任意地址的小图标
                                 ? <img className="mobile-menu-icon" src={child.icon} alt="" width={18} height={18} />
                                 : <span className="mobile-menu-icon" aria-hidden="true" />)}
-                              {child.label}
+                              <span lang={child.labelLang}>{child.label}</span>
                             </Link>
                           </li>
                         ))}

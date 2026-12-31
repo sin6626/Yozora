@@ -38,7 +38,11 @@ import { ConfigsService } from '../configs/configs.service'
 import { LinkState } from '../link/link.model'
 import { LinkService } from '../link/link.service'
 import type { NoteModel } from '../note/note.model'
-import { NoteService, publicNoteCondition } from '../note/note.service'
+import {
+  listedNoteCondition,
+  NoteService,
+  publicNoteCondition,
+} from '../note/note.service'
 import { OwnerService } from '../owner/owner.service'
 import { PageService } from '../page/page.service'
 import type { PostService } from '../post/post.service'
@@ -132,8 +136,14 @@ export class AggregateService {
           })
         }),
 
-      this.sayService.model.find({}).sort({ create: -1 }).limit(size),
-      this.recentlyService.model.find({}).sort({ create: -1 }).limit(size),
+      this.sayService.model
+        .find({})
+        .sort({ created: -1, _id: -1 })
+        .limit(size),
+      this.recentlyService.model
+        .find({})
+        .sort({ created: -1, _id: -1 })
+        .limit(size),
     ])
 
     return { notes, posts, says, recently }
@@ -599,16 +609,17 @@ export class AggregateService {
   }
 
   async getSiteInfo() {
+    const publicNoteFilter = listedNoteCondition()
     const [postCount, noteCount, totalWordCount, firstPost, firstNote] =
       await Promise.all([
-        this.postService.model.countDocuments(),
-        this.noteService.model.countDocuments(),
+        this.postService.model.countDocuments({ isPublished: true }),
+        this.noteService.model.countDocuments(publicNoteFilter),
         this.getAllSiteWordsCount(),
         this.postService.model
-          .findOne({}, 'created', { sort: { created: 1 } })
+          .findOne({ isPublished: true }, 'created', { sort: { created: 1 } })
           .lean(),
         this.noteService.model
-          .findOne({}, 'created', { sort: { created: 1 } })
+          .findOne(publicNoteFilter, 'created', { sort: { created: 1 } })
           .lean(),
       ])
 

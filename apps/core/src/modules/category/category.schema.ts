@@ -31,6 +31,15 @@ export const SlugOrIdSchema = z.object({
 export class SlugOrIdDto extends createZodDto(SlugOrIdSchema) {}
 
 /**
+ * Query tag articles by exact tag name via query string (supports #, /, %, spaces, etc.)
+ */
+export const TagByNameQuerySchema = z.object({
+  name: zNonEmptyString,
+})
+
+export class TagByNameQueryDto extends createZodDto(TagByNameQuerySchema) {}
+
+/**
  * Multi query tag and category schema
  */
 export const MultiQueryTagAndCategorySchema = z.object({
@@ -94,6 +103,7 @@ export class MultiCategoriesQueryDto extends createZodDto(
 export type CategoryInput = z.infer<typeof CategorySchema>
 export type PartialCategoryInput = z.infer<typeof PartialCategorySchema>
 export type SlugOrIdInput = z.infer<typeof SlugOrIdSchema>
+export type TagByNameQueryInput = z.infer<typeof TagByNameQuerySchema>
 export type MultiQueryTagAndCategoryInput = z.infer<
   typeof MultiQueryTagAndCategorySchema
 >

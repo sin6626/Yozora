@@ -22,6 +22,7 @@ export default defineConfig({
       'test/src/modules/batch1-visibility.spec.ts',
       'test/src/modules/batch1-draft-contracts.spec.ts',
       'test/src/modules/batch2-routing-and-pages.spec.ts',
+      'test/src/modules/batch3-search-and-aggregate.spec.ts',
       'test/src/modules/ai/translation-consistency.service.spec.ts',
       'test/src/modules/ai/ai-translation.service.spec.ts',
       'test/src/processors/helper/helper.translation.service.spec.ts',

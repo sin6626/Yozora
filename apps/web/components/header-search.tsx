@@ -6,10 +6,16 @@ import CommandSearch from "./command-search";
 // ⌘K 搜索弹窗的服务端部分：输入框空着时列出的“去处”——导航里的各个角落和后台页面（页面读不到时只列导航）。
 export default async function HeaderSearch() {
   const [{ nav: t }, locale] = await Promise.all([getT(), getLocale()]);
-  let pages: { label: string; href: string; note?: string }[] = [];
+  let pages: { label: string; labelLang?: "zh-CN"; href: string; note?: string; noteLang?: "zh-CN" }[] = [];
   try {
     const data = await getNavigationData(locale);
-    pages = data.pageMeta.map((page) => ({ label: page.title, href: `/${encodeURIComponent(page.slug)}`, note: page.subtitle ?? undefined }));
+    pages = data.pageMeta.map((page) => ({
+      label: page.title,
+      labelLang: page.titleLang,
+      href: `/${encodeURIComponent(page.slug)}`,
+      note: page.subtitle ?? undefined,
+      noteLang: page.subtitleLang,
+    }));
   } catch (error) {
     unstable_rethrow(error);
   }

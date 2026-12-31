@@ -20,7 +20,7 @@ import "./navigation-menu.css";
 import LockedMark from "./locked-mark";
 
 // note：后台页面的副标题（首页面板里页面名下面那句）
-type NavigationLink = { label: string; href: string; note?: string };
+type NavigationLink = { label: string; labelLang?: "zh-CN"; href: string; note?: string; noteLang?: "zh-CN" };
 type Panels = Awaited<ReturnType<typeof getNavigationPanels>>;
 export type NavigationState =
   | { status: "loading" | "error" }
@@ -90,7 +90,7 @@ function EntryList({ entries, pathname, showKind }: { entries: NavigationEntry[]
         <li key={entry.id}>
           <PanelLink href={entry.href} className="nav-entry" current={pathname === entry.href}>
             <time dateTime={entry.created}>{monthDay(entry.created)}</time>
-            <span className="nav-entry-title">{entry.locked && <LockedMark label={messages.entry.locked} />}{entry.title}</span>
+            <span className="nav-entry-title">{entry.locked && <LockedMark label={messages.entry.locked} />}<span lang={entry.titleLang}>{entry.title}</span></span>
             {showKind && <span className="nav-entry-kind">{entry.kind === "post" ? t.posts : t.notes}</span>}
           </PanelLink>
         </li>
@@ -158,8 +158,8 @@ function HomePanel({ pages, socials, contacts = [], stats, pathname }: HomePanel
               <li key={page.href}>
                 <PanelLink href={page.href} className="nav-home-page" current={pathname === page.href}>
                   <span className="nav-home-page-text">
-                    <span className="nav-home-page-title">{page.label}</span>
-                    {page.note && <span className="nav-home-page-note">{page.note}</span>}
+                    <span className="nav-home-page-title" lang={page.labelLang}>{page.label}</span>
+                    {page.note && <span className="nav-home-page-note" lang={page.noteLang}>{page.note}</span>}
                   </span>
                   <ArrowRight size={16} aria-hidden="true" />
                 </PanelLink>
