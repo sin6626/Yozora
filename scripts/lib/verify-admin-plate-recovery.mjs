@@ -425,6 +425,9 @@ export async function verifyAdminPlateDraftRecovery({
       '@tanstack/vue-query': {
         useQuery: () => ({ data: historyList, isLoading: vue.ref(false) }),
       },
+      'vue-sonner': {
+        toast: { error: () => {}, warning: () => {}, info: () => {}, success: () => {} },
+      },
       '~/api/drafts': { draftsApi: fakeDraftsApi },
       '~/components/layout': { SplitPanel: stubComp('SplitPanel') },
       './diff-preview': { DiffPreview: stubComp('DiffPreview') },

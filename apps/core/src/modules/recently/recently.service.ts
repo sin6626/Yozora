@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto'
 
-import { forwardRef, Inject, Injectable } from '@nestjs/common'
+import {
+  forwardRef,
+  HttpException,
+  HttpStatus,
+  Inject,
+  Injectable,
+} from '@nestjs/common'
 import { mongo } from 'mongoose'
 
 import { BizException } from '~/common/exceptions/biz.exception'
@@ -42,6 +48,9 @@ const refIdOf = (ref: unknown) => {
 
 @Injectable()
 export class RecentlyService {
+  // 按 (recentlyId, ip) 串行化「Redis 状态迁移 → MongoDB 落库 → 失败回滚」完整临界区，杜绝乱序增量写造成计数漂移
+  private readonly attitudeQueues = new Map<string, Promise<void>>()
+
   constructor(
     @InjectModel(RecentlyModel)
     private readonly recentlyModel: MongooseModel<RecentlyModel>,
@@ -405,6 +414,77 @@ end
 return 0
 `
 
+  // 分布式短锁安全释放 Lua：仅当锁值等于当前 opToken 时才删除，防止误删他人续期后的锁。
+  private static readonly ATTITUDE_LOCK_RELEASE_LUA = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`
+
+  private async runSerializedAttitude<T>(
+    fieldKey: string,
+    redis: any,
+    hashKey: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const previous = this.attitudeQueues.get(fieldKey) ?? Promise.resolve()
+    let releaseQueue!: () => void
+    const current = new Promise<void>((resolve) => {
+      releaseQueue = resolve
+    })
+    const tail = previous.then(() => current)
+    this.attitudeQueues.set(fieldKey, tail)
+
+    await previous
+
+    let lockKey: string | null = null
+    let lockToken: string | null = null
+    try {
+      if (typeof redis?.set === 'function') {
+        lockKey = `${hashKey}:lock:${fieldKey}`
+        lockToken = randomUUID()
+        const maxWaitMs = 3000
+        const deadline = Date.now() + maxWaitMs
+        let acquired = false
+        while (Date.now() <= deadline) {
+          const ok = await redis.set(lockKey, lockToken, 'PX', 5000, 'NX')
+          if (ok === 'OK' || ok === true) {
+            acquired = true
+            break
+          }
+          await new Promise((resolve) => setTimeout(resolve, 25))
+        }
+        if (!acquired) {
+          lockKey = null
+          lockToken = null
+          throw new HttpException(
+            '操作过于频繁，请稍后再试',
+            HttpStatus.TOO_MANY_REQUESTS,
+          )
+        }
+      }
+      return await fn()
+    } finally {
+      if (lockKey && lockToken) {
+        try {
+          await redis.eval(
+            RecentlyService.ATTITUDE_LOCK_RELEASE_LUA,
+            1,
+            lockKey,
+            lockToken,
+          )
+        } catch {
+          // lock has short TTL as fallback
+        }
+      }
+      releaseQueue()
+      if (this.attitudeQueues.get(fieldKey) === tail) {
+        this.attitudeQueues.delete(fieldKey)
+      }
+    }
+  }
+
   // The blog reads the thinking list from Core on every request, so clear Core's HTTP cache before replying;
   // otherwise the page refresh right after a vote shows the counts cached before it.
   // cleanCatch 失败时不得覆盖或阻断已落库的权威投票结果。
@@ -444,86 +524,89 @@ return 0
     const redis = this.redisService.getClient()
     const hashKey = getRedisKey(RedisKeys.RecentlyAttitude)
     const fieldKey = `${id}:${ip}`
-    const opId = randomUUID()
-    const nextJson = JSON.stringify({
-      attitude,
-      date: new Date().toISOString(),
-      opId,
-    })
 
-    const [action, prevAttRaw, prevJson] = (await redis.eval(
-      RecentlyService.ATTITUDE_TRANSITION_LUA,
-      1,
-      hashKey,
-      fieldKey,
-      String(attitude),
-      nextJson,
-    )) as ['add' | 'cancel' | 'switch', string, string]
+    return this.runSerializedAttitude(fieldKey, redis, hashKey, async () => {
+      const opId = randomUUID()
+      const nextJson = JSON.stringify({
+        attitude,
+        date: new Date().toISOString(),
+        opId,
+      })
 
-    const inc: Record<string, number> = {}
-    if (action === 'cancel') {
-      inc[attitudePath[attitude]] = -1
-    } else if (action === 'switch') {
-      const prevAtt = Number(prevAttRaw) as RecentlyAttitudeEnum
-      if (prevAtt in attitudePath && prevAtt !== attitude) {
-        inc[attitudePath[prevAtt]] = -1
+      const [action, prevAttRaw, prevJson] = (await redis.eval(
+        RecentlyService.ATTITUDE_TRANSITION_LUA,
+        1,
+        hashKey,
+        fieldKey,
+        String(attitude),
+        nextJson,
+      )) as ['add' | 'cancel' | 'switch', string, string]
+
+      const inc: Record<string, number> = {}
+      if (action === 'cancel') {
+        inc[attitudePath[attitude]] = -1
+      } else if (action === 'switch') {
+        const prevAtt = Number(prevAttRaw) as RecentlyAttitudeEnum
+        if (prevAtt in attitudePath && prevAtt !== attitude) {
+          inc[attitudePath[prevAtt]] = -1
+        }
+        inc[attitudePath[attitude]] = 1
+      } else {
+        inc[attitudePath[attitude]] = 1
       }
-      inc[attitudePath[attitude]] = 1
-    } else {
-      inc[attitudePath[attitude]] = 1
-    }
 
-    const rollbackRedis = async () => {
+      const rollbackRedis = async () => {
+        try {
+          await redis.eval(
+            RecentlyService.ATTITUDE_ROLLBACK_LUA,
+            1,
+            hashKey,
+            fieldKey,
+            action === 'cancel' ? 'deleted' : 'set',
+            action === 'cancel' ? '' : nextJson,
+            prevJson ?? '',
+          )
+        } catch {
+          // best-effort CAS compensation
+        }
+      }
+
+      let updated: { up?: number; down?: number } | null
       try {
-        await redis.eval(
-          RecentlyService.ATTITUDE_ROLLBACK_LUA,
-          1,
-          hashKey,
-          fieldKey,
-          action === 'cancel' ? 'deleted' : 'set',
-          action === 'cancel' ? '' : nextJson,
-          prevJson ?? '',
-        )
-      } catch {
-        // best-effort CAS compensation
+        updated = await this.model
+          .findByIdAndUpdate(id, { $inc: inc }, { new: true })
+          .select('up down')
+          .lean()
+      } catch (error) {
+        await rollbackRedis()
+        throw error
       }
-    }
 
-    let updated: { up?: number; down?: number } | null
-    try {
-      updated = await this.model
-        .findByIdAndUpdate(id, { $inc: inc }, { new: true })
-        .select('up down')
-        .lean()
-    } catch (error) {
-      await rollbackRedis()
-      throw error
-    }
+      if (!updated) {
+        await rollbackRedis()
+        throw new CannotFindException()
+      }
 
-    if (!updated) {
-      await rollbackRedis()
-      throw new CannotFindException()
-    }
+      const up = Math.max(0, updated.up ?? 0)
+      const down = Math.max(0, updated.down ?? 0)
+      // 原子非负夹紧（$max 仅在字段 < 0 时提升至 0，绝不用旧快照 $set 覆盖并发增量）
+      if ((updated.up ?? 0) < 0 || (updated.down ?? 0) < 0) {
+        await this.model
+          .updateOne({ _id: id }, { $max: { up: 0, down: 0 } })
+          .catch(() => {})
+      }
 
-    const up = Math.max(0, updated.up ?? 0)
-    const down = Math.max(0, updated.down ?? 0)
-    // 原子非负夹紧（$max 仅在字段 < 0 时提升至 0，绝不用旧快照 $set 覆盖并发增量）
-    if ((updated.up ?? 0) < 0 || (updated.down ?? 0) < 0) {
-      await this.model
-        .updateOne({ _id: id }, { $max: { up: 0, down: 0 } })
-        .catch(() => {})
-    }
-
-    return {
-      code: action === 'cancel' ? -1 : 1,
-      up,
-      down,
-      attitude:
-        action === 'cancel'
-          ? null
-          : attitude === RecentlyAttitudeEnum.Up
-            ? ('up' as const)
-            : ('down' as const),
-    }
+      return {
+        code: action === 'cancel' ? -1 : 1,
+        up,
+        down,
+        attitude:
+          action === 'cancel'
+            ? null
+            : attitude === RecentlyAttitudeEnum.Up
+              ? ('up' as const)
+              : ('down' as const),
+      }
+    })
   }
 }

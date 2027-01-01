@@ -1,4 +1,13 @@
-import { Body, Delete, Get, Param, Post, Put, Query } from '@nestjs/common'
+import {
+  Body,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Put,
+  Query,
+  UnprocessableEntityException,
+} from '@nestjs/common'
 import { ApiController } from '~/common/decorators/api-controller.decorator'
 import { Auth } from '~/common/decorators/auth.decorator'
 import { CannotFindException } from '~/common/exceptions/cant-find.exception'
@@ -9,6 +18,7 @@ import {
   DraftPagerDto,
   DraftRefTypeAndIdDto,
   DraftRefTypeDto,
+  RestoreVersionBodySchema,
   RestoreVersionDto,
   UpdateDraftDto,
 } from './draft.schema'
@@ -135,10 +145,22 @@ export class DraftController {
   async restore(
     @Param() params: MongoIdDto,
     @Param() versionParams: RestoreVersionDto,
+    @Body() body?: Record<string, unknown>,
   ) {
+    let expectedVersion: number | undefined
+    if (body !== undefined && body !== null) {
+      const parsed = RestoreVersionBodySchema.safeParse(body)
+      if (!parsed.success) {
+        throw new UnprocessableEntityException(
+          parsed.error.issues[0]?.message || 'expectedVersion 参数无效',
+        )
+      }
+      expectedVersion = parsed.data.expectedVersion
+    }
     return await this.draftService.restoreVersion(
       params.id,
       versionParams.version,
+      expectedVersion,
     )
   }
 }

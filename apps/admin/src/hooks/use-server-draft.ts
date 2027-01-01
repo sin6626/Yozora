@@ -22,7 +22,22 @@ export interface DraftData {
 
 const DEFAULT_RETRY_DELAYS_MS = [3000, 6000, 12000]
 
+function isDraftConflictError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const err = error as {
+    statusCode?: number
+    status?: number
+    code?: number
+    response?: { status?: number; data?: { code?: number } }
+    data?: { code?: number }
+  }
+  const status = err.statusCode ?? err.status ?? err.response?.status
+  const code = err.code ?? err.data?.code ?? err.response?.data?.code
+  return status === 409 || code === 12009
+}
+
 function isTransientSaveError(error: unknown): boolean {
+  if (isDraftConflictError(error)) return false
   if (!error || typeof error !== 'object') return true
   const err = error as { name?: string; statusCode?: number; status?: number }
   if (err.name === 'SystemError') return true
@@ -66,6 +81,7 @@ export const useServerDraft = (
   const isSaving = ref(false)
   const lastSavedTime = ref<Date | null>(null)
   const saveError = ref<string | null>(null)
+  const versionConflict = ref(false)
   const loadError = ref<string | null>(null)
   const memoPreviousData = ref<string | null>(null)
   let lastFailedSnapshot: string | null = null
@@ -87,6 +103,7 @@ export const useServerDraft = (
   const resetFailureGuard = () => {
     lastFailedSnapshot = null
     saveError.value = null
+    versionConflict.value = false
     retryCount = 0
     clearRetryTimer()
     stateEpoch += 1
@@ -132,6 +149,7 @@ export const useServerDraft = (
     isRetry?: boolean
   }): Promise<void> => {
     if (disposed || writeBlockedByLoadFailure) return Promise.resolve()
+    if (versionConflict.value && !saveOptions?.force) return Promise.resolve()
     if (pendingSave) return pendingSave
     const data: DraftData = JSON.parse(JSON.stringify(getData()))
     // Legacy Lexical documents are read-only; never autosave or write them back.
@@ -176,7 +194,12 @@ export const useServerDraft = (
         }
         let response: DraftModel
         if (draftId.value) {
-          response = await draftsApi.update(draftId.value, payload)
+          response = await draftsApi.update(draftId.value, {
+            ...payload,
+            ...(lastSavedVersion.value > 0
+              ? { expectedVersion: lastSavedVersion.value }
+              : {}),
+          })
         } else {
           response = await draftsApi.create({
             ...payload,
@@ -192,6 +215,15 @@ export const useServerDraft = (
         lastSavedTime.value = new Date()
       } catch (error) {
         console.error('[Draft] Save failed:', error)
+        if (isDraftConflictError(error)) {
+          versionConflict.value = true
+          stopAutoSave()
+          clearRetryTimer()
+          saveError.value =
+            '远端草稿存在更新版本（版本冲突），已暂停自动保存，请刷新核对后再处理'
+          lastFailedSnapshot = snapshot
+          return
+        }
         const message =
           error instanceof Error && error.message
             ? error.message
@@ -218,7 +250,7 @@ export const useServerDraft = (
   }
 
   const handleOnline = () => {
-    if (disposed || writeBlockedByLoadFailure) return
+    if (disposed || writeBlockedByLoadFailure || versionConflict.value) return
     if (saveError.value && !checkIsSynced()) {
       retryCount = 0
       clearRetryTimer()
@@ -235,6 +267,7 @@ export const useServerDraft = (
     draftId.value = draft.id
     writeBlockedByLoadFailure = false
     loadError.value = null
+    versionConflict.value = false
     lastSavedVersion.value = draft.version
     lastSavedTime.value = new Date(draft.updated || draft.created || Date.now())
     if (draft.refId) {
@@ -242,8 +275,11 @@ export const useServerDraft = (
     }
   }
 
-  const clearDraftTarget = () => {
+  const clearDraftTarget = (clearOptions?: { clearRefId?: boolean }) => {
     draftId.value = undefined
+    if (clearOptions?.clearRefId) {
+      currentRefId.value = undefined
+    }
     writeBlockedByLoadFailure = false
     loadError.value = null
     lastSavedVersion.value = 0
@@ -296,13 +332,15 @@ export const useServerDraft = (
     }
   }
 
-  // 按关联内容加载草稿
+  // 按关联内容加载草稿：严格区分「合法无草稿返回 null」与「读取异常」，异常时阻断写入防止覆盖远端未读草稿
   const loadDraftByRef = async (
     type: DraftRefType,
     id: string,
   ): Promise<DraftModel | null> => {
+    loadError.value = null
     try {
       const draft = await draftsApi.getByRef(type, id)
+      writeBlockedByLoadFailure = false
       if (draft?.id) {
         syncFromDraft(draft)
         memoPreviousData.value = getSnapshot({
@@ -317,7 +355,14 @@ export const useServerDraft = (
         resetFailureGuard()
       }
       return draft
-    } catch {
+    } catch (error) {
+      draftId.value = undefined
+      writeBlockedByLoadFailure = true
+      stopAutoSave()
+      loadError.value =
+        error instanceof Error && error.message
+          ? `关联草稿读取失败：${error.message}`
+          : '关联草稿读取失败，已暂停自动保存以防止覆盖远端草稿'
       return null
     }
   }
@@ -335,6 +380,7 @@ export const useServerDraft = (
   const createDraft = async (
     initialTitle?: string,
   ): Promise<DraftModel | null> => {
+    if (disposed || writeBlockedByLoadFailure) return null
     try {
       const response = await draftsApi.create({
         refType,
@@ -426,6 +472,7 @@ export const useServerDraft = (
     lastSavedTime: computed(() => lastSavedTime.value),
     lastSavedVersion: computed(() => lastSavedVersion.value),
     saveError: computed(() => saveError.value),
+    versionConflict: computed(() => versionConflict.value),
     loadError: computed(() => loadError.value),
     hasUnsavedChanges: computed(() => !checkIsSynced()),
 

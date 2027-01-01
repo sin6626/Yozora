@@ -496,7 +496,13 @@ export async function getMatchedNotes(match: NoteMatch, page: number, lang: Cont
       getNoteIndex(lang),
     ]);
     const byId = new Map(index.map((entry) => [entry.id, entry]));
-    const items = await mapWithConcurrency(data, 5, (note) => noteEntry(byId.get(note.id) ?? note, lang));
+    const items = await mapWithConcurrency(data, 5, (note) => {
+      // 现取条目已上锁时直接使用 Core 脱敏条目，严禁由 300s 缓存全站索引补填旧 slug / 摘要 / 统计或触发 AI 摘要
+      if (isLocked(note)) return noteEntry(note, lang);
+      const cached = byId.get(note.id);
+      // 仅当缓存索引条目同样处于公开态时才用于丰富字段；若旧缓存仍残存锁定态（刚解锁），直接使用现取公开条目避免反向误锁
+      return noteEntry(cached && !isLocked(cached) ? cached : note, lang);
+    });
     return {
       data: items,
       pagination: normalizePagination(pagination, page, items.length),
@@ -510,9 +516,11 @@ export async function getMatchedNotes(match: NoteMatch, page: number, lang: Cont
   ]);
   const byId = new Map(index.map((entry) => [entry.id, entry]));
   const items = await mapWithConcurrency(data, 5, async (note) => {
-    const cached = byId.get(note.id);
-    if (cached) return noteEntry(cached, lang);
     const locked = isLocked(note);
+    if (!locked) {
+      const cached = byId.get(note.id);
+      if (cached && !isLocked(cached)) return noteEntry(cached, lang);
+    }
     const translatedTitle = names?.titles[note.id];
     return {
       id: note.id,

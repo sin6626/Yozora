@@ -709,4 +709,151 @@ describe('Batch 1A: visibility & privacy boundaries (15, 30, 31, 32)', () => {
       }
     })
   })
+
+  describe('[F1] ActivityService.getLastYearPublication filters unpublished posts and unpublished/future scheduled notes', () => {
+    it('excludes draft posts and future publicAt notes at query stage while masking reached password-locked notes', async () => {
+      const now = Date.now()
+      const recentCreated = new Date(now - 2 * 24 * 60 * 60 * 1000)
+      const futurePublicAt = new Date(now + 7 * 24 * 60 * 60 * 1000)
+      const pastPublicAt = new Date(now - 1 * 24 * 60 * 60 * 1000)
+
+      const postRows = [
+        {
+          _id: new ObjectId(),
+          title: 'Secret Draft Post',
+          slug: 'secret-draft',
+          isPublished: false,
+          created: recentCreated,
+        },
+        {
+          _id: new ObjectId(),
+          title: 'Published Recent Post',
+          slug: 'published-recent',
+          isPublished: true,
+          created: recentCreated,
+        },
+      ]
+      const noteRows = [
+        {
+          _id: new ObjectId(),
+          nid: 201,
+          title: 'Unpublished Draft Note',
+          isPublished: false,
+          password: null,
+          publicAt: null,
+          created: recentCreated,
+        },
+        {
+          _id: new ObjectId(),
+          nid: 202,
+          title: 'Future Scheduled Secret Note',
+          isPublished: true,
+          password: null,
+          publicAt: futurePublicAt,
+          created: recentCreated,
+        },
+        {
+          _id: new ObjectId(),
+          nid: 203,
+          title: 'Reached Password Note Real Title',
+          isPublished: true,
+          password: 'secret-password',
+          publicAt: pastPublicAt,
+          created: recentCreated,
+        },
+        {
+          _id: new ObjectId(),
+          nid: 204,
+          title: 'Public Reached Note',
+          isPublished: true,
+          password: null,
+          publicAt: pastPublicAt,
+          created: recentCreated,
+        },
+      ]
+
+      let capturedPostFilter: any
+      let capturedNoteFilter: any
+
+      const matchesFilter = (doc: Record<string, any>, filter: Record<string, any>): boolean => {
+        for (const [key, cond] of Object.entries(filter)) {
+          if (key === '$and') {
+            if (!(cond as any[]).every((sub) => matchesFilter(doc, sub))) return false
+            continue
+          }
+          if (key === '$or') {
+            if (!(cond as any[]).some((sub) => matchesFilter(doc, sub))) return false
+            continue
+          }
+          const val = doc[key]
+          if (cond && typeof cond === 'object' && !(cond instanceof Date)) {
+            if ('$gte' in cond && !(val >= cond.$gte)) return false
+            if ('$lte' in cond && !(val != null && val <= cond.$lte)) return false
+            if ('$exists' in cond && Boolean(val !== undefined) !== cond.$exists) return false
+          } else if (val !== cond) {
+            return false
+          }
+        }
+        return true
+      }
+
+      const postModel = {
+        find: vi.fn((filter: any) => {
+          capturedPostFilter = filter
+          const matched = postRows.filter((row) => matchesFilter(row, filter))
+          return {
+            select: vi.fn().mockReturnThis(),
+            sort: vi.fn().mockResolvedValue(matched),
+          }
+        }),
+      }
+
+      const noteModel = {
+        find: vi.fn((filter: any) => {
+          capturedNoteFilter = filter
+          const matched = noteRows
+            .filter((row) => matchesFilter(row, filter))
+            .map((row) => ({ ...row }))
+          return {
+            lean: vi.fn().mockResolvedValue(matched),
+          }
+        }),
+      }
+
+      const activityService = new ActivityService(
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        { model: postModel } as any,
+        { model: noteModel } as any,
+        {} as any,
+      )
+
+      const result = await activityService.getLastYearPublication()
+
+      expect(capturedPostFilter.isPublished).toBe(true)
+      expect(capturedNoteFilter.isPublished).toBe(true)
+      expect(JSON.stringify(capturedNoteFilter)).toContain('publicAt')
+
+      expect(result.posts.map((p: any) => p.title)).toEqual(['Published Recent Post'])
+      expect(result.notes.map((n: any) => ({ nid: n.nid, title: n.title }))).toEqual([
+        { nid: 203, title: '未公开的日记' },
+        { nid: 204, title: 'Public Reached Note' },
+      ])
+      // Ensure password / isPublished are stripped and future/unpublished note titles never leak
+      for (const note of result.notes as any[]) {
+        expect(note.password).toBeUndefined()
+        expect(note.isPublished).toBeUndefined()
+      }
+      expect(JSON.stringify(result)).not.toContain('Secret Draft Post')
+      expect(JSON.stringify(result)).not.toContain('Future Scheduled Secret Note')
+      expect(JSON.stringify(result)).not.toContain('Unpublished Draft Note')
+      expect(JSON.stringify(result)).not.toContain('Reached Password Note Real Title')
+    })
+  })
 })

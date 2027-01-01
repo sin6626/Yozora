@@ -74,7 +74,21 @@ export class DraftService {
         refId: refObjectId,
       })
       if (existing) {
-        return this.update(existing.id, dto)
+        const isPublishedSnapshot =
+          existing.publishedVersion !== undefined &&
+          existing.publishedVersion === existing.version
+        if (!isPublishedSnapshot) {
+          throw new BizException(
+            ErrorCodeEnum.DraftVersionConflict,
+            `关联草稿已存在（当前 v${existing.version}），请刷新后重试`,
+          )
+        }
+        // 仅当关联草稿处于已发布状态（被 findByRef 隐藏）时，才允许按其当前已发布基线版本原子续写重开
+        return this.update(
+          existing.id,
+          { ...dto, expectedVersion: existing.version },
+          { requirePublishedVersion: existing.version },
+        )
       }
     }
 
@@ -97,15 +111,12 @@ export class DraftService {
         history: [],
       })
     } catch (error: any) {
-      // 并发首次创建同一 (refType, refId) 命中部分唯一索引时，回读已有草稿并执行更新
+      // 并发首次创建同一 (refType, refId) 命中部分唯一索引时，严禁无条件覆盖赢家，直接返回 409 版本冲突
       if (refObjectId && error?.code === 11000) {
-        const existing = await this.draftModel.findOne({
-          refType: dto.refType,
-          refId: refObjectId,
-        })
-        if (existing) {
-          return this.update(existing.id, dto)
-        }
+        throw new BizException(
+          ErrorCodeEnum.DraftVersionConflict,
+          '关联草稿已被并发创建，请刷新后重试',
+        )
       }
       throw error
     }
@@ -125,7 +136,11 @@ export class DraftService {
     return this.transformDraft(draft.toObject())
   }
 
-  async update(id: string, dto: UpdateDraftDto): Promise<DraftModel> {
+  async update(
+    id: string,
+    dto: UpdateDraftDto,
+    casOptions?: { requirePublishedVersion?: number },
+  ): Promise<DraftModel> {
     const draft = await this.draftModel.findById(id)
     if (!draft) {
       throw new BizException(ErrorCodeEnum.DraftNotFound)
@@ -187,37 +202,38 @@ export class DraftService {
     const nextFormat =
       dto.contentFormat !== undefined ? dto.contentFormat : draft.contentFormat
     const nextImages = dto.images !== undefined ? dto.images : draft.images
-    const nextMeta =
-      dto.meta !== undefined
-        ? (this.serializeMetaForStorage(dto.meta) as any)
-        : draft.meta
     const nextTypeSpecificData =
       dto.typeSpecificData !== undefined
         ? JSON.stringify(dto.typeSpecificData)
         : draft.typeSpecificData
+    const casVersion = dto.expectedVersion ?? draft.version
     const nextVersion = hasContentChange ? draft.version + 1 : draft.version
 
+    // 省略 meta 时不得把经 getter 还原的对象写回 String 列（防 Mongoose CastError）；显式传 null/object 时按原规则序列化
+    const setFields: Record<string, any> = {
+      title: nextTitle,
+      text: nextText,
+      content: nextContent,
+      contentFormat: nextFormat,
+      images: nextImages,
+      typeSpecificData: nextTypeSpecificData,
+      history: nextHistory,
+      version: nextVersion,
+      updated: new Date(),
+    }
+    if (dto.meta !== undefined) {
+      setFields.meta = this.serializeMetaForStorage(dto.meta)
+    }
+
     let savedDraft: any
-    if (
-      dto.expectedVersion !== undefined &&
-      typeof this.draftModel.findOneAndUpdate === 'function'
-    ) {
+    if (typeof this.draftModel.findOneAndUpdate === 'function') {
+      const filter: Record<string, any> = { _id: id, version: casVersion }
+      if (casOptions?.requirePublishedVersion !== undefined) {
+        filter.publishedVersion = casOptions.requirePublishedVersion
+      }
       const casUpdated = await this.draftModel.findOneAndUpdate(
-        { _id: id, version: dto.expectedVersion },
-        {
-          $set: {
-            title: nextTitle,
-            text: nextText,
-            content: nextContent,
-            contentFormat: nextFormat,
-            images: nextImages,
-            meta: nextMeta,
-            typeSpecificData: nextTypeSpecificData,
-            history: nextHistory,
-            version: nextVersion,
-            updated: new Date(),
-          },
-        },
+        filter,
+        { $set: setFields },
         { new: true },
       )
       if (!casUpdated) {
@@ -227,7 +243,7 @@ export class DraftService {
         }
         throw new BizException(
           ErrorCodeEnum.DraftVersionConflict,
-          `预期 v${dto.expectedVersion}，当前 v${latest.version}`,
+          `预期 v${casVersion}，当前 v${latest.version}`,
         )
       }
       savedDraft = casUpdated
@@ -238,7 +254,9 @@ export class DraftService {
       draft.content = nextContent
       draft.contentFormat = nextFormat
       draft.images = nextImages
-      draft.meta = nextMeta
+      if (dto.meta !== undefined) {
+        draft.meta = setFields.meta as any
+      }
       draft.typeSpecificData = nextTypeSpecificData
       draft.version = nextVersion
       await draft.save()
@@ -254,12 +272,16 @@ export class DraftService {
     ) {
       await this.fileReferenceService.updateReferencesForDocument(
         savedDraft,
-        savedDraft.id,
+        savedDraft.id ?? savedDraft._id?.toString?.() ?? id,
         FileReferenceType.Draft,
       )
     }
 
-    return this.transformDraft(savedDraft.toObject())
+    const plainDraft =
+      typeof savedDraft.toObject === 'function'
+        ? savedDraft.toObject()
+        : savedDraft
+    return this.transformDraft(plainDraft)
   }
 
   async findById(id: string): Promise<DraftModel | null> {
@@ -389,10 +411,20 @@ export class DraftService {
     }
   }
 
-  async restoreVersion(id: string, version: number): Promise<DraftModel> {
+  async restoreVersion(
+    id: string,
+    version: number,
+    expectedVersion?: number,
+  ): Promise<DraftModel> {
     const draft = await this.draftModel.findById(id)
     if (!draft) {
       throw new BizException(ErrorCodeEnum.DraftNotFound)
+    }
+    if (expectedVersion !== undefined && draft.version !== expectedVersion) {
+      throw new BizException(
+        ErrorCodeEnum.DraftVersionConflict,
+        `预期 v${expectedVersion}，当前 v${draft.version}`,
+      )
     }
 
     const storedHistory = draft.toObject().history
@@ -426,29 +458,73 @@ export class DraftService {
       },
       storedHistory,
     )
-    draft.history = history
 
-    draft.title = resolved.title
-    draft.text = resolved.text ?? ''
-    draft.content = resolved.content
-    draft.contentFormat = resolved.contentFormat ?? ContentFormat.Markdown
-    draft.typeSpecificData = resolved.typeSpecificData
+    const casVersion = expectedVersion ?? draft.version
+    const nextVersion = draft.version + 1
+    const setFields: Record<string, any> = {
+      history,
+      title: resolved.title,
+      text: resolved.text ?? '',
+      content: resolved.content,
+      contentFormat: resolved.contentFormat ?? ContentFormat.Markdown,
+      typeSpecificData: resolved.typeSpecificData,
+      version: nextVersion,
+      updated: new Date(),
+    }
     // 仅当历史快照显式记录了 meta / images 时才覆盖，老快照缺字段时保留当前值，绝不静默清空
     if (resolved.meta !== undefined) {
-      draft.meta = resolved.meta as any
+      setFields.meta = this.serializeMetaForStorage(resolved.meta)
     }
     if (resolved.images !== undefined) {
-      draft.images = resolved.images
+      setFields.images = resolved.images
     }
-    draft.version = draft.version + 1
 
-    await draft.save()
+    let savedDraft: any
+    if (typeof this.draftModel.findOneAndUpdate === 'function') {
+      const casUpdated = await this.draftModel.findOneAndUpdate(
+        { _id: id, version: casVersion },
+        { $set: setFields },
+        { new: true },
+      )
+      if (!casUpdated) {
+        const latest = await this.draftModel.findById(id)
+        if (!latest) {
+          throw new BizException(ErrorCodeEnum.DraftNotFound)
+        }
+        throw new BizException(
+          ErrorCodeEnum.DraftVersionConflict,
+          `预期 v${casVersion}，当前 v${latest.version}`,
+        )
+      }
+      savedDraft = casUpdated
+    } else {
+      draft.history = history
+      draft.title = setFields.title
+      draft.text = setFields.text
+      draft.content = setFields.content
+      draft.contentFormat = setFields.contentFormat
+      draft.typeSpecificData = setFields.typeSpecificData
+      if (resolved.meta !== undefined) {
+        draft.meta = setFields.meta as any
+      }
+      if (resolved.images !== undefined) {
+        draft.images = setFields.images
+      }
+      draft.version = nextVersion
+      await draft.save()
+      savedDraft = draft
+    }
+
     await this.fileReferenceService.updateReferencesForDocument(
-      draft,
-      draft.id,
+      savedDraft,
+      savedDraft.id ?? savedDraft._id?.toString?.() ?? id,
       FileReferenceType.Draft,
     )
-    return this.transformDraft(draft.toObject())
+    const plainDraft =
+      typeof savedDraft.toObject === 'function'
+        ? savedDraft.toObject()
+        : savedDraft
+    return this.transformDraft(plainDraft)
   }
 
   async linkToPublished(

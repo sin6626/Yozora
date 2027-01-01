@@ -304,13 +304,21 @@ export const DraftDetailBase = defineComponent({
 
     const restoreMutation = useMutation({
       mutationFn: (version: number) =>
-        draftsApi.restoreVersion(props.draft.id, version),
+        draftsApi.restoreVersion(props.draft.id, version, props.draft.version),
       onSuccess: () => {
         toast.success('版本已恢复')
         queryClient.invalidateQueries({ queryKey: ['drafts'] })
       },
-      onError: () => {
-        toast.error('恢复失败')
+      onError: (error: any) => {
+        const status =
+          error?.statusCode ?? error?.status ?? error?.response?.status
+        const code = error?.code ?? error?.data?.code
+        if (status === 409 || code === 12009) {
+          toast.error('远端草稿已有更新版本，已刷新列表，请核对后再恢复')
+          queryClient.invalidateQueries({ queryKey: ['drafts'] })
+        } else {
+          toast.error('恢复失败')
+        }
       },
     })
 

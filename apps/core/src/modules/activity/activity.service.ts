@@ -32,7 +32,11 @@ import { CommentState } from '../comment/comment.model'
 import { CommentService } from '../comment/comment.service'
 import { ConfigsService } from '../configs/configs.service'
 import type { NoteModel } from '../note/note.model'
-import { NoteService, publicNoteCondition } from '../note/note.service'
+import {
+  listedNoteCondition,
+  NoteService,
+  publicNoteCondition,
+} from '../note/note.service'
 import type { PostModel } from '../post/post.model'
 import type { PostService } from '../post/post.service'
 import { ReaderModel } from '../reader/reader.model'
@@ -819,10 +823,12 @@ export class ActivityService implements OnModuleInit, OnModuleDestroy {
    * 获取过去一年的文章发布
    */
   async getLastYearPublication() {
-    const $gte = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000)
+    const now = new Date()
+    const $gte = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000)
     const [posts, notes] = await Promise.all([
       this.postService.model
         .find({
+          isPublished: true,
           created: {
             $gte,
           },
@@ -832,6 +838,7 @@ export class ActivityService implements OnModuleInit, OnModuleDestroy {
       this.noteService.model
         .find(
           {
+            ...listedNoteCondition(now),
             created: {
               $gte,
             },

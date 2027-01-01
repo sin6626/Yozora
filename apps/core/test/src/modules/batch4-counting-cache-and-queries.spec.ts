@@ -381,7 +381,19 @@ describe('Batch 4 Core regressions (#54, #55, #56, #62, #64)', () => {
         throw new Error('redis scan failed')
       })
 
-      const service = new RecentlyService(
+      const service1 = new RecentlyService(
+        recentlyModel as any,
+        {} as any,
+        {} as any,
+        {
+          getClient: () => redis,
+          cleanCatch: cleanCatchMock,
+        } as any,
+        {} as any,
+        {} as any,
+      )
+      // Simulate cross-process contention without distributed lock to exercise ATTITUDE_ROLLBACK_LUA CAS fallback
+      const service2 = new RecentlyService(
         recentlyModel as any,
         {} as any,
         {} as any,
@@ -393,8 +405,8 @@ describe('Batch 4 Core regressions (#54, #55, #56, #62, #64)', () => {
         {} as any,
       )
 
-      // 1. Start R1 (Up) — enters Lua, writes R1 opId to Redis, then stalls in DB
-      const r1Promise = service.updateAttitude({
+      // 1. Start R1 (Up) on instance 1 — enters Lua, writes R1 opId to Redis, then stalls in DB
+      const r1Promise = service1.updateAttitude({
         id,
         attitude: RecentlyAttitudeEnum.Up,
         ip: '2.2.2.2',
@@ -402,8 +414,8 @@ describe('Batch 4 Core regressions (#54, #55, #56, #62, #64)', () => {
       // Yield so R1 passes exists() and Lua transition
       await new Promise((r) => setTimeout(r, 10))
 
-      // 2. Concurrent R2 (Down) switches Redis to R2 opId and succeeds in DB, even though cleanCatch throws!
-      const r2Result = await service.updateAttitude({
+      // 2. Concurrent R2 (Down) on instance 2 switches Redis to R2 opId and succeeds in DB, even though cleanCatch throws!
+      const r2Result = await service2.updateAttitude({
         id,
         attitude: RecentlyAttitudeEnum.Down,
         ip: '2.2.2.2',
@@ -420,13 +432,190 @@ describe('Batch 4 Core regressions (#54, #55, #56, #62, #64)', () => {
       expect(surviving).toContain(`"attitude":${RecentlyAttitudeEnum.Down}`)
 
       // 4. Negative count clamp uses atomic { $max: { up: 0, down: 0 } }, NEVER $set
-      const clampedResult = await service.updateAttitude({
+      const clampedResult = await service1.updateAttitude({
         id,
         attitude: RecentlyAttitudeEnum.Up,
         ip: '3.3.3.3',
       })
       expect(clampedResult).toEqual({ code: 1, up: 0, down: 0, attitude: 'up' })
       expect(updateOneCalls).toEqual([{ $max: { up: 0, down: 0 } }])
+    })
+
+    it('[F3] serializes same-voter add->cancel and add->switch with delayed Mongo writes so Redis and Mongo counts never drift', async () => {
+      const createLockableRedis = () => {
+        const base = createAtomicAttitudeRedis()
+        const locks = new Map<string, string>()
+        const origEval = base.eval
+        return {
+          ...base,
+          locks,
+          set: vi.fn(async (key: string, val: string, _px: string, _ttl: number, nx: string) => {
+            if (nx === 'NX' && locks.has(key)) return null
+            locks.set(key, val)
+            return 'OK'
+          }),
+          eval: vi.fn(async (script: string, numKeys: number, key: string, ...args: string[]) => {
+            if (script.includes("redis.call('GET', KEYS[1]) == ARGV[1]")) {
+              if (locks.get(key) === args[0]) {
+                locks.delete(key)
+                return 1
+              }
+              return 0
+            }
+            return origEval(script, numKeys, key, ...args)
+          }),
+        }
+      }
+
+      // Case 1: Rapid add Up (delayed first Mongo write) -> cancel Up must end at Redis empty & Mongo up=0, down=0
+      {
+        const redis = createLockableRedis()
+        const state = { up: 0, down: 0 }
+        let mongoWriteIndex = 0
+        const id = '660000000000000000000021'
+        const recentlyModel = {
+          exists: vi.fn(async () => ({ _id: id })),
+          findByIdAndUpdate: vi.fn((_id: string, update: { $inc: Record<string, number> }) => ({
+            select: () => ({
+              lean: async () => {
+                mongoWriteIndex += 1
+                if (mongoWriteIndex === 1) {
+                  await new Promise((r) => setTimeout(r, 40))
+                }
+                state.up += update.$inc.up ?? 0
+                state.down += update.$inc.down ?? 0
+                return { up: state.up, down: state.down }
+              },
+            }),
+          })),
+          updateOne: vi.fn(async (_filter: unknown, update: { $max?: { up?: number; down?: number } }) => {
+            if (update.$max?.up !== undefined) state.up = Math.max(state.up, update.$max.up)
+            if (update.$max?.down !== undefined) state.down = Math.max(state.down, update.$max.down)
+            return { acknowledged: true }
+          }),
+        }
+        const service = new RecentlyService(
+          recentlyModel as any,
+          {} as any,
+          {} as any,
+          { getClient: () => redis, cleanCatch: vi.fn(async () => undefined) } as any,
+          {} as any,
+          {} as any,
+        )
+
+        const [rAdd, rCancel] = await Promise.all([
+          service.updateAttitude({ id, attitude: RecentlyAttitudeEnum.Up, ip: '9.9.9.1' }),
+          service.updateAttitude({ id, attitude: RecentlyAttitudeEnum.Up, ip: '9.9.9.1' }),
+        ])
+        expect(rAdd).toEqual({ code: 1, up: 1, down: 0, attitude: 'up' })
+        expect(rCancel).toEqual({ code: -1, up: 0, down: 0, attitude: null })
+        expect(state).toEqual({ up: 0, down: 0 })
+        const hashKey = [...redis.hashes.keys()][0]
+        expect(await redis.hget(hashKey, `${id}:9.9.9.1`)).toBeNull()
+        expect(redis.locks.size).toBe(0)
+      }
+
+      // Case 2: Rapid add Up (delayed first Mongo write) -> switch Down must end at Redis Down & Mongo up=0, down=1
+      {
+        const redis = createLockableRedis()
+        const state = { up: 0, down: 0 }
+        let mongoWriteIndex = 0
+        const id = '660000000000000000000022'
+        const recentlyModel = {
+          exists: vi.fn(async () => ({ _id: id })),
+          findByIdAndUpdate: vi.fn((_id: string, update: { $inc: Record<string, number> }) => ({
+            select: () => ({
+              lean: async () => {
+                mongoWriteIndex += 1
+                if (mongoWriteIndex === 1) {
+                  await new Promise((r) => setTimeout(r, 40))
+                }
+                state.up += update.$inc.up ?? 0
+                state.down += update.$inc.down ?? 0
+                return { up: state.up, down: state.down }
+              },
+            }),
+          })),
+          updateOne: vi.fn(async (_filter: unknown, update: { $max?: { up?: number; down?: number } }) => {
+            if (update.$max?.up !== undefined) state.up = Math.max(state.up, update.$max.up)
+            if (update.$max?.down !== undefined) state.down = Math.max(state.down, update.$max.down)
+            return { acknowledged: true }
+          }),
+        }
+        const service = new RecentlyService(
+          recentlyModel as any,
+          {} as any,
+          {} as any,
+          { getClient: () => redis, cleanCatch: vi.fn(async () => undefined) } as any,
+          {} as any,
+          {} as any,
+        )
+
+        const [rAdd, rSwitch] = await Promise.all([
+          service.updateAttitude({ id, attitude: RecentlyAttitudeEnum.Up, ip: '9.9.9.2' }),
+          service.updateAttitude({ id, attitude: RecentlyAttitudeEnum.Down, ip: '9.9.9.2' }),
+        ])
+        expect(rAdd).toEqual({ code: 1, up: 1, down: 0, attitude: 'up' })
+        expect(rSwitch).toEqual({ code: 1, up: 0, down: 1, attitude: 'down' })
+        expect(state).toEqual({ up: 0, down: 1 })
+        const hashKey = [...redis.hashes.keys()][0]
+        expect(await redis.hget(hashKey, `${id}:9.9.9.2`)).toContain(`"attitude":${RecentlyAttitudeEnum.Down}`)
+      }
+
+      // Case 3: Cross-instance distributed lock serializes add Up -> cancel Up across two RecentlyService instances
+      {
+        const redis = createLockableRedis()
+        const state = { up: 0, down: 0 }
+        let mongoWriteIndex = 0
+        const id = '660000000000000000000023'
+        const makeModel = () => ({
+          exists: vi.fn(async () => ({ _id: id })),
+          findByIdAndUpdate: vi.fn((_id: string, update: { $inc: Record<string, number> }) => ({
+            select: () => ({
+              lean: async () => {
+                mongoWriteIndex += 1
+                if (mongoWriteIndex === 1) {
+                  await new Promise((r) => setTimeout(r, 40))
+                }
+                state.up += update.$inc.up ?? 0
+                state.down += update.$inc.down ?? 0
+                return { up: state.up, down: state.down }
+              },
+            }),
+          })),
+          updateOne: vi.fn(async (_filter: unknown, update: { $max?: { up?: number; down?: number } }) => {
+            if (update.$max?.up !== undefined) state.up = Math.max(state.up, update.$max.up)
+            if (update.$max?.down !== undefined) state.down = Math.max(state.down, update.$max.down)
+            return { acknowledged: true }
+          }),
+        })
+        const s1 = new RecentlyService(
+          makeModel() as any,
+          {} as any,
+          {} as any,
+          { getClient: () => redis, cleanCatch: vi.fn(async () => undefined) } as any,
+          {} as any,
+          {} as any,
+        )
+        const s2 = new RecentlyService(
+          makeModel() as any,
+          {} as any,
+          {} as any,
+          { getClient: () => redis, cleanCatch: vi.fn(async () => undefined) } as any,
+          {} as any,
+          {} as any,
+        )
+
+        const [r1, r2] = await Promise.all([
+          s1.updateAttitude({ id, attitude: RecentlyAttitudeEnum.Up, ip: '9.9.9.3' }),
+          s2.updateAttitude({ id, attitude: RecentlyAttitudeEnum.Up, ip: '9.9.9.3' }),
+        ])
+        expect(r1.up + r2.up).toBe(1)
+        expect(state).toEqual({ up: 0, down: 0 })
+        const hashKey = [...redis.hashes.keys()][0]
+        expect(await redis.hget(hashKey, `${id}:9.9.9.3`)).toBeNull()
+        expect(redis.locks.size).toBe(0)
+      }
     })
   })
 

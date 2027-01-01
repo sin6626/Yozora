@@ -22,6 +22,8 @@ export interface UseWriteDraftOptions<T> {
   applyDraft: (draft: DraftModel, data: T, isPartial?: boolean) => void
   /** 加载已发布内容并应用到 data */
   loadPublished: (id: string) => Promise<void>
+  /** 从关联草稿加载失败切回新建空白草稿时重置表单状态 */
+  resetData?: () => void
   /** 草稿标签（用于提示文案），如 "文章"、"手记"、"页面" */
   draftLabel?: string
   /** title 为空使用默认值时的回调 */
@@ -35,6 +37,7 @@ export function useWriteDraft<T>(data: T, options: UseWriteDraftOptions<T>) {
     getData,
     applyDraft,
     loadPublished,
+    resetData,
     draftLabel = '内容',
     onTitleFallback,
   } = options
@@ -51,6 +54,8 @@ export function useWriteDraft<T>(data: T, options: UseWriteDraftOptions<T>) {
   const draftLoadFailed = ref(false)
   const draftLoadError = ref<string | null>(null)
   const pendingRetryDraftId = ref<string | undefined>(undefined)
+  const pendingRetryRefId = ref<string | undefined>(undefined)
+  const pendingRetryPublishedContent = shallowRef<PublishedContent | null>(null)
   const isSelectingListDraft = ref(false)
   /** 仅在切换/载入不同文档或显式重置新建时递增，新建首次发布回填 data.id 绝不递增（防止 WriteEditor 卸载重建） */
   const editorKey = ref(0)
@@ -169,18 +174,57 @@ export function useWriteDraft<T>(data: T, options: UseWriteDraftOptions<T>) {
   }
 
   const startFreshDraft = () => {
+    const hadRefLoadFailure = Boolean(pendingRetryRefId.value)
     pendingRetryDraftId.value = undefined
+    pendingRetryRefId.value = undefined
+    pendingRetryPublishedContent.value = null
     draftLoadFailed.value = false
     draftLoadError.value = null
-    serverDraft.clearDraftTarget?.()
-    if (draftIdFromRoute.value) {
+    // 若是从关联草稿读取失败转为新开空白，必须先重置已载入的旧发布表单并解除原 refId 绑定，防止后续自动保存克隆旧稿或残留只读状态
+    if (hadRefLoadFailure) {
+      resetData?.()
+    }
+    serverDraft.clearDraftTarget?.({ clearRefId: hadRefLoadFailure })
+    if (draftIdFromRoute.value || (hadRefLoadFailure && id.value)) {
       const nextQuery = { ...route.query }
       delete nextQuery.draftId
+      if (hadRefLoadFailure) {
+        delete nextQuery.id
+      }
       router.replace({ query: nextQuery })
     }
     editorKey.value += 1
     serverDraft.startAutoSave()
     draftInitialized.value = true
+  }
+
+  const loadRelatedDraftForPublished = async (
+    targetRefId: string,
+    publishedContent: PublishedContent,
+  ): Promise<boolean> => {
+    serverDraft.stopAutoSave?.()
+    draftLoadFailed.value = false
+    draftLoadError.value = null
+    const relatedDraft = await serverDraft.loadDraftByRef(refType, targetRefId)
+    if (serverDraft.loadError?.value) {
+      pendingRetryRefId.value = targetRefId
+      pendingRetryPublishedContent.value = publishedContent
+      draftLoadFailed.value = true
+      draftLoadError.value = serverDraft.loadError.value
+      return false
+    }
+    pendingRetryRefId.value = undefined
+    pendingRetryPublishedContent.value = null
+    if (relatedDraft && shouldPromptDraftRecovery(publishedContent, relatedDraft)) {
+      // Show recovery modal instead of dialog
+      recoveryModalDraft.value = relatedDraft
+      recoveryModalPublishedContent.value = publishedContent
+      showRecoveryModal.value = true
+    } else {
+      serverDraft.syncMemory()
+      serverDraft.startAutoSave()
+    }
+    return true
   }
 
   /**
@@ -214,17 +258,8 @@ export function useWriteDraft<T>(data: T, options: UseWriteDraftOptions<T>) {
         updated: new Date().toISOString(),
       }
 
-      // 检查是否有关联的草稿
-      const relatedDraft = await serverDraft.loadDraftByRef(refType, $id)
-      if (relatedDraft && shouldPromptDraftRecovery(publishedContent, relatedDraft)) {
-        // Show recovery modal instead of dialog
-        recoveryModalDraft.value = relatedDraft
-        recoveryModalPublishedContent.value = publishedContent
-        showRecoveryModal.value = true
-      } else {
-        serverDraft.syncMemory()
-        serverDraft.startAutoSave()
-      }
+      // 检查是否有关联的草稿（失败时阻断自动保存与发布，允许重试）
+      await loadRelatedDraftForPublished($id, publishedContent)
 
       draftInitialized.value = true
       return
@@ -247,6 +282,22 @@ export function useWriteDraft<T>(data: T, options: UseWriteDraftOptions<T>) {
     const targetDraftId = pendingRetryDraftId.value || draftIdFromRoute.value
     if (targetDraftId) {
       await loadSelectedDraft(targetDraftId)
+      draftInitialized.value = true
+      return
+    }
+    if (pendingRetryRefId.value) {
+      const currentData = getData()
+      const publishedContent = pendingRetryPublishedContent.value ?? {
+        title: currentData.title,
+        text: currentData.text,
+        contentFormat: currentData.contentFormat,
+        content: currentData.content,
+        updated: new Date().toISOString(),
+      }
+      await loadRelatedDraftForPublished(
+        pendingRetryRefId.value,
+        publishedContent,
+      )
       draftInitialized.value = true
       return
     }

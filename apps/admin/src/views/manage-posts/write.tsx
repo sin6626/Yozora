@@ -12,6 +12,7 @@ import {
   onMounted,
   reactive,
   ref,
+  toRaw,
   watchEffect,
 } from 'vue'
 import { useRouter } from 'vue-router'
@@ -106,7 +107,7 @@ const PostWriteView = defineComponent(() => {
   })
 
   const resetReactive: () => PostReactiveType = () => ({
-    categoryId: categoryStore.data?.value?.[0].id ?? '',
+    categoryId: categoryStore.data?.value?.[0]?.id ?? '',
     slug: '',
     text: '',
     title: '',
@@ -159,6 +160,16 @@ const PostWriteView = defineComponent(() => {
     data.content = postData.content || ''
   }
 
+  const resetData = () => {
+    const fresh = resetReactive()
+    for (const key of Object.keys(data)) {
+      if (!(key in fresh)) {
+        delete (data as Record<string, unknown>)[key]
+      }
+    }
+    Object.assign(data, fresh)
+  }
+
   const {
     id,
     editorKey,
@@ -176,6 +187,7 @@ const PostWriteView = defineComponent(() => {
     getData: () => buildPostDraftData(data),
     applyDraft,
     loadPublished,
+    resetData,
     onTitleFallback: (defaultTitle) => {
       data.title = defaultTitle
     },
@@ -214,56 +226,78 @@ const PostWriteView = defineComponent(() => {
       toast.error(uploading)
       return
     }
-    // 提交前现读库里的格式校验，防止覆盖旧格式内容（见 publishFormatError）
-    const formatError = await publishFormatError(
-      isString(actualRefId.value) ? actualRefId.value : undefined,
-      data.contentFormat,
-      async (id) => ((await postsApi.getById(id)) as { contentFormat?: string }).contentFormat,
-    )
-    if (formatError) {
-      toast.error(formatError)
-      return
-    }
-    if (!data.title || data.title.trim().length === 0) {
+    // 点击瞬间一次性采集不可变发布快照，后续校验、payload 构造、异步等待复核与在途编辑比对共用同一份快照
+    const submitSnapshot = serverDraft.getCurrentSnapshot()
+    const capturedData = JSON.parse(
+      JSON.stringify(toRaw(data)),
+    ) as PostReactiveType
+    const capturedCategoryId = category.value.id
+    const capturedRefId = actualRefId.value
+
+    if (!capturedData.title || capturedData.title.trim().length === 0) {
       toast.error('标题为空')
       return
     }
-    if (!data.slug || data.slug.trim().length === 0) {
+    if (!capturedData.slug || capturedData.slug.trim().length === 0) {
       toast.error('路径为空')
       return
     }
-    const postSlugCheck = validatePostSlug(data.slug)
+    const postSlugCheck = validatePostSlug(capturedData.slug)
     if (postSlugCheck.error || !postSlugCheck.normalized) {
       toast.error(postSlugCheck.error || '路径无效，请使用有效英文/数字 slug')
       return
     }
-    if (!category.value.id) {
+    if (!capturedCategoryId) {
       toast.error('请选择分类')
       return
     }
     const emptyBodyError = emptyPlatePublishError(
-      data.contentFormat,
-      data.content,
+      capturedData.contentFormat,
+      capturedData.content,
     )
     if (emptyBodyError) {
       toast.error(emptyBodyError)
       return
     }
 
+    // 提交前现读库里的格式校验，防止覆盖旧格式内容（见 publishFormatError）
+    const formatError = await publishFormatError(
+      isString(actualRefId.value) ? actualRefId.value : undefined,
+      capturedData.contentFormat,
+      async (id) =>
+        ((await postsApi.getById(id)) as { contentFormat?: string })
+          .contentFormat,
+    )
+    if (formatError) {
+      toast.error(formatError)
+      return
+    }
+
     await serverDraft.waitForPendingSave()
-    const submitSnapshot = serverDraft.getCurrentSnapshot()
+
+    if (
+      serverDraft.getCurrentSnapshot() !== submitSnapshot ||
+      actualRefId.value !== capturedRefId
+    ) {
+      toast.warning(
+        '等待草稿保存期间内容或设置已更新，已取消本次发布，请确认后重新提交',
+      )
+      return
+    }
 
     const payload = {
-      ...data,
-      title: data.title.trim(),
+      ...capturedData,
+      title: capturedData.title.trim(),
       slug: postSlugCheck.normalized,
-      categoryId: category.value.id,
-      summary: data.summary?.trim() || null,
-      pin: data.pin || null,
+      categoryId: capturedCategoryId,
+      summary: capturedData.summary?.trim() || null,
+      pin: capturedData.pin || null,
       draftId: serverDraft.draftId.value,
       draftVersion: serverDraft.lastSavedVersion.value || undefined,
-      contentFormat: data.contentFormat,
-      content: isRichFormat(data.contentFormat) ? data.content : undefined,
+      contentFormat: capturedData.contentFormat,
+      content: isRichFormat(capturedData.contentFormat)
+        ? capturedData.content
+        : undefined,
     }
 
     if (actualRefId.value) {

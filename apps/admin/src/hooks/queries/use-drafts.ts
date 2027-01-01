@@ -110,8 +110,15 @@ export const useDeleteDraftMutation = () => {
 export const useRestoreDraftVersionMutation = () => {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, version }: { id: string; version: number }) =>
-      draftsApi.restoreVersion(id, version),
+    mutationFn: ({
+      id,
+      version,
+      expectedVersion,
+    }: {
+      id: string
+      version: number
+      expectedVersion?: number
+    }) => draftsApi.restoreVersion(id, version, expectedVersion),
     onSuccess: (_, { id }) => {
       toast.success('恢复成功')
       queryClient.invalidateQueries({ queryKey: queryKeys.drafts.detail(id) })

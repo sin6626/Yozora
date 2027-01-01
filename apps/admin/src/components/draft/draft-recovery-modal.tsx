@@ -5,6 +5,7 @@ import type { DraftModel } from '~/models/draft'
 import type { PropType } from 'vue'
 
 import { useQuery } from '@tanstack/vue-query'
+import { toast } from 'vue-sonner'
 
 import { draftsApi } from '~/api/drafts'
 import { SplitPanel } from '~/components/layout'
@@ -418,11 +419,12 @@ export const DraftRecoveryModal = defineComponent({
           }
           return
         }
-        // 调用真实恢复接口落盘，确保刷新或立即关闭后再打开仍是已恢复版本
+        // 调用真实恢复接口落盘，并传 expectedVersion 防并发覆盖
         try {
           const restored = await draftsApi.restoreVersion(
             props.draft.id,
             version,
+            props.draft.version,
           )
           if (reqSeq !== selectRequestSeq) return
           versionData = {
@@ -430,7 +432,15 @@ export const DraftRecoveryModal = defineComponent({
             hasMeta: previewData.hasMeta,
             hasImages: previewData.hasImages,
           }
-        } catch {
+        } catch (error: any) {
+          const status =
+            error?.statusCode ?? error?.status ?? error?.response?.status
+          const code = error?.code ?? error?.data?.code
+          if (status === 409 || code === 12009) {
+            toast.error('远端草稿已有更新版本，请刷新页面后再恢复')
+          } else {
+            toast.error('恢复历史版本失败，请重试')
+          }
           return
         }
       }

@@ -242,12 +242,18 @@ if (drafts[target]) {
     fail(`预读远端草稿失败（${detail}），为防止覆盖远端版本已中止写入`);
   } else {
     const remoteVersion = current.data?.version;
+    const hasValidRemoteVersion =
+      typeof remoteVersion === "number" &&
+      Number.isInteger(remoteVersion) &&
+      remoteVersion >= 1;
+    if (!force && !hasValidRemoteVersion) {
+      fail(`预读远端草稿响应缺少合法版本号（version=${JSON.stringify(remoteVersion)}），为防止无版本盲写覆盖已中止；确认覆盖请加 --force`);
+    }
     const localVersion = versions[versionKey];
     if (localVersion && remoteVersion !== localVersion && !force) {
       fail(`后台在脚本上次写入后改过这份草稿（v${localVersion} → v${remoteVersion}），可能编辑器正开着。先关掉编辑器再写；确认要用文件内容覆盖，加 --force`);
     }
-    const expectedVersion =
-      !force && typeof remoteVersion === "number" ? remoteVersion : undefined;
+    const expectedVersion = !force ? remoteVersion : undefined;
     const putPayload =
       expectedVersion !== undefined ? { ...draft, expectedVersion } : draft;
     saved = await request(`/drafts/${drafts[target]}`, {

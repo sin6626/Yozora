@@ -122,6 +122,16 @@ const PageWriteView = defineComponent(() => {
     data.content = (payload as any).content || ''
   }
 
+  const resetData = () => {
+    const fresh = resetReactive()
+    for (const key of Object.keys(data)) {
+      if (!(key in fresh)) {
+        delete (data as Record<string, unknown>)[key]
+      }
+    }
+    Object.assign(data, fresh)
+  }
+
   const {
     id,
     editorKey,
@@ -139,6 +149,7 @@ const PageWriteView = defineComponent(() => {
     getData: () => buildPageDraftData(data),
     applyDraft,
     loadPublished,
+    resetData,
     onTitleFallback: (title) => {
       data.title = title
     },
@@ -174,52 +185,69 @@ const PageWriteView = defineComponent(() => {
       toast.error(uploading)
       return
     }
+    // 点击瞬间一次性采集不可变发布快照，后续校验、payload 构造、异步等待复核与在途编辑比对共用同一份快照
+    const submitSnapshot = serverDraft.getCurrentSnapshot()
+    const capturedData = JSON.parse(
+      JSON.stringify(toRaw(data)),
+    ) as PageReactiveType
+    const capturedRefId = actualRefId.value
+
+    if (!capturedData.title || capturedData.title.trim().length === 0) {
+      toast.error('标题为空')
+      return
+    }
+    if (!capturedData.slug || !capturedData.slug.trim()) {
+      toast.error('路径为空')
+      return
+    }
+    const pageSlugCheck = validatePageSlug(capturedData.slug)
+    if (pageSlugCheck.error || !pageSlugCheck.normalized) {
+      toast.error(pageSlugCheck.error || '路径无效，请更换其他路径')
+      return
+    }
+    const emptyBodyError = emptyPlatePublishError(
+      capturedData.contentFormat,
+      capturedData.content,
+    )
+    if (emptyBodyError) {
+      toast.error(emptyBodyError)
+      return
+    }
+
     // 提交前现读库里的格式校验，防止覆盖旧格式内容（见 publishFormatError）
     const formatError = await publishFormatError(
       isString(actualRefId.value) ? actualRefId.value : undefined,
-      data.contentFormat,
-      async (id) => ((await pagesApi.getById(id)) as { contentFormat?: string }).contentFormat,
+      capturedData.contentFormat,
+      async (id) =>
+        ((await pagesApi.getById(id)) as { contentFormat?: string })
+          .contentFormat,
     )
     if (formatError) {
       toast.error(formatError)
       return
     }
-    const parseDataToPayload = () => {
-      if (!data.title || data.title.trim().length === 0) {
-        toast.error('标题为空')
-        return null
-      }
-      if (!data.slug || !data.slug.trim()) {
-        toast.error('路径为空')
-        return null
-      }
-      const pageSlugCheck = validatePageSlug(data.slug)
-      if (pageSlugCheck.error || !pageSlugCheck.normalized) {
-        toast.error(pageSlugCheck.error || '路径无效，请更换其他路径')
-        return null
-      }
-      const emptyBodyError = emptyPlatePublishError(
-        data.contentFormat,
-        data.content,
-      )
-      if (emptyBodyError) {
-        toast.error(emptyBodyError)
-        return null
-      }
-      return {
-        ...toRaw(data),
-        title: data.title.trim(),
-        slug: pageSlugCheck.normalized,
-        contentFormat: data.contentFormat,
-        content: isRichFormat(data.contentFormat) ? data.content : undefined,
-      }
-    }
-
-    const payload = parseDataToPayload()
-    if (!payload) return
 
     await serverDraft.waitForPendingSave()
-    const submitSnapshot = serverDraft.getCurrentSnapshot()
+
+    if (
+      serverDraft.getCurrentSnapshot() !== submitSnapshot ||
+      actualRefId.value !== capturedRefId
+    ) {
+      toast.warning(
+        '等待草稿保存期间内容或设置已更新，已取消本次发布，请确认后重新提交',
+      )
+      return
+    }
+
+    const payload = {
+      ...capturedData,
+      title: capturedData.title.trim(),
+      slug: pageSlugCheck.normalized,
+      contentFormat: capturedData.contentFormat,
+      content: isRichFormat(capturedData.contentFormat)
+        ? capturedData.content
+        : undefined,
+    }
 
     const draftId = serverDraft.draftId.value
     const draftVersion = serverDraft.lastSavedVersion.value || undefined

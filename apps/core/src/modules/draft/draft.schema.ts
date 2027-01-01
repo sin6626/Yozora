@@ -82,9 +82,18 @@ export const RestoreVersionSchema = z.object({
 
 export class RestoreVersionDto extends createZodDto(RestoreVersionSchema) {}
 
+export const RestoreVersionBodySchema = z.object({
+  expectedVersion: z.number().int().min(1).optional(),
+})
+
+export class RestoreVersionBodyDto extends createZodDto(
+  RestoreVersionBodySchema,
+) {}
+
 export type CreateDraftInput = z.infer<typeof CreateDraftSchema>
 export type UpdateDraftInput = z.infer<typeof UpdateDraftSchema>
 export type DraftPagerInput = z.infer<typeof DraftPagerSchema>
 export type DraftRefTypeInput = z.infer<typeof DraftRefTypeSchema>
 export type DraftRefTypeAndIdInput = z.infer<typeof DraftRefTypeAndIdSchema>
 export type RestoreVersionInput = z.infer<typeof RestoreVersionSchema>
+export type RestoreVersionBodyInput = z.infer<typeof RestoreVersionBodySchema>

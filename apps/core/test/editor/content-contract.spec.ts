@@ -109,9 +109,17 @@ async function services(format = ContentFormat.Plate) {
     ),
     countDocuments: vi.fn().mockResolvedValue(0),
     create: vi.fn((data) => Promise.resolve({ ...stored, ...data })),
-    findOneAndUpdate: vi.fn((_query, data) => ({
-      lean: () => Promise.resolve(Object.assign(stored, data)),
-    })),
+    findOneAndUpdate: vi.fn((query, data) => {
+      if (query?.version !== undefined && stored.version !== query.version) {
+        return Object.assign(Promise.resolve(null), {
+          lean: () => Promise.resolve(null),
+        })
+      }
+      const next = Object.assign(stored, data?.$set ?? data)
+      return Object.assign(Promise.resolve(next), {
+        lean: () => Promise.resolve(next),
+      })
+    }),
   }
   const references = { updateReferencesForDocument: vi.fn() }
   const module = await Test.createTestingModule({

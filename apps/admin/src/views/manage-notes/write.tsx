@@ -180,6 +180,19 @@ const NoteWriteView = defineComponent(() => {
     data.content = (noteData as any).content || ''
   }
 
+  const resetData = () => {
+    const fresh = resetReactive()
+    for (const key of Object.keys(data)) {
+      if (!(key in fresh)) {
+        delete (data as Record<string, unknown>)[key]
+      }
+    }
+    Object.assign(data, fresh)
+    nid.value = undefined
+    const currentTime = new Date()
+    defaultTitle.value = `记录 ${currentTime.getFullYear()} 年第 ${getDayOfYear(currentTime)} 天`
+  }
+
   const {
     id,
     editorKey,
@@ -197,6 +210,7 @@ const NoteWriteView = defineComponent(() => {
     getData: () => buildNoteDraftData(data),
     applyDraft,
     loadPublished,
+    resetData,
     onTitleFallback: (title) => {
       data.title = title
     },
@@ -239,38 +253,35 @@ const NoteWriteView = defineComponent(() => {
       toast.error(uploading)
       return
     }
-    // 提交前现读库里的格式校验，防止覆盖旧格式内容（见 publishFormatError）
-    const formatError = await publishFormatError(
-      isString(actualRefId.value) ? actualRefId.value : undefined,
-      data.contentFormat,
-      async (id) => ((await notesApi.getById(id, { single: true })) as { contentFormat?: string }).contentFormat,
-    )
-    if (formatError) {
-      toast.error(formatError)
-      return
-    }
-    if (!data.title || data.title.trim().length === 0) {
+    // 点击瞬间一次性采集不可变发布快照，后续校验、payload 构造、异步等待复核与在途编辑比对共用同一份快照
+    const submitSnapshot = serverDraft.getCurrentSnapshot()
+    const capturedData = JSON.parse(
+      JSON.stringify(toRaw(data)),
+    ) as NoteReactiveType
+    const capturedRefId = actualRefId.value
+
+    if (!capturedData.title || capturedData.title.trim().length === 0) {
       toast.error('标题为空')
       return
     }
     const emptyBodyError = emptyPlatePublishError(
-      data.contentFormat,
-      data.content,
+      capturedData.contentFormat,
+      capturedData.content,
     )
     if (emptyBodyError) {
       toast.error(emptyBodyError)
       return
     }
     const passwordCheck = resolveNotePasswordForSubmit(
-      data.passwordEnabled,
-      data.password,
+      capturedData.passwordEnabled,
+      capturedData.password,
     )
     if (!passwordCheck.ok) {
       toast.error(passwordCheck.error)
       drawerShow.value = true
       return
     }
-    const rawSlug = data.slug.trim()
+    const rawSlug = (capturedData.slug ?? '').trim()
     const normalizedSlug = rawSlug ? normalizeNoteSlug(rawSlug) : undefined
     if (rawSlug && !normalizedSlug) {
       toast.error('Slug 需包含有效的英文字母或数字，或留空使用 nid 路径')
@@ -278,26 +289,49 @@ const NoteWriteView = defineComponent(() => {
       return
     }
 
-    await serverDraft.waitForPendingSave()
-    const submitSnapshot = serverDraft.getCurrentSnapshot()
+    // 提交前现读库里的格式校验，防止覆盖旧格式内容（见 publishFormatError）
+    const formatError = await publishFormatError(
+      isString(actualRefId.value) ? actualRefId.value : undefined,
+      capturedData.contentFormat,
+      async (id) =>
+        ((await notesApi.getById(id, { single: true })) as {
+          contentFormat?: string
+        }).contentFormat,
+    )
+    if (formatError) {
+      toast.error(formatError)
+      return
+    }
 
-    const parseDataToPayload = () => {
-      const { passwordEnabled: _passwordEnabled, ...rawData } = toRaw(data)
-      return {
-        ...rawData,
-        title: data.title?.trim() || defaultTitle.value,
-        // 显式传 null 表示清空已有 slug（Core 会 $unset 释放唯一索引）；非空则使用与 Core 一致的规范化结果
-        slug: normalizedSlug ?? null,
-        password: passwordCheck.password,
-        publicAt: data.publicAt
-          ? (() => {
-              const date = new Date(data.publicAt)
-              return +date - Date.now() <= 0 ? null : date
-            })()
-          : null,
-        contentFormat: data.contentFormat,
-        content: isRichFormat(data.contentFormat) ? data.content : undefined,
-      }
+    await serverDraft.waitForPendingSave()
+
+    if (
+      serverDraft.getCurrentSnapshot() !== submitSnapshot ||
+      actualRefId.value !== capturedRefId
+    ) {
+      toast.warning(
+        '等待草稿保存期间内容或设置已更新，已取消本次发布，请确认后重新提交',
+      )
+      return
+    }
+
+    const { passwordEnabled: _passwordEnabled, ...rawCaptured } = capturedData
+    const payload = {
+      ...rawCaptured,
+      title: capturedData.title?.trim() || defaultTitle.value,
+      // 显式传 null 表示清空已有 slug（Core 会 $unset 释放唯一索引）；非空则使用与 Core 一致的规范化结果
+      slug: normalizedSlug ?? null,
+      password: passwordCheck.password,
+      publicAt: capturedData.publicAt
+        ? (() => {
+            const date = new Date(capturedData.publicAt)
+            return +date - Date.now() <= 0 ? null : date
+          })()
+        : null,
+      contentFormat: capturedData.contentFormat,
+      content: isRichFormat(capturedData.contentFormat)
+        ? capturedData.content
+        : undefined,
     }
 
     const draftId = serverDraft.draftId.value
@@ -306,7 +340,7 @@ const NoteWriteView = defineComponent(() => {
     if (actualRefId.value) {
       if (!isString(actualRefId.value)) return
       const result = await notesApi.update(actualRefId.value, {
-        ...parseDataToPayload(),
+        ...payload,
         draftId,
         draftVersion,
       })
@@ -331,7 +365,6 @@ const NoteWriteView = defineComponent(() => {
         }
       }
     } else {
-      const payload = parseDataToPayload()
       const result = await notesApi.create({
         ...payload,
         draftId,

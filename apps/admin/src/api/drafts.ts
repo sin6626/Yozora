@@ -68,7 +68,12 @@ export const draftsApi = {
   // 删除草稿
   delete: (id: string) => request.delete<{ success: boolean }>(`/drafts/${id}`),
 
-  // 恢复到特定版本
-  restoreVersion: (id: string, version: number) =>
-    request.post<DraftModel>(`/drafts/${id}/restore/${version}`),
+  // 恢复到特定版本（支持 expectedVersion 乐观锁防并发覆盖）
+  restoreVersion: (id: string, version: number, expectedVersion?: number) =>
+    request.post<DraftModel>(
+      `/drafts/${id}/restore/${version}`,
+      expectedVersion !== undefined
+        ? { data: { expectedVersion } }
+        : undefined,
+    ),
 }

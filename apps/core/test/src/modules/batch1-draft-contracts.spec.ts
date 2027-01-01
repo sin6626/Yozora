@@ -1,8 +1,12 @@
+import { registerJSONGlobal } from '~/global/json.global'
+import { getModelForClass } from '@typegoose/typegoose'
+registerJSONGlobal()
 import { Test } from '@nestjs/testing'
 import { Types } from 'mongoose'
 import { describe, expect, it, vi } from 'vitest'
 
 import { BizException } from '~/common/exceptions/biz.exception'
+import { ErrorCodeEnum } from '~/constants/error-code.constant'
 import { DraftModel, DraftRefType } from '~/modules/draft/draft.model'
 import { DraftHistoryService } from '~/modules/draft/draft-history.service'
 import { DraftService } from '~/modules/draft/draft.service'
@@ -78,7 +82,9 @@ describe('Batch 1C/1D Core Draft contracts (17, 20, 21, 25, 29)', () => {
         const found = store.find(
           (d) =>
             (d._id === filter._id || d.id === filter._id) &&
-            (filter.version === undefined || d.version === filter.version),
+            (filter.version === undefined || d.version === filter.version) &&
+            (filter.publishedVersion === undefined ||
+              d.publishedVersion === filter.publishedVersion),
         )
         if (!found) return null
         Object.assign(found, update.$set ?? update)
@@ -276,7 +282,7 @@ describe('Batch 1C/1D Core Draft contracts (17, 20, 21, 25, 29)', () => {
     expect(harness.store[0].publishedVersion).toBe(4)
   })
 
-  it('[25] concurrent first-save for same (refType, refId) recovers from E11000 duplicate key instead of creating duplicates', async () => {
+  it('[25][B2] concurrent first-save for same (refType, refId) rejects E11000 conflict without overwriting winner, and blocks create over unpublished ref draft', async () => {
     const refId = new Types.ObjectId().toHexString()
     const harness = createHarness([])
     // Simulate race: findOne returns null on first call, then another writer inserts before create()
@@ -309,15 +315,257 @@ describe('Batch 1C/1D Core Draft contracts (17, 20, 21, 25, 29)', () => {
     })
 
     const service = await harness.build()
-    const saved = await service.create({
+    // 1) Losing E11000 race must throw 409/12009 and NEVER overwrite winner
+    let raceError: any
+    try {
+      await service.create({
+        refType: DraftRefType.Post,
+        refId,
+        title: 'Second concurrent tab',
+        text: 'Second text',
+      })
+    } catch (err) {
+      raceError = err
+    }
+    expect(raceError).toBeInstanceOf(BizException)
+    expect(raceError.getStatus()).toBe(409)
+    expect((raceError.getResponse() as any).code).toBe(ErrorCodeEnum.DraftVersionConflict)
+    expect(harness.store).toHaveLength(1)
+    expect(harness.store[0].title).toBe('Winner')
+    expect(harness.store[0].version).toBe(1)
+
+    // 2) Subsequent POST with same refId while existing draft is still unpublished must ALSO throw 409/12009
+    let existingConflict: any
+    try {
+      await service.create({
+        refType: DraftRefType.Post,
+        refId,
+        title: 'Overwrite attempt',
+        text: 'Should be rejected',
+      })
+    } catch (err) {
+      existingConflict = err
+    }
+    expect(existingConflict).toBeInstanceOf(BizException)
+    expect(existingConflict.getStatus()).toBe(409)
+    expect(harness.store[0].title).toBe('Winner')
+
+    // 3) Once existing ref draft is published (publishedVersion === version), POST may reopen atomically
+    harness.store[0].publishedVersion = harness.store[0].version
+    const reopened = await service.create({
       refType: DraftRefType.Post,
       refId,
-      title: 'Second concurrent tab',
-      text: 'Second text',
+      title: 'Reopened after publish',
+      text: 'New edit after publish',
     })
-    expect(harness.store).toHaveLength(1)
-    expect(saved.title).toBe('Second concurrent tab')
-    expect(saved.version).toBe(2)
+    expect(reopened.version).toBe(2)
+    expect(reopened.title).toBe('Reopened after publish')
+    expect(harness.store[0].publishedVersion).toBe(1)
+  })
+
+  it('[B2] concurrent updates on same v7 (even without expectedVersion) allow only one v8 and reject loser with 409/12009', async () => {
+    const harness = createHarness([
+      {
+        _id: 'd-v7',
+        id: 'd-v7',
+        refType: DraftRefType.Post,
+        title: 'Initial v7',
+        text: 'Body v7',
+        contentFormat: ContentFormat.Markdown,
+        version: 7,
+        history: [],
+        created: new Date(),
+        updated: new Date(),
+      },
+    ])
+    // Make both concurrent updates read the exact same v7 snapshot before either commits
+    let reads = 0
+    let releaseSecondRead!: () => void
+    const bothRead = new Promise<void>((resolve) => {
+      releaseSecondRead = resolve
+    })
+    const origFindById = harness.mockModel.findById
+    harness.mockModel.findById = vi.fn().mockImplementation(async (id: string) => {
+      const doc = await origFindById(id)
+      const snapshot = doc
+        ? {
+            ...doc,
+            history: [...doc.history],
+            toObject: () => ({ ...snapshot }),
+          }
+        : null
+      reads += 1
+      if (reads === 1) {
+        await bothRead
+      } else if (reads === 2) {
+        releaseSecondRead()
+      }
+      return snapshot
+    })
+
+    const service = await harness.build()
+    const [resA, resB] = await Promise.allSettled([
+      service.update('d-v7', { title: 'Edit A', text: 'Body A' }),
+      service.update('d-v7', { title: 'Edit B', text: 'Body B' }),
+    ])
+
+    const fulfilled = [resA, resB].filter((r) => r.status === 'fulfilled')
+    const rejected = [resA, resB].filter((r) => r.status === 'rejected')
+    expect(fulfilled).toHaveLength(1)
+    expect(rejected).toHaveLength(1)
+    const err: any = (rejected[0] as PromiseRejectedResult).reason
+    expect(err).toBeInstanceOf(BizException)
+    expect(err.getStatus()).toBe(409)
+    expect((err.getResponse() as any).code).toBe(ErrorCodeEnum.DraftVersionConflict)
+    expect(harness.store[0].version).toBe(8)
+    expect(harness.store[0].history.some((h: any) => h.version === 7)).toBe(true)
+  })
+
+  it('[B2] restoreVersion rejects stale expectedVersion and concurrent version bump with 409/12009', async () => {
+    const harness = createHarness([
+      {
+        _id: 'd-restore-cas',
+        id: 'd-restore-cas',
+        refType: DraftRefType.Note,
+        title: 'Current v3',
+        text: 'Body v3',
+        contentFormat: ContentFormat.Markdown,
+        version: 3,
+        history: [
+          {
+            version: 1,
+            title: 'Old v1',
+            text: 'Body v1',
+            contentFormat: ContentFormat.Markdown,
+            savedAt: new Date(),
+            isFullSnapshot: true,
+          },
+        ],
+        created: new Date(),
+        updated: new Date(),
+      },
+    ])
+    const service = await harness.build()
+
+    // Explicit stale expectedVersion -> 409
+    let staleErr: any
+    try {
+      await service.restoreVersion('d-restore-cas', 1, 2)
+    } catch (err) {
+      staleErr = err
+    }
+    expect(staleErr).toBeInstanceOf(BizException)
+    expect(staleErr.getStatus()).toBe(409)
+    expect(harness.store[0].version).toBe(3)
+
+    // Matching expectedVersion succeeds and increments to v4
+    const restored = await service.restoreVersion('d-restore-cas', 1, 3)
+    expect(restored.version).toBe(4)
+    expect(restored.title).toBe('Old v1')
+  })
+
+  it('[F2] real Mongoose DraftModel with meta getter preserves cover without CastError when update omits meta, and supports explicit meta: null clear', async () => {
+    const RealDraftModel = getModelForClass(DraftModel)
+    const draftId = new Types.ObjectId()
+    const storedRawDoc = new RealDraftModel({
+      _id: draftId,
+      refType: DraftRefType.Post,
+      title: 'Cover Draft',
+      text: 'Body v1',
+      contentFormat: ContentFormat.Markdown,
+      meta: JSON.stringify({ cover: 'https://img.example/cover.webp' }) as any,
+      version: 2,
+      history: [],
+    })
+    // Verify real Typegoose getter turns stored JSON string into an Object
+    expect(storedRawDoc.meta).toEqual({ cover: 'https://img.example/cover.webp' })
+
+    let lastSetPayload: Record<string, any> | null = null
+    let rawStoredMeta: string | null = JSON.stringify({
+      cover: 'https://img.example/cover.webp',
+    })
+
+    const realCastModel: any = {
+      findById: vi.fn().mockImplementation(async () => {
+        return new RealDraftModel({
+          _id: draftId,
+          refType: DraftRefType.Post,
+          title: 'Cover Draft',
+          text: 'Body v1',
+          contentFormat: ContentFormat.Markdown,
+          meta: rawStoredMeta as any,
+          version: 2,
+          history: [],
+        })
+      }),
+      findOneAndUpdate: vi
+        .fn()
+        .mockImplementation(async (_filter: any, update: any) => {
+          lastSetPayload = update.$set
+          // Run Mongoose 9.2.3's real _castUpdate against RealDraftModel.schema (throws CastError if meta is an Object!)
+          const q: any = RealDraftModel.findOneAndUpdate(_filter, update)
+          const casted = q._castUpdate(update, false)
+          if (Object.prototype.hasOwnProperty.call(casted.$set ?? {}, 'meta')) {
+            rawStoredMeta = casted.$set.meta
+          }
+          return new RealDraftModel({
+            _id: draftId,
+            refType: DraftRefType.Post,
+            title: casted.$set.title,
+            text: casted.$set.text,
+            contentFormat: casted.$set.contentFormat,
+            meta: rawStoredMeta as any,
+            version: casted.$set.version,
+            history: casted.$set.history,
+          })
+        }),
+    }
+
+    const mod = await Test.createTestingModule({
+      providers: [
+        ContentProjectionService,
+        DraftHistoryService,
+        DraftService,
+        { provide: getModelToken(DraftModel.name), useValue: realCastModel },
+        {
+          provide: FileReferenceService,
+          useValue: {
+            updateReferencesForDocument: vi.fn().mockResolvedValue(undefined),
+            removeReferencesForDocument: vi.fn().mockResolvedValue(undefined),
+          },
+        },
+      ],
+    }).compile()
+    const service = mod.get(DraftService)
+
+    // 1) Update omitting meta (just like write-draft.mjs): must NOT throw CastError and must preserve cover
+    const updated = await service.update(draftId.toHexString(), {
+      title: 'Cover Draft Edited',
+      text: 'Body v2',
+      expectedVersion: 2,
+    })
+    expect(updated.version).toBe(3)
+    expect(lastSetPayload).not.toBeNull()
+    expect(Object.prototype.hasOwnProperty.call(lastSetPayload!, 'meta')).toBe(false)
+    expect(updated.meta).toEqual({ cover: 'https://img.example/cover.webp' })
+
+    // 2) Update with explicit meta: null must clear stored meta cleanly
+    const cleared = await service.update(draftId.toHexString(), {
+      title: 'Cover Cleared',
+      meta: null,
+      expectedVersion: 2,
+    })
+    expect(lastSetPayload!.meta).toBeNull()
+    expect(rawStoredMeta).toBeNull()
+    expect(cleared.meta).toBeNull()
+
+    // Negative proof: raw object written to meta column triggers Mongoose CastError
+    expect(() =>
+      (RealDraftModel.findOneAndUpdate({}, {}) as any)._castUpdate(
+        { $set: { meta: { cover: 'https://img.example/cover.webp' } } },
+        false,
+      ),
+    ).toThrow(/Cast to string failed/)
   })
 
   it('[29] DraftService.update rejects stale expectedVersion with HTTP 409 conflict and current version', async () => {
